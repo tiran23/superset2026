@@ -1,0 +1,33 @@
+# при необходимости в данном файле можно переопределить любые значения из файла values.yml
+# эти значения буду включены в Ci релиз
+supersetCeleryFlower:
+  ingress:
+    enabled: true
+    hosts:
+      - ss-flower-dev.dfserver.ru
+
+supersetNode:
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+supersetWorker:
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+redis:
+  master:
+    resources:
+      limits:
+        cpu: 4
+        memory: 4Gi
+      requests:
+        cpu: 4
+        memory: 4Gi 

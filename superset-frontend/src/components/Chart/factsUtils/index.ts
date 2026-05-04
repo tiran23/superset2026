@@ -1,0 +1,1 @@
+export { factsDataApplier } from './factsDataApplier';

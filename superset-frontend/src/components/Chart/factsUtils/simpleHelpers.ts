@@ -1,0 +1,814 @@
+// Впомогательные функции
+
+import { t } from '@superset-ui/core';
+import { PeriodNameMappingOption } from 'src/dashboard/reducers/customizeSlice';
+import { InitialState } from 'src/dashboard/features/selectors/types';
+import { CoordinateKeys } from './types';
+
+export const JOIN_SYMBOL = '|<--|';
+
+// Ищет префикс ключа для отправки того в соответствующиий массив 100х элементов
+export const getPrefixFromKey = (key: string, posfixes: string[]) =>
+  posfixes.find(px => {
+    const splitedKey = key.split(px);
+    return splitedKey.length === 2 && splitedKey[1] === '';
+  });
+// Ищет ключ без префикса для присвоение базовому факту значения 100% элемента
+export const getKeyFromPrefixKey = (key: string, posfixes: string[]) => {
+  const found = posfixes.find(px => {
+    const splitedKey = key.split(px);
+    return splitedKey.length === 2 && splitedKey[1] === '';
+  });
+
+  return found ? key.split(found)[0] : null;
+};
+
+// оставляем только те ключи, которые есть в queryKeys
+export const cleanData = (data: any[], queryKeys: string[] | Set<string>) => {
+  const queryKeysSet =
+    queryKeys instanceof Set ? queryKeys : new Set(queryKeys);
+  return data.map((item: any) =>
+    Object.entries(item)
+      .filter(([key]: any) => queryKeysSet.has(key))
+      .reduce((acc: any, [key, value]: any) => {
+        acc[key] = value;
+        return acc;
+      }, {}),
+  );
+};
+
+// находим ключ для присвоения значения 100% элементу
+export const findKey = (
+  factKey: string,
+  keyType: string,
+  posfixes: string[],
+  coordinateKeys: any,
+) => {
+  const hasPostfix = posfixes.some(posfix => factKey.includes(posfix));
+  if (!hasPostfix) return null;
+  if (keyType === coordinateKeys.totalProductTotalMarket) {
+    return coordinateKeys.totalProductTotalMarket;
+  }
+  if (keyType === coordinateKeys.totalMarket) {
+    if (factKey.includes(coordinateKeys.totalProduct)) {
+      return coordinateKeys.totalProductTotalMarket;
+    }
+    return null;
+  }
+  if (keyType === coordinateKeys.totalProduct) {
+    if (factKey.includes(coordinateKeys.totalMarket)) {
+      return coordinateKeys.totalProductTotalMarket;
+    }
+    return null;
+  }
+  return null;
+};
+
+// группируем по периодам (уже не нужно аггрегация на бэке)
+export function groupByPeriods(
+  data: any[],
+  currentPer: string[],
+  coordinateKeys: any,
+  periodName: string,
+): any[] {
+  const periodSet = new Set(currentPer);
+
+  // Берем только строки из нужных периодов
+  const filtered = data.filter(row => periodSet.has(row.per_name));
+
+  // Группируем по (fulldesc, mkt_tag) и суммируем числовые поля
+  const groupedMap = new Map<string, any>();
+
+  filtered.forEach(row => {
+    const key = `${row[coordinateKeys.product]}|||${
+      row[coordinateKeys.market]
+    }`;
+    const existing = groupedMap.get(key);
+
+    if (!existing) {
+      // Клонируем объект и заменяем per_name на periodName
+      const clone: any = { ...row, per_name: periodName };
+      groupedMap.set(key, clone);
+    } else {
+      // Суммируем все числовые поля
+      Object.entries(row).forEach(([k, v]) => {
+        if (typeof v === 'number' && typeof existing[k] === 'number') {
+          const prev = (existing[k] as number) + v;
+          (existing as any)[k] = prev;
+        }
+      });
+      // Убедимся, что per_name установлен как список периодов
+      existing.per_name = periodName;
+    }
+  });
+
+  return Array.from(groupedMap.values());
+}
+
+// если в конструкторе заменили название колонок, подменяем их тут
+export const adoptDataKeys = (
+  data: any,
+  keys: { name: string; label: string }[],
+) => {
+  const hasNoLabels = keys.filter(
+    (item: any) => !Object.keys(data?.[0] || {}).includes(item.label),
+  );
+
+  if (hasNoLabels.length) {
+    return data.map((item: any) => {
+      const newItem = { ...item };
+      hasNoLabels.forEach((item: any) => {
+        newItem[item.label] = newItem[item.name] || null;
+      });
+      return newItem;
+    });
+  }
+
+  return data;
+};
+
+/**
+ * Извлекает названия фактов из формулы
+ * Название факта - это часть до постфикса _COMP или _CUR (и возможных постфиксов тоталов _TM, _TP, _TP_TM)
+ * Например: "V_COMP" -> "V", "SGV_CUM_COMP" -> "SGV_CUM", "SGV_UNIV_CUR_TP" -> "SGV_UNIV"
+ */
+export const extractFactNamesFromFormula = (
+  formula: string,
+  periodTypes: { current: string; previous: string },
+  totalSuffixes: {
+    totalMarket: string;
+    totalProduct: string;
+    totalProductTotalMarket: string;
+  },
+): Set<string> => {
+  const factNames = new Set<string>();
+
+  // Регулярное выражение для поиска идентификаторов (переменных)
+  // Ищем последовательности букв, цифр и подчеркиваний, которые могут быть фактами
+  const identifierRegex = /[A-Za-z_][A-Za-z0-9_]*/g;
+  const matches = formula.match(identifierRegex);
+
+  if (!matches) {
+    return factNames;
+  }
+
+  // Порядок важен: сначала проверяем самые длинные постфиксы тоталов
+  const totalSuffixesOrdered = [
+    totalSuffixes.totalProductTotalMarket, // _TP_TM - самый длинный
+    totalSuffixes.totalMarket, // _TM
+    totalSuffixes.totalProduct, // _TP
+  ];
+
+  // Обрабатываем каждый найденный идентификатор
+  matches.forEach(identifier => {
+    // Игнорируем математические функции и константы
+    if (
+      ['log', 'ln', 'SUM', 'abs', 'sqrt', 'pow', 'exp'].includes(
+        identifier.toLowerCase(),
+      )
+    ) {
+      return;
+    }
+
+    let factName: string | null = null;
+
+    // Проверяем, заканчивается ли идентификатор на _COMP или _CUR с возможными постфиксами тоталов
+    // Сначала проверяем постфиксы с тоталами (например, _CUR_TP, _COMP_TM)
+    totalSuffixesOrdered.find(totalSuffix => {
+      if (totalSuffix && identifier.endsWith(totalSuffix)) {
+        // Удаляем постфикс тотала
+        const withoutTotal = identifier.slice(0, -totalSuffix.length);
+
+        // Проверяем, заканчивается ли оставшаяся часть на _COMP или _CUR
+        if (withoutTotal.endsWith(periodTypes.previous)) {
+          factName = withoutTotal.slice(0, -periodTypes.previous.length);
+          return true;
+        }
+        if (withoutTotal.endsWith(periodTypes.current)) {
+          factName = withoutTotal.slice(0, -periodTypes.current.length);
+          return true;
+        }
+      }
+      return false;
+    });
+
+    // Если не нашли с тоталами, проверяем просто _COMP или _CUR
+    if (!factName) {
+      if (identifier.endsWith(periodTypes.previous)) {
+        // Убираем постфикс _COMP
+        factName = identifier.slice(0, -periodTypes.previous.length);
+      } else if (identifier.endsWith(periodTypes.current)) {
+        // Убираем постфикс _CUR
+        factName = identifier.slice(0, -periodTypes.current.length);
+      }
+    }
+
+    if (factName) {
+      factNames.add(factName);
+    }
+  });
+
+  return factNames;
+};
+
+/**
+ * Генерирует все возможные ключи для факта с учетом всех вариаций
+ * Вариации включают: _COMP/_CUR и _TM/_TP/_TP_TM
+ */
+export const generateFactKeyVariations = (
+  factName: string,
+  coordinateKeys: {
+    periodTypes: { current: string; previous: string };
+    totalMarket: string;
+    totalProduct: string;
+    totalProductTotalMarket: string;
+  },
+): Set<string> => {
+  const keys = new Set<string>();
+
+  const periodSuffixes = [
+    coordinateKeys.periodTypes.current,
+    coordinateKeys.periodTypes.previous,
+  ];
+
+  const totalSuffixes = [
+    '', // базовая версия без тотала
+    coordinateKeys.totalMarket,
+    coordinateKeys.totalProduct,
+    coordinateKeys.totalProductTotalMarket,
+  ];
+
+  // Генерируем все комбинации периодов и тоталов
+  periodSuffixes.forEach(periodSuffix => {
+    totalSuffixes.forEach(totalSuffix => {
+      keys.add(`${factName}${periodSuffix}${totalSuffix}`);
+    });
+  });
+
+  return keys;
+};
+
+/**
+ * Фильтрует данные, оставляя только ключи, используемые в формулах фактов
+ * Сохраняет все вариации для используемых фактов (с _COMP/_CUR и _TM/_TP/_TP_TM)
+ * Также сохраняет все координатные ключи (prod_tag, mkt_tag, per_name, fulldesc)
+ */
+
+export const filterDataByUsedFacts = (
+  data: any[],
+  facts: any[],
+  coordinateKeys: CoordinateKeys,
+): any[] => {
+  if (!facts || facts.length === 0) {
+    return data;
+  }
+
+  if (true) {
+    const hasPeriodIdentifier = Object.keys(data[0] || {}).includes(
+      coordinateKeys.periodIdentifier,
+    );
+
+    if (hasPeriodIdentifier) {
+      const current_period_value = 'period';
+      const previous_period_value = 'comparison_period';
+
+      data.forEach((item: any) => {
+        item[coordinateKeys.period] = `${
+          item[coordinateKeys.period]
+        }${JOIN_SYMBOL}${item[coordinateKeys.periodIdentifier]}`;
+
+        Object.keys(item).forEach(key => {
+          if (
+            item[coordinateKeys.periodIdentifier] === current_period_value &&
+            key.includes(coordinateKeys.periodTypes.previous)
+          ) {
+            item[key] = null;
+          }
+          if (
+            item[coordinateKeys.periodIdentifier] === previous_period_value &&
+            key.includes(coordinateKeys.periodTypes.current)
+          ) {
+            item[key] = null;
+          }
+        });
+      });
+    }
+
+    return data;
+  }
+
+  // Собираем все названия фактов из всех формул
+  const usedFactNames = new Set<string>();
+  facts.forEach(fact => {
+    if (fact.fact_formula) {
+      const factNames = extractFactNamesFromFormula(
+        fact.fact_formula,
+        coordinateKeys.periodTypes,
+        {
+          totalMarket: coordinateKeys.totalMarket,
+          totalProduct: coordinateKeys.totalProduct,
+          totalProductTotalMarket: coordinateKeys.totalProductTotalMarket,
+        },
+      );
+      factNames.forEach(name => usedFactNames.add(name));
+    }
+  });
+
+  if (usedFactNames.size === 0) {
+    return data;
+  }
+
+  // Генерируем все возможные ключи для используемых фактов
+  const allowedKeys = new Set<string>();
+
+  // Добавляем координатные ключи (они всегда нужны)
+  allowedKeys.add(coordinateKeys.product);
+  allowedKeys.add(coordinateKeys.market);
+  allowedKeys.add(coordinateKeys.period);
+  allowedKeys.add(coordinateKeys.fulldesc);
+
+  // Генерируем все вариации для каждого используемого факта
+  usedFactNames.forEach(factName => {
+    const variations = generateFactKeyVariations(factName, coordinateKeys);
+    variations.forEach(key => allowedKeys.add(key));
+  });
+
+  // Фильтруем только ключи фактов с суффиксами периода (_CUR/_COMP).
+  // Все прочие (пользовательские) ключи сохраняем как есть.
+  const hasPeriodSuffix = (key: string) =>
+    key.includes(coordinateKeys.periodTypes.current) ||
+    key.includes(coordinateKeys.periodTypes.previous);
+
+  return data.map((item: any) => {
+    const filteredItem: any = {};
+
+    Object.keys(item).forEach(key => {
+      if (!hasPeriodSuffix(key)) {
+        // Пользовательские/неклассифицированные ключи оставляем
+        filteredItem[key] = item[key];
+        return;
+      }
+
+      // Ключи с периодами оставляем только если они реально нужны
+      if (allowedKeys.has(key)) {
+        filteredItem[key] = item[key];
+      }
+    });
+
+    return filteredItem;
+  });
+};
+
+export const findColLabel = (query: any) => {
+  const { columns = [] } = query;
+
+  return {
+    market:
+      columns.find((c: any) => c.sqlExpression?.includes('mkt_name'))?.label ||
+      'mkt_name',
+    product:
+      columns.find((c: any) => c.sqlExpression?.includes('fulldesc'))?.label ||
+      'fulldesc',
+    period:
+      columns.find((c: any) => c.sqlExpression?.includes('per_name'))?.label ||
+      'per_name',
+  };
+};
+
+// функция для формирования списков периодов (в том числе для кейсов где периоды могут быть одинаковыми и там и там)
+export const formPeriods = (
+  query: any,
+  groupByPeriod = false,
+  needTranslate = false,
+  addPeriodKey = false,
+) => {
+  const { period = [], comparison_period = [] } = query?.selected_period || {
+    period: [],
+    comparison_period: [],
+  };
+
+  const periodListValues =
+    groupByPeriod && period?.length > 1
+      ? [needTranslate ? t('Period') : 'period']
+      : [...period];
+  // уже не нужно но пока оставим
+  // ||
+  //   filteredData
+  //     .filter((item: any) =>
+  //       Object.entries(item).some(
+  //         ([key, value]: any) =>
+  //           key.includes(coordinateKeys.periodTypes.current) &&
+  //           value !== null,
+  //       ),
+  //     )
+  //     .map((item: any) => item[coordinateKeys.period]);
+  // список периодов сравнения
+  const comparsionPeriodListValues =
+    groupByPeriod && comparison_period?.length > 1
+      ? [needTranslate ? t('Comparison Period') : 'comparison_period']
+      : [...comparison_period];
+  // ||
+  //   filteredData
+  //     .filter((item: any) =>
+  //       Object.entries(item).some(
+  //         ([key, value]: any) =>
+  //           key.includes(coordinateKeys.periodTypes.previous) &&
+  //           value !== null,
+  //       ),
+  //     )
+  //     .map((item: any) => item[coordinateKeys.period]);
+
+  if (addPeriodKey) {
+    const periodKey = 'period';
+    const comparisonPeriodKey = 'comparison_period';
+
+    periodListValues.forEach((period: string, index: number) => {
+      periodListValues[index] = `${period}${JOIN_SYMBOL}${periodKey}`;
+    });
+    comparsionPeriodListValues.forEach((period: string, index: number) => {
+      comparsionPeriodListValues[index] =
+        `${period}${JOIN_SYMBOL}${comparisonPeriodKey}`;
+    });
+  }
+
+  return { periodListValues, comparsionPeriodListValues };
+};
+
+export const addNullElementsToData = (
+  allItems: any[],
+  coordinateKeys: CoordinateKeys,
+  periodListSet: Set<string>,
+  comparsionPeriodListSet: Set<string>,
+  periodToComparisonMap: Map<string, string>,
+) => {
+  // Карта существующих элементов текущего периода по координатам
+  const currentItemsMap = new Map<string, any>();
+  const previousItemsMap = new Map<string, any>();
+  allItems.forEach(inner => {
+    const period = inner[coordinateKeys.period];
+    if (periodListSet.has(period)) {
+      const product = inner[coordinateKeys.product] || '';
+      const market = inner[coordinateKeys.market] || '';
+      currentItemsMap.set(`${product}|||${market}|||${period}`, inner);
+    }
+    if (comparsionPeriodListSet.has(period)) {
+      const product = inner[coordinateKeys.product] || '';
+      const market = inner[coordinateKeys.market] || '';
+      previousItemsMap.set(`${product}|||${market}|||${period}`, inner);
+    }
+  });
+
+  const additions: any[] = [];
+  allItems.forEach(item => {
+    const itemPeriod = item[coordinateKeys.period];
+    const isCurrentPeriod = periodListSet.has(itemPeriod);
+    const isPreviousPeriod = comparsionPeriodListSet.has(itemPeriod);
+
+    if (!(isCurrentPeriod || isPreviousPeriod)) return;
+
+    const targetPeriod = periodToComparisonMap.get(itemPeriod);
+    if (!targetPeriod) return;
+
+    const product = item[coordinateKeys.product] || '';
+    const market = item[coordinateKeys.market] || '';
+    const targetKey = `${product}|||${market}|||${targetPeriod}`;
+
+    const mapElement = isCurrentPeriod ? currentItemsMap : previousItemsMap;
+    const searchedPeriodPostfix = isCurrentPeriod
+      ? coordinateKeys.periodTypes.current
+      : coordinateKeys.periodTypes.previous;
+    const postfixToReplace = isCurrentPeriod
+      ? coordinateKeys.periodTypes.previous
+      : coordinateKeys.periodTypes.current;
+
+    if (!mapElement.has(targetKey)) {
+      // Клонируем и меняем период и суффиксы _CUR/_COMP местами
+      const swapped: any = {};
+      Object.keys(item).forEach(k => {
+        const v = item[k];
+        if (typeof k === 'string') {
+          if (k.includes(searchedPeriodPostfix)) {
+            const newKey = k.replace(searchedPeriodPostfix, postfixToReplace);
+            swapped[newKey] = typeof v === 'number' ? 0 : v;
+          } else if (k.includes(postfixToReplace)) {
+            const newKey = k.replace(postfixToReplace, searchedPeriodPostfix);
+
+            swapped[newKey] = typeof v === 'number' ? 0 : v;
+          } else {
+            swapped[k] = v;
+          }
+        } else {
+          swapped[k] = v;
+        }
+      });
+      swapped[coordinateKeys.period] = targetPeriod;
+      additions.push(swapped);
+      mapElement.set(targetKey, swapped);
+    }
+  });
+
+  if (additions.length) {
+    allItems.push(...additions);
+  }
+  return allItems;
+};
+
+export const addInfoColumnHelper = (
+  data: any[],
+  state: any,
+  coordinateKeys: CoordinateKeys,
+  infoColumnName: string,
+  infoColumnNameTotal: string,
+  valueForInfoColumn: number,
+) => {
+  // Оптимизация: выносим подготовку данных за пределы map
+  const { groups = [], externalCodeToGroup } =
+    state.customizeOptions.productGroupOptions;
+
+  const isInd = externalCodeToGroup?.ext_code?.includes('IND');
+
+  // Создаем Map для быстрого поиска группы по имени O(1)
+  const activeGroups = [];
+  const groupsMap = new Map<string, any>();
+  groups.forEach((group: any, index: number) => {
+    if (group.active) {
+      activeGroups.push(group);
+      groupsMap.set(group.name, { group, index });
+    }
+  });
+
+  const caluclateForInd = (value: number, total: number) =>
+    (total * value) / 100;
+  const calulateForValue = (value: number, total: number) =>
+    (value / total) * 100;
+
+  return data.map((item: any) => {
+    const itemGroup = item[coordinateKeys.fulldesc];
+    const groupInfo = groupsMap.get(itemGroup);
+
+    const getValue = (
+      isInd: boolean,
+      value: number,
+      total: number,
+      colType: string,
+    ) => {
+      if (colType === 'info') {
+        return isInd ? value : calulateForValue(value, total)?.toFixed(2);
+      }
+      if (colType === 'info_total') {
+        return isInd ? caluclateForInd(value, total)?.toFixed(2) : value;
+      }
+      return value;
+    };
+
+    if (groupInfo) {
+      const { group: foundGroup, index: foundGroupIndex } = groupInfo;
+      const fountPrevGroup = groups[foundGroupIndex - 1];
+      const isLastGroup = foundGroupIndex === activeGroups.length - 1;
+
+      const infoCol = {
+        [infoColumnName]: isLastGroup
+          ? `${
+              fountPrevGroup
+                ? `от ${getValue(
+                    isInd,
+                    fountPrevGroup.lessThen,
+                    valueForInfoColumn,
+                    'info',
+                  )}`
+                : ''
+            }`
+          : `${
+              fountPrevGroup
+                ? `от ${getValue(
+                    isInd,
+                    fountPrevGroup.lessThen,
+                    valueForInfoColumn,
+                    'info',
+                  )}`
+                : ''
+            } до ${getValue(
+              isInd,
+              foundGroup.lessThen,
+              valueForInfoColumn,
+              'info',
+            )}`,
+      };
+      const infoColTotal = {
+        [infoColumnNameTotal]: isLastGroup
+          ? `${
+              fountPrevGroup
+                ? `от ${getValue(
+                    isInd,
+                    fountPrevGroup.lessThen,
+                    valueForInfoColumn,
+                    'info_total',
+                  )}`
+                : ''
+            }`
+          : `${
+              fountPrevGroup
+                ? `от ${getValue(
+                    isInd,
+                    fountPrevGroup.lessThen,
+                    valueForInfoColumn,
+                    'info_total',
+                  )}`
+                : ''
+            } до ${getValue(
+              isInd,
+              foundGroup.lessThen,
+              valueForInfoColumn,
+              'info_total',
+            )}`,
+      };
+
+      return {
+        ...item,
+        ...infoCol,
+        ...infoColTotal,
+      };
+    }
+    return item;
+  });
+};
+
+export const addNullKeysToData = (
+  data: any[] = [],
+  dataKeys: string[] = [],
+) => {
+  data.forEach(item => {
+    dataKeys.forEach(key => {
+      if (!item[key]) {
+        item[key] = null;
+      }
+    });
+  });
+};
+
+export const addPeriodNameMapping = (
+  formData = {
+    group_by_period: false,
+    use_fixed_periods: false,
+    fixed_comparison_period: 'none',
+    fixed_monthly_period: 'last_12_month',
+    fixed_weekly_period: 'last_52_week',
+  },
+  data: any[],
+  periodNameMapping: PeriodNameMappingOption[] = [],
+  periodKey: string,
+  periodValues: {
+    comparsionPeriodListValues: string[];
+    periodListValues: string[];
+  },
+  selectors: InitialState['selectors'],
+  selectedPeriod: {
+    period: string[];
+    comparison_period: string[];
+  } = {
+    period: [],
+    comparison_period: [],
+  },
+) => {
+  const {
+    group_by_period,
+    use_fixed_periods,
+    fixed_comparison_period,
+    fixed_monthly_period,
+    fixed_weekly_period,
+  } = formData;
+
+  if (!group_by_period || data.length === 0) {
+    return { data, periodValues: undefined };
+  }
+  const JOIN_SYMBOL = '|-|';
+
+  const { period, comparisonPeriod } = selectors;
+
+  let selectorPeriodOption = { ...period.selectedOptions };
+  let selectorComparisonPeriodOption = {
+    ...(comparisonPeriod.selectedOptions &&
+    Object.keys(comparisonPeriod.selectedOptions).length > 0
+      ? comparisonPeriod.selectedOptions
+      : {
+          label: 'Аналогичный период прошлого года',
+          value: 'analogous_period_last_year',
+          isNotActive: false,
+        }),
+  };
+
+  const useFixedPeriod = use_fixed_periods;
+  const fixedPeriod =
+    period?.periodType === 'W' ? fixed_weekly_period : fixed_monthly_period;
+  const fixedComparisonPeriod =
+    fixed_comparison_period === 'none'
+      ? 'analogous_period_last_year'
+      : fixed_comparison_period;
+
+  if (useFixedPeriod) {
+    if (fixedPeriod) {
+      selectorPeriodOption = period.options.find(
+        option => option.value === fixedPeriod,
+      ) || {
+        value: fixedPeriod,
+        label: fixedPeriod,
+        isCustom: false,
+      };
+    }
+    if (fixedComparisonPeriod) {
+      selectorComparisonPeriodOption = period.options.find(
+        option => option.value === fixedComparisonPeriod,
+      ) || {
+        value: fixedComparisonPeriod,
+        label: fixedComparisonPeriod,
+        isCustom: false,
+      };
+    }
+  }
+
+  const {
+    period: selectedPeriodValues,
+    comparison_period: selectedComparisonPeriodValues,
+  } = selectedPeriod;
+  const { comparsionPeriodListValues, periodListValues } = periodValues;
+  const comparisonPeriodValue = comparsionPeriodListValues[0] || '';
+  const periodValue = periodListValues[0] || '';
+  const isCustomPeriod = selectorPeriodOption?.isCustom;
+  const isCustomComparisonPeriod = selectorComparisonPeriodOption?.isCustom;
+
+  const selectedPeriodValue = isCustomPeriod
+    ? 'custom'
+    : selectorPeriodOption?.value || '';
+  const selectedComparisonPeriodValue = isCustomComparisonPeriod
+    ? 'custom'
+    : selectorComparisonPeriodOption?.value || '';
+
+  const periodMappingOption = periodNameMapping.find(
+    option =>
+      option.period_value.split(JOIN_SYMBOL).includes(selectedPeriodValue) &&
+      option.comparison_period_value
+        .split(JOIN_SYMBOL)
+        .includes(selectedComparisonPeriodValue) &&
+      option.period_variant.split(JOIN_SYMBOL).includes('current'),
+  );
+
+  const comparisonPeriodMappingOption = periodNameMapping.find(
+    option =>
+      option.period_value.split(JOIN_SYMBOL).includes(selectedPeriodValue) &&
+      option.comparison_period_value
+        .split(JOIN_SYMBOL)
+        .includes(selectedComparisonPeriodValue) &&
+      option.period_variant.split(JOIN_SYMBOL).includes('comparison'),
+  );
+
+  const finalPeriodValues: any[] = [
+    comparisonPeriodValue === 'comparison_period'
+      ? t('Comparison Period')
+      : comparisonPeriodValue,
+    periodValue === 'period' ? t('Period') : periodValue,
+  ];
+
+  data.forEach(item => {
+    const isPeriod =
+      item[periodKey] ===
+      (periodValue === 'period' ? t('Period') : periodValue);
+
+    if (isPeriod && periodMappingOption) {
+      const resultValue = [];
+      if (periodMappingOption.use_alias) {
+        resultValue.push(periodMappingOption.alias);
+      }
+      if (periodMappingOption.use_label) {
+        resultValue.push(selectorPeriodOption?.label);
+      }
+      if (periodMappingOption.use_last_period_date) {
+        resultValue.push(
+          selectedPeriodValues?.[selectedPeriodValues.length - 1],
+        );
+      }
+
+      finalPeriodValues[1] = resultValue.join(' - ');
+      item[periodKey] = resultValue.join(' - ');
+    }
+    if (!isPeriod && comparisonPeriodMappingOption) {
+      const resultValue = [];
+      if (comparisonPeriodMappingOption.use_alias) {
+        resultValue.push(comparisonPeriodMappingOption.alias);
+      }
+      if (comparisonPeriodMappingOption.use_label) {
+        resultValue.push(selectorComparisonPeriodOption?.label);
+      }
+      if (comparisonPeriodMappingOption.use_last_period_date) {
+        resultValue.push(
+          selectedComparisonPeriodValues?.[
+            selectedComparisonPeriodValues.length - 1
+          ],
+        );
+      }
+
+      finalPeriodValues[0] = resultValue.join(' - ');
+      item[periodKey] = resultValue.join(' - ');
+    }
+  });
+  return { data, periodValues: finalPeriodValues };
+};

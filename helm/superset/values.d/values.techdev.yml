@@ -1,0 +1,58 @@
+supersetNode:
+  resources:
+    limits:
+      # cpu: 8
+      memory: 4Gi
+    requests:
+      cpu: 4
+      memory: 4Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+supersetWorker:
+  resources:
+    limits:
+      # cpu: 4
+      memory: 4Gi
+    requests:
+      cpu: 2
+      memory: 4Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+redis:
+  master:
+    resources:
+      limits:
+        cpu: 4
+        memory: 4Gi
+      requests:
+        cpu: 4
+        memory: 4Gi 
+
+configOverrides:
+  kс_ssl_off: |
+    import os
+    from urllib.parse import urlparse
+    import requests
+
+    _issuer = os.getenv("OIDC_ISSUER_URL", "")
+    _kc_host = urlparse(_issuer).hostname
+
+    _old_request = requests.sessions.Session.request
+
+    def _patched_request(self, method, url, **kwargs):
+        host = urlparse(url).hostname
+        if _kc_host and host == _kc_host:
+            kwargs["verify"] = False
+        return _old_request(self, method, url, **kwargs)
+
+    requests.sessions.Session.request = _patched_request

@@ -1,0 +1,315 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import React, {
+  useRef,
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  forwardRef,
+  useImperativeHandle,
+  useLayoutEffect,
+} from 'react';
+import { LegendState, styled } from '@superset-ui/core';
+import { ECharts, init } from 'echarts';
+import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
+import CustomLegend, { CustomLegendItem } from './CustomLegend';
+
+// Mirrors CustomLegendInfo from customSettingsHelpers — kept local to avoid
+// a cross-package deep import.
+type CustomLegendInfo = {
+  allData: string[];
+  maxHeight: number;
+  fontSize: number;
+  minFontSize: number;
+  orientation: 'top' | 'bottom';
+};
+
+const Styles = styled.div<EchartsStylesProps>`
+  height: ${({ height }) => height}px;
+  width: ${({ width }) => width}px;
+  flex-shrink: 0;
+`;
+
+function Echart(
+  {
+    width,
+    height,
+    echartOptions,
+    eventHandlers,
+    zrEventHandlers,
+    selectedValues = {},
+    refs,
+    onLegendStateChanged,
+  }: EchartsProps,
+  ref: React.Ref<EchartsHandler>,
+) {
+  const divRef = useRef<HTMLDivElement>(null);
+  if (refs) {
+    // eslint-disable-next-line no-param-reassign
+    refs.divRef = divRef;
+  }
+  const chartRef = useRef<ECharts>();
+  const currentSelection = useMemo(
+    () => Object.keys(selectedValues) || [],
+    [selectedValues],
+  );
+  const previousSelection = useRef<string[]>([]);
+
+  const [selectedState, setSelectedState] = useState<Record<string, boolean>>(
+    {},
+  );
+
+  useImperativeHandle(ref, () => ({
+    getEchartInstance: () => chartRef.current,
+  }));
+
+  // Extract the custom legend side-channel and strip it before passing to
+  // ECharts (which would warn about unknown keys).
+  const { __customLegend: customLegendInfo, ...setOptionReady } =
+    (echartOptions || {}) as Record<string, any>;
+
+  const hasCustomLegend = !!customLegendInfo;
+
+  // Stable key that changes only when the series list changes — triggers
+  // CustomLegend to reset pagination and re-measure page boundaries.
+  const legendKey = useMemo(
+    () =>
+      (customLegendInfo as CustomLegendInfo | undefined)?.allData?.join(
+        '\x00',
+      ) ?? '',
+    [customLegendInfo],
+  );
+
+  // Initialize selectedState from legend.selected whenever the series list
+  // changes.  Between series changes, local state is the source of truth.
+  useEffect(() => {
+    if (!hasCustomLegend) return;
+    const legSelected: Record<string, boolean> =
+      (setOptionReady as any)?.legend?.selected ?? {};
+    const allData: string[] =
+      (customLegendInfo as CustomLegendInfo)?.allData ?? [];
+    const initial: Record<string, boolean> = {};
+    allData.forEach(name => {
+      initial[name] = legSelected[name] !== false;
+    });
+    setSelectedState(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [legendKey, hasCustomLegend]);
+
+  // Build CustomLegendItem[] from echartOptions series colors + selectedState.
+  const customLegendItems: CustomLegendItem[] = useMemo(() => {
+    if (!hasCustomLegend) return [];
+    const info = customLegendInfo as CustomLegendInfo;
+    const allData: string[] = info?.allData ?? [];
+
+    // Try to resolve series color from itemStyle or lineStyle.
+    const colorMap: Record<string, string> = {};
+    const seriesArr: any[] = (setOptionReady as any)?.series ?? [];
+    seriesArr.forEach((s: any) => {
+      if (s?.name) {
+        colorMap[s.name] =
+          s.itemStyle?.color ?? s.lineStyle?.color ?? s.color ?? '';
+      }
+      // Pie (and similar) charts store per-slice colors on data items, not on
+      // the series itself.  Scan data items so pie legend icons get their real
+      // color instead of falling back to grey.
+      if (Array.isArray(s?.data)) {
+        s.data.forEach((d: any) => {
+          if (!d || typeof d !== 'object') return;
+          const dName: string | undefined = d.name;
+          if (dName && !colorMap[dName]) {
+            colorMap[dName] = d.itemStyle?.color ?? d.color ?? '';
+          }
+        });
+      }
+    });
+
+    return allData.map(name => ({
+      name,
+      color: colorMap[name] || '#666',
+      selected: selectedState[name] !== false,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCustomLegend, legendKey, selectedState, setOptionReady?.series]);
+
+  // Toggle a legend series and keep selectedState + ECharts model in sync.
+  const handleLegendToggle = useCallback(
+    (name: string) => {
+      setSelectedState(prev => {
+        const next = { ...prev, [name]: !prev[name] };
+        onLegendStateChanged?.(next as LegendState);
+        return next;
+      });
+    },
+    [onLegendStateChanged],
+  );
+
+  // Updated on every render so the stable callbacks always read the current value.
+  const isPieRef = useRef(false);
+  isPieRef.current = ((setOptionReady as any)?.series ?? []).some(
+    (s: any) => s.type === 'pie',
+  );
+
+  const handleLegendHighlight = useCallback((name: string) => {
+    if (isPieRef.current) {
+      chartRef.current?.dispatchAction({ type: 'highlight', name });
+    }
+  }, []);
+
+  const handleLegendDownplay = useCallback((name: string) => {
+    if (isPieRef.current) {
+      chartRef.current?.dispatchAction({ type: 'downplay', name });
+    }
+  }, []);
+
+  // Legend always occupies exactly maxHeight pixels; canvas gets the rest.
+  const canvasHeight = hasCustomLegend
+    ? Math.max(0, height - (customLegendInfo as CustomLegendInfo).maxHeight)
+    : height;
+
+  useEffect(() => {
+    if (!divRef.current) return;
+    if (!chartRef.current) {
+      chartRef.current = init(divRef.current);
+    }
+
+    // Wrap click handler to swallow clicks on graphic elements.
+    const wrappedHandlers = {
+      ...(eventHandlers || {}),
+      ...(eventHandlers?.click
+        ? {
+            click: (params: any) => {
+              if (params?.componentType === 'graphic') return;
+              eventHandlers.click(params);
+            },
+          }
+        : {}),
+    };
+
+    Object.entries(wrappedHandlers).forEach(([name, handler]) => {
+      chartRef.current?.off(name);
+      chartRef.current?.on(name, handler as any);
+    });
+
+    Object.entries(zrEventHandlers || {}).forEach(([name, handler]) => {
+      chartRef.current?.getZr().off(name);
+      chartRef.current?.getZr().on(name, handler);
+    });
+
+    // The custom legend hides ECharts' built-in legend (show: false), but
+    // the legend model still controls series/slice visibility via
+    // legend.selected.  notMerge=true resets selected to all-true on every
+    // call, so re-inject the current React selection state each time.
+    const optionsToApply = hasCustomLegend
+      ? {
+          ...setOptionReady,
+          legend: Array.isArray(setOptionReady.legend)
+            ? (setOptionReady.legend as any[]).map((l: any) => ({
+                ...l,
+                selected: selectedState,
+              }))
+            : { ...setOptionReady.legend, selected: selectedState },
+        }
+      : setOptionReady;
+
+    chartRef.current.setOption(optionsToApply, true);
+  }, [
+    echartOptions,
+    eventHandlers,
+    zrEventHandlers,
+    hasCustomLegend,
+    selectedState,
+  ]);
+
+  // Resize the ECharts canvas whenever the available canvas dimensions change.
+  useEffect(() => {
+    chartRef.current?.resize({ width, height: canvasHeight });
+  }, [width, canvasHeight]);
+
+  // highlighting
+  useEffect(() => {
+    if (!chartRef.current) return;
+    chartRef.current.dispatchAction({
+      type: 'downplay',
+      dataIndex: previousSelection.current.filter(
+        value => !currentSelection.includes(value),
+      ),
+    });
+    if (currentSelection.length) {
+      chartRef.current.dispatchAction({
+        type: 'highlight',
+        dataIndex: currentSelection,
+      });
+    }
+    previousSelection.current = currentSelection;
+  }, [currentSelection]);
+
+  // did mount / unmount
+  useEffect(() => {
+    chartRef.current?.resize({ width, height: canvasHeight });
+    return () => chartRef.current?.dispose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useLayoutEffect(() => {
+    chartRef.current?.resize({ width, height: canvasHeight });
+  }, [width, canvasHeight]);
+
+  const canvas = <Styles ref={divRef} height={canvasHeight} width={width} />;
+
+  const info = hasCustomLegend ? (customLegendInfo as CustomLegendInfo) : null;
+  // 'column-reverse': canvas (first in DOM) renders at bottom, legend at top → orientation=top ✓
+  // 'column':         canvas (first in DOM) renders at top, legend at bottom → orientation=bottom ✓
+  const isBottom = info?.orientation === 'bottom';
+  const legendNode = info ? (
+    <CustomLegend
+      key={`${legendKey}:${info.fontSize}:${info.minFontSize}`}
+      items={customLegendItems}
+      maxHeight={info.maxHeight}
+      fontSize={info.fontSize}
+      minFontSize={info.minFontSize}
+      orientation={info.orientation}
+      width={width}
+      onToggle={handleLegendToggle}
+      onHighlight={handleLegendHighlight}
+      onDownplay={handleLegendDownplay}
+    />
+  ) : null;
+
+  // canvas is always the first child so React never unmounts/remounts the
+  // underlying DOM node when hasCustomLegend or orientation changes.
+  // flexDirection controls visual order without touching the DOM structure.
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: isBottom ? 'column' : 'column-reverse',
+        width,
+        height,
+        overflow: 'hidden',
+      }}
+    >
+      {canvas}
+      {legendNode}
+    </div>
+  );
+}
+
+export default forwardRef(Echart);

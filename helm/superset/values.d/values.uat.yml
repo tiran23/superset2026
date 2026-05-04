@@ -1,0 +1,49 @@
+# при необходимости в данном файле можно переопределить любые значения из файла values.yml
+# эти значения буду включены в Ci релиз
+# при необходимости в данном файле можно переопределить любые значения из файла values.yml
+# эти значения буду включены в Ci релиз
+supersetNode:
+  resources:
+    limits:
+      # cpu: 8
+      memory: 12Gi
+    requests:
+      cpu: 8
+      memory: 12Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+supersetWorker:
+  resources:
+    limits:
+      #cpu: 4
+      memory: 6Gi
+    requests:
+      cpu: 4
+      memory: 6Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.7
+    targetMemoryUtilizationKoef: 0.7
+
+redis:
+  master:
+    resources:
+      limits:
+        cpu: 4
+        memory: 4Gi
+      requests:
+        cpu: 4
+        memory: 4Gi 
+
+tolerations: 
+  - key: "dedicated"
+    operator: "Equal"
+    value: "bi"
+    effect: "PreferNoSchedule"

@@ -1,0 +1,224 @@
+import { CoordinateKeys } from './types';
+import { formPeriods } from './simpleHelpers';
+
+const NO_SELECTOR_VALUE = 'No selector';
+
+const appendUnique = (target: any[], value: unknown) => {
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    value === NO_SELECTOR_VALUE ||
+    target.includes(value)
+  ) {
+    return;
+  }
+  target.push(value);
+};
+
+const createOrderMap = (values: any[]) =>
+  values.reduce((acc: Map<any, number>, value, index) => {
+    if (!acc.has(value)) {
+      acc.set(value, index);
+    }
+    return acc;
+  }, new Map<any, number>());
+
+const getOrderIndex = (orderMap: Map<any, number>, value: any) => {
+  if (orderMap.has(value)) {
+    return orderMap.get(value) as number;
+  }
+  return Number.MAX_SAFE_INTEGER;
+};
+
+export const sortData = (
+  data: any,
+  formData: any,
+  coordinateKeys: CoordinateKeys,
+  query: any = { selected_period: {} },
+  colLabel: any = {
+    market: 'mkt_name',
+    product: 'fulldesc',
+    period: 'per_name',
+  },
+  mappedPeriodValues?: any[] | undefined,
+) => {
+  const groupByPeriod = formData.group_by_period || false;
+
+  const {
+    periodListValues: periodListValuesForSort,
+    comparsionPeriodListValues: comparsionPeriodListValuesForSort,
+  } = formPeriods(
+    query,
+    groupByPeriod,
+    true,
+    Object.keys(data[0] || {}).includes(coordinateKeys.periodIdentifier),
+  );
+  const periodListValues = mappedPeriodValues || [
+    ...comparsionPeriodListValuesForSort,
+    ...periodListValuesForSort,
+  ];
+
+  if (!Array.isArray(data) || !formData?.selectors) {
+    return data;
+  }
+
+  const { selectors: selectorsData = {} } = formData;
+  const { selectors = {} } = selectorsData;
+
+  const useTotalProductTotalMarket =
+    formData.use_total_product_total_market || false;
+  const useTotalMarket = formData.use_total_market || false;
+  const useTotalProduct = formData.use_total_product || false;
+  const add100Market = useTotalMarket || useTotalProductTotalMarket;
+  const add100Product = useTotalProduct || useTotalProductTotalMarket;
+
+  const selectedMarketsLabels = Array.isArray(selectors.market.selectedOptions)
+    ? selectors.market.selectedOptions.map((el: any) => el.label)
+    : [selectors.market.selectedOptions.label];
+  const selectedMarketsLabels100 = Array.isArray(
+    selectors.marketAll.selectedOptions,
+  )
+    ? selectors.marketAll.selectedOptions.map((el: any) => el.label)
+    : [selectors.marketAll.selectedOptions.label];
+
+  const selectedProductsLabels = Array.isArray(
+    selectors.product.selectedOptions,
+  )
+    ? selectors.product.selectedOptions.map((el: any) =>
+        el.productMode === 'basic'
+          ? el.label || el.fullTitle
+          : el.fullTitle || el.label,
+      )
+    : [
+        selectors.product.selectedOptions?.productMode === 'basic'
+          ? selectors.product.selectedOptions.label ||
+            selectors.product.selectedOptions.fullTitle
+          : selectors.product.selectedOptions.fullTitle ||
+            selectors.product.selectedOptions.label,
+      ];
+
+  const selectedProductsLabels100 = Array.isArray(
+    selectors.productAll.selectedOptions,
+  )
+    ? selectors.productAll.selectedOptions.map((el: any) =>
+        el.productMode === 'basic'
+          ? el.label || el.fullTitle
+          : el.fullTitle || el.label,
+      )
+    : [
+        selectors.productAll.selectedOptions?.productMode === 'basic'
+          ? selectors.productAll.selectedOptions.label ||
+            selectors.productAll.selectedOptions.fullTitle
+          : selectors.productAll.selectedOptions.fullTitle ||
+            selectors.productAll.selectedOptions.label,
+      ];
+
+  const groupsEnabled = formData.selectors.groupsEnabled || false;
+  const selectedSelectorsForSorting: {
+    selectedMarkets: string[];
+    selectedProducts: string[];
+  } = {
+    selectedMarkets: [
+      ...(add100Market ? selectedMarketsLabels100 : []),
+      ...(add100Market
+        ? selectedMarketsLabels.filter(
+            (label: string) => !selectedMarketsLabels100.includes(label),
+          )
+        : selectedMarketsLabels),
+    ],
+    selectedProducts: groupsEnabled
+      ? formData.customizeOptions.productGroupOptions.groups.map(
+          (g: any) => g.name,
+        )
+      : [
+          ...(add100Product ? selectedProductsLabels100 : []),
+          ...(add100Product
+            ? selectedProductsLabels.filter(
+                (label: string) => !selectedProductsLabels100.includes(label),
+              )
+            : selectedProductsLabels),
+        ],
+  };
+
+  const MARKET_KEY = colLabel.market;
+  const PRODUCT_KEY = colLabel.product;
+  const PERIOD_KEY = colLabel.period;
+
+  const hasMarketKey = data.some(item => item && MARKET_KEY in item);
+  const hasProductKey = data.some(item => item && PRODUCT_KEY in item);
+  const hasPeriodKey = data.some(item => item && PERIOD_KEY in item);
+
+  if (!hasMarketKey && !hasProductKey && !hasPeriodKey) {
+    return data;
+  }
+
+  const marketOrder: any[] = [];
+  const productOrder: any[] = [];
+  const periodOrder: any[] = periodListValues;
+
+  if (hasMarketKey) {
+    selectedSelectorsForSorting.selectedMarkets.forEach((value: string) =>
+      appendUnique(marketOrder, value),
+    );
+    data.forEach(item => appendUnique(marketOrder, item[MARKET_KEY]));
+  }
+
+  if (hasProductKey) {
+    selectedSelectorsForSorting.selectedProducts.forEach((value: string) =>
+      appendUnique(productOrder, value),
+    );
+    data.forEach(item => appendUnique(productOrder, item[PRODUCT_KEY]));
+  }
+
+  if (hasPeriodKey) {
+    data.forEach(item => appendUnique(periodOrder, item[PERIOD_KEY]));
+  }
+
+  const marketOrderMap = createOrderMap(marketOrder);
+  const productOrderMap = createOrderMap(productOrder);
+  const periodOrderMap = createOrderMap(periodOrder);
+
+  const dataWithIndex = data.map((item, index) => ({ item, index }));
+
+  const prepareValue = (value: unknown) => {
+    if (value === null || value === undefined) {
+      return value;
+    }
+
+    return String(value).split('|<--|')[0];
+  };
+
+  dataWithIndex.sort((a, b) => {
+    if (hasMarketKey) {
+      const marketIndexDiff =
+        getOrderIndex(marketOrderMap, prepareValue(a.item?.[MARKET_KEY])) -
+        getOrderIndex(marketOrderMap, prepareValue(b.item?.[MARKET_KEY]));
+      if (marketIndexDiff !== 0) {
+        return marketIndexDiff;
+      }
+    }
+
+    if (hasProductKey) {
+      const productIndexDiff =
+        getOrderIndex(productOrderMap, prepareValue(a.item?.[PRODUCT_KEY])) -
+        getOrderIndex(productOrderMap, prepareValue(b.item?.[PRODUCT_KEY]));
+      if (productIndexDiff !== 0) {
+        return productIndexDiff;
+      }
+    }
+
+    if (hasPeriodKey) {
+      const periodIndexDiff =
+        getOrderIndex(periodOrderMap, prepareValue(a.item?.[PERIOD_KEY])) -
+        getOrderIndex(periodOrderMap, prepareValue(b.item?.[PERIOD_KEY]));
+      if (periodIndexDiff !== 0) {
+        return periodIndexDiff;
+      }
+    }
+
+    return a.index - b.index;
+  });
+
+  return dataWithIndex.map(({ item }) => item);
+};

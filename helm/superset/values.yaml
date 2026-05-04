@@ -1,0 +1,1077 @@
+image:
+  repository: git.dfserver.ru:5050/korus/bi/superset
+  tag: dev
+  pullPolicy: Always
+
+imagePullSecrets:
+  - name: docker-registry-secret
+
+initImage:
+  repository: apache/superset
+  tag: dockerize
+  pullPolicy: IfNotPresent
+
+# -- Provide a name to override the name of the chart
+nameOverride: ~
+# -- Provide a name to override the full names of resources
+fullnameOverride: ~
+
+# -- User ID directive. This user must have enough permissions to run the bootstrap script
+# Running containers as root is not recommended in production. Change this to another UID - e.g. 1000 to be more secure
+runAsUser: 1000
+
+# -- Specify service account name to be used
+serviceAccountName: superset-dev
+serviceAccount:
+  # -- Create custom service account for Superset. If create: true and serviceAccountName is not provided, `superset.fullname` will be used.
+  create: true
+  annotations: {}
+
+# -- Install additional packages and do any other bootstrap configuration in this script
+# For production clusters it's recommended to build own image with this step done in CI
+# @default -- see `values.yaml`
+bootstrapScript: |
+  #!/bin/bash
+  echo "Ожидаем монтирования секретов из HCV"
+  secrets_count="{{ len .Values.secretProvider.secrets }}"
+  # т.к. изменения пода применяются раньше, чем изменения sercreStoreImport - то возможна ситуация, когда под запускается с мЕньшим кол-вом серкетом, чем нужно. 
+  # Поэтому будем ждать, пока кол-во секретов не станет нужным
+  for i in $(seq 1 100); do 
+      echo "Текущее кол-во примонтированных секретов: $(ls -1 ${SECRETS_MOUNT_PATH} | wc -l ). Запрошенное: ${secrets_count}"
+      if [ $(ls -1 ${SECRETS_MOUNT_PATH} | wc -l ) -ge ${secrets_count} ]; then
+          echo "Текущее кол-во примонтированных секретов: $(ls -1 ${SECRETS_MOUNT_PATH} | wc -l ) соответствует запрошеному. Продолжаем выполнение скрипта..."
+          break;
+      elif [ $(ls -1 ${SECRETS_MOUNT_PATH} | wc -l ) -lt ${secrets_count} ] && [ ${i} -ge 99 ];then
+          echo "Время ожидания монтирования секретов превышено, выходим!"
+          exit 1
+      fi
+      sleep 3
+  done
+  for file in $(ls ${SECRETS_MOUNT_PATH}); do
+          variable_name=$(echo $file)
+          echo "file=$file ---> variable=$variable_name"
+          export $variable_name="$(cat ${SECRETS_MOUNT_PATH}/$file)";
+  done;
+  if [ ! -f ~/bootstrap ]; then echo "Running Superset with uid {{ .Values.runAsUser }}" > ~/bootstrap; fi
+
+# -- The name of the secret which we will use to generate a superset_config.py file
+# Note: this secret must have the key superset_config.py in it and can include other files as well
+configFromSecret: '{{ template "superset.fullname" . }}-config'
+
+# -- The name of the secret which we will use to populate env vars in deployed pods
+# This can be useful for secret keys, etc.
+envFromSecret: '{{ template "superset.fullname" . }}-env'
+# -- This can be a list of templated strings
+envFromSecrets: []
+
+# -- Extra environment variables that will be passed into pods
+extraEnv:
+  FLOWER_UNAUTHENTICATED_API: "true"
+  # Different gunicorn settings, refer to the gunicorn documentation
+  # https://docs.gunicorn.org/en/stable/settings.html#
+  # These variables are used as Flags at the gunicorn startup
+  # https://github.com/apache/superset/blob/master/docker/run-server.sh#L22
+  # Extend timeout to allow long running queries.
+  # GUNICORN_TIMEOUT: 300
+  # Increase the gunicorn worker amount, can improve performance drastically
+  # See: https://docs.gunicorn.org/en/stable/design.html#how-many-workers
+  GUNICORN_TIMEOUT: 600
+  SERVER_WORKER_AMOUNT: 4
+  WORKER_MAX_REQUESTS: 200
+  SERVER_WORKER_CLASS: gevent
+  SERVER_WORKER_CONNECTIONS: 500
+  # WORKER_MAX_REQUESTS_JITTER: 0
+  # SERVER_THREADS_AMOUNT: 20
+  # GUNICORN_KEEPALIVE: 2
+  # SERVER_LIMIT_REQUEST_LINE: 0
+  # SERVER_LIMIT_REQUEST_FIELD_SIZE: 0
+
+  # OAUTH_HOME_DOMAIN: ..
+  # # If a whitelist is not set, any address that can use your OAuth2 endpoint will be able to login.
+  # #   this includes any random Gmail address if your OAuth2 Web App is set to External.
+  # OAUTH_WHITELIST_REGEX: ...
+
+# -- Extra environment variables in RAW format that will be passed into pods
+extraEnvRaw:
+  []
+  # Load DB password from other secret (e.g. for zalando operator)
+  # - name: DB_PASS
+  #   valueFrom:
+  #     secretKeyRef:
+  #       name: superset.superset-postgres.credentials.postgresql.acid.zalan.do
+  #       key: password
+
+# -- Extra environment variables to pass as secrets
+extraSecretEnv:
+  {}
+  # MAPBOX_API_KEY: ...
+  # # Google API Keys: https://console.cloud.google.com/apis/credentials
+  # GOOGLE_KEY: ...
+  # GOOGLE_SECRET: ...
+  #   # Generate your own secret key for encryption. Use openssl rand -base64 42 to generate a good key
+  #  SUPERSET_SECRET_KEY: 'CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET'
+
+# -- Extra files to mount on `/app/pythonpath`
+extraConfigs:
+  import_datasources.yaml: |
+    databases:
+    - allow_file_upload: true
+      allow_ctas: true
+      allow_cvas: true
+      allow_run_async: true
+  grant_rights.py: |-
+    {{ .Files.Get "files/grant_rights.py" }}
+  superset_tasks.py: |-
+    {{ .Files.Get "files/superset_tasks.py" }}
+# -- Extra files to mount on `/app/pythonpath` as secrets
+extraSecrets:
+  keycloak_security_manager.py: |-
+    {{ .Files.Get "files/keycloak_security_manager.py" }}
+
+extraVolumes:
+  - name: secrets
+    csi:
+      driver: secrets-store.csi.k8s.io
+      readOnly: true
+      volumeAttributes:
+        secretProviderClass: "{{ .Values.secretProvider.name }}"
+  # - name: customConfig
+  #   configMap:
+  #     name: '{{ template "superset.fullname" . }}-custom-config'
+  # - name: additionalSecret
+  #   secret:
+  #     secretName: my-secret
+  #     defaultMode: 0600
+
+extraVolumeMounts:
+  - name: secrets
+    mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+    readOnly: true
+  # - name: customConfig
+  #   mountPath: /mnt/config
+  #   readOnly: true
+  # - name: additionalSecret:
+  #   mountPath: /mnt/secret
+
+# -- A dictionary of overrides to append at the end of superset_config.py - the name does not matter
+# WARNING: the order is not guaranteed
+# Files can be passed as helm --set-file configOverrides.my-override=my-file.py
+configOverrides:
+  additional_params: |
+    SUPERSET_DASHBOARD_POSITION_DATA_LIMIT = 400000
+    SUPERSET_WEBSERVER_TIMEOUT = 1200
+  logging: |
+    from superset.utils.custom_logging_configurator import CustomLoggingConfigurator
+    LOGGING_CONFIGURATOR = CustomLoggingConfigurator()
+    LOG_LEVEL = logging.DEBUG
+
+  extra_corp_color_scheme: |
+    EXTRA_CATEGORICAL_COLOR_SCHEMES = [
+          {
+              "id": "Temp_Palette",
+              "label": "Temp_Palette",
+              "colors": [
+                  "#675895", "#4697E2", "#CB4B7A", "#FFB500", "#204188",
+                  "#F06E2D", "#03A577", "#3265D2", "#CA5113", "#0C644A",
+                  "#A082F3", "#B37F01", "#83304E", "#23A9B2", "#2B2F61",
+                  "#4D9300", "#5852CC", "#E75C4D", "#A0522D", "#6A8DDC",
+                  "#52BE55", "#C96AAB", "#E5AEA2", "#307880", "#84D2CB",
+                  "#E3C92D", "#E093AF", "#96CD8D", "#B5D5F3", "#F1C87F"
+              ]
+          }
+      ]  
+
+  features: |
+    FEATURE_FLAGS = { 
+      "ALERT_REPORTS": True,
+      "ENABLE_TEMPLATE_PROCESSING": True,
+      "HORIZONTAL_FILTER_BAR": True,
+      "DASHBOARD_VIRTUALIZATION": True,
+      "THUMBNAILS": True,
+      "DRILL_BY": True,
+      "ALLOW_FULL_CSV_EXPORT": True,
+      "CACHE_IMPERSONATION": True,
+      "DASHBOARD_FILTERS_EXPERIMENTAL": True,
+      "DASHBOARD_NATIVE_FILTERS_SET": True,
+      "DASHBOARD_NATIVE_FILTERS": True,
+      "DASHBOARD_RBAC": True,
+      "GLOBAL_ASYNC_QUERIES": True
+      }
+  locale: |
+    LANGUAGES = {
+        "ru": {"flag": "ru", "name": "Русский"},
+        "en": {"flag": "us", "name": "English"}
+    }
+    BABEL_DEFAULT_LOCALE = "ru"
+
+  alerts_reports: |
+    ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
+    WEBDRIVER_BASEURL = "http://superset:8088/"
+    # The base URL for the email report hyperlinks.
+    WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
+  oidc_auth: |
+    # Блок авторизации keycloak
+    from keycloak_security_manager import OIDCSecurityManager
+    from flask_appbuilder.security.manager import AUTH_OID
+    AUTH_TYPE = AUTH_OID
+    SECRET_KEY: "asdadasdasdasjldhl12j3b12k3bmasdas"
+    OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL")
+    OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET")
+    OIDC_REDIRECT_URL = os.getenv("OIDC_REDIRECT_URL")
+    OIDC_OPENID_REALM =  os.getenv("OIDC_OPENID_REALM")
+    OIDC_CLIENT_ID = os.getenv("OIDC_CLIENT_ID")
+    OIDC_CLIENT_SECRETS =  {
+        "keycloak": {
+            "issuer": f"{OIDC_ISSUER_URL}/realms/{OIDC_OPENID_REALM}",
+            "auth_uri": f"{OIDC_ISSUER_URL}/realms/{OIDC_OPENID_REALM}/protocol/openid-connect/auth",
+            "client_id": OIDC_CLIENT_ID,
+            "client_secret": OIDC_CLIENT_SECRET,
+            "redirect_uris": [
+                OIDC_REDIRECT_URL
+      ],
+            "userinfo_uri": f"{OIDC_ISSUER_URL}/realms/{OIDC_OPENID_REALM}/protocol/openid-connect/userinfo",
+            "token_uri": f"{OIDC_ISSUER_URL}/realms/{OIDC_OPENID_REALM}/protocol/openid-connect/token",
+            "token_introspection_uri": f"{OIDC_ISSUER_URL}/realms/{OIDC_OPENID_REALM}/protocol/openid-connect/token/introspect"
+      }
+    }
+    OIDC_ID_TOKEN_COOKIE_SECURE = False
+    OIDC_OPENID_REALM: os.getenv("OIDC_OPENID_REALM")
+    OIDC_INTROSPECTION_AUTH_METHOD: 'client_secret_post'
+    CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
+    # Блок авторизации keycloak
+    # Will allow user self registration, allowing to create Flask users from Authorized User
+    AUTH_USER_REGISTRATION = False
+    AUTH_ROLES_SYNC_AT_LOGIN = False
+    # The default user self registration role
+    AUTH_USER_REGISTRATION_ROLE = 'Public'
+  extended: |
+    # Excel Options: key/value pairs 
+    # Engine will be passed as kwargs argument to DataFrame.to_excel method.
+    # Header will be used to create set of header rows
+    # note: index option should not be overridden
+    from typing import Any
+    from superset.korus_plugin.korus_export_enum import ExcelExportHeaderKey, ExcelExportDictKey
+    ENABLE_PROXY_FIX = True
+    EXCEL_EXPORT: dict[str, Any] = {
+        ExcelExportDictKey.ENGINE : {
+            
+        },
+        ExcelExportDictKey.HEADER : {
+            "COMPANY" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA,
+                "Label" : "Компания:",
+                "Location" : "title",
+                "Sort" : 10,
+            },
+            "ORDER" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA,
+                "Label" : "Клиентская база:",
+                "Location" : "title",
+                "Sort" : 20, 
+            },
+            "DASHBOARD" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA,
+                "Label" : "Название дашборда:",
+                "Location" : "title",
+                "Sort" : 30, 
+            },
+            "CHART" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA,
+                "Label" : "Название графика:",
+                "Location" : "title",
+                "Sort" : 40,
+            },
+            "SEPARATOR" : {
+                "Type" : ExcelExportHeaderKey.SEPARATOR,
+                "Label" : "Выбранные селекторы:",
+                "Location" : "",
+                "Sort" : 50, 
+            },
+            "MARKETS" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA_SELECTOR,
+                "Label" : "Рынок",
+                "Location" : "label",
+                "Sort" : 60, 
+            },
+            "MARKETS_100" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA_SELECTOR,
+                "Label" : "100% Рынок",
+                "Location" : "label",
+                "Sort" : 70, 
+            },
+            "PRODUCTS" :  {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA_SELECTOR,
+                "Label" : "Продукт",
+                "Location" : "label",
+                "Sort" : 80, 
+            },
+            "PRODUCTS_100" : {
+                "Type" : ExcelExportHeaderKey.EXPORTDATA_SELECTOR,
+                "Label" : "100% Продукт",
+                "Location" : "label",
+                "Sort" : 90, 
+            },
+            "PERIOD" : {
+                "Type" : ExcelExportHeaderKey.SELECTOR_DATE,
+                "Label" : "Период",
+                "Location" : "selected_period",
+                "Sort" : 100, 
+            },
+            "COMPARISON PERIOD" : {
+                "Type" : ExcelExportHeaderKey.SELECTOR_DATE,
+                "Label" : "Период сравнения",
+                "Location" : "selected_comparison_period",
+                "Sort" : 110, 
+            },
+        }
+    }
+  sqlalchemy_engine: |
+    SQLALCHEMY_ENGINE_OPTIONS = {
+      "pool_size": 10,
+      "max_overflow": 5,
+      "pool_timeout": 30,
+      "pool_recycle": 290,
+      "pool_pre_ping": True, 
+    }
+  async_queries: |
+    GLOBAL_ASYNC_QUERIES_JWT_SECRET = os.getenv("GLOBAL_ASYNC_QUERIES_JWT_SECRET")
+  ratelimit: |
+    RATELIMIT_APPLICATION = "500 per second"
+    AUTH_RATE_LIMIT = "500 per second"
+  celery: |
+    from celery.schedules import crontab
+    class CeleryConfig:
+        broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_CELERY_DB}"
+        imports = ("superset.sql_lab")
+        result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_RESULTS_DB}"
+        worker_prefetch_multiplier = 1
+        task_acks_late = False
+        beat_schedule = {
+          "logs-cleanup": {
+              "task": "cleanup_logs",
+              "schedule": crontab(minute=0, hour=1),  # каждый день в 01:00
+          },
+        }
+    CELERY_CONFIG = CeleryConfig
+  logs_cleanup: |
+    from superset.extensions import celery_app
+    @celery_app.task(name="cleanup_logs")
+    def cleanup_logs():
+        """Очистка старых логов из таблицы logs"""
+        # Импортируем ТОЛЬКО внутри функции
+        from superset import db
+        from sqlalchemy import text
+        days = 30
+        sql = text("DELETE FROM logs WHERE dttm < NOW() - ( :days || ' days' )::interval")
+        result = db.session.execute(sql, {"days": days})
+        db.session.commit()
+        return f"Deleted {result.rowcount} rows from logs table"
+# -- Same as above but the values are files
+configOverridesFiles:
+  {}
+  # extend_timeout: extend_timeout.py
+  # enable_oauth: enable_oauth.py
+
+configMountPath: "/app/pythonpath"
+
+extraConfigMountPath: "/app/configs"
+
+service:
+  type: ClusterIP
+  port: 8088
+  annotations:
+    {}
+    # cloud.google.com/load-balancer-type: "Internal"
+  loadBalancerIP: ~
+  nodePort:
+    # -- (int)
+    http: nil
+
+ingress:
+  enabled: true
+  ingressClassName: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/limit-connections: "10000"
+    nginx.ingress.kubernetes.io/proxy-body-size: 1000m
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+  path: /
+  pathType: ImplementationSpecific
+  hosts:
+    - ss-dev-k8s.dfserver.ru
+  tls: []
+  extraHostsRaw: []
+  #  - secretName: chart-example-tls
+  #    hosts:
+  #      - chart-example.local
+
+resources:
+  # We usually recommend not to specify default resources and to leave this as a conscious
+  # choice for the user. This also increases chances charts run on environments with little
+  # resources, such as Minikube. If you do want to specify resources, uncomment the following
+  # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
+  # The limits below will apply to all Superset components. To set individual resource limitations refer to the pod specific values below.
+  # The pod specific values will overwrite anything that is set here.
+  # limits:
+  #   cpu: 6
+  #   memory: 6000Mi
+  # requests:
+  #   cpu: 2
+  #   memory: 1024Mi
+
+# -- Custom hostAliases for all superset pods
+## https://kubernetes.io/docs/tasks/network/customize-hosts-file-for-pods/
+hostAliases: []
+# - hostnames:
+#   - nodns.my.lan
+#   ip: 18.27.36.45
+
+# Superset node configuration
+supersetNode:
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.9
+    targetMemoryUtilizationKoef: 0.8
+
+  # -- Startup command
+  # @default -- See `values.yaml`
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; /usr/bin/run-server.sh"
+  connections:
+    # -- Change in case of bringing your own redis and then also set redis.enabled:false
+    redis_host: "{{ .Release.Name }}-redis-headless"
+    redis_port: "6379"
+    redis_user: ""
+    # redis_password: superset
+    redis_cache_db: "1"
+    redis_celery_db: "0"
+    # Or SSL port is usually 6380
+    # Update following for using Redis with SSL
+    redis_ssl:
+      enabled: false
+      ssl_cert_reqs: CERT_NONE
+    # You need to change below configuration incase bringing own PostgresSQL instance and also set postgresql.enabled:false
+    db_host: "rc1d-32j5884rfkn6dqrs.mdb.yandexcloud.net"
+    db_port: "6432"
+    db_user: test
+    db_pass: test
+    db_name: test
+    clickhouse_dwh_connection_name: ClickHouse common
+    clickhouse_dwh_db: korus_superset_test_schema
+    clickhouse_dwh_table: datamart_postview
+    clickhouse_dwh_host: rc1d-ogqe8pvrjik6lee2.mdb.yandexcloud.net
+    clickhouse_dwh_port: 8443
+    clickhouse_dwh_user: test
+    clickhouse_dwh_password: pass
+  env: {}
+  # -- If true, forces deployment to reload on each upgrade
+  forceReload: true
+  # -- Init containers
+  # @default -- a container waiting for postgres
+  initContainers: 
+    - name: wait-for-postgres-redis
+      image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag }}"
+      imagePullPolicy: "{{ .Values.initImage.pullPolicy }}"
+      envFrom:
+        - secretRef:
+            name: "{{ tpl .Values.envFromSecret . }}"
+      command:
+        - /bin/sh
+        - -c
+        - . {{ .Values.configMountPath }}/superset_bootstrap.sh; dockerize -wait "tcp://$DATABASE_HOST:$DATABASE_PORT" -wait "tcp://$REDIS_HOST:$REDIS_PORT" -timeout 120s
+      volumeMounts:
+        - name: superset-config
+          mountPath: "{{ .Values.configMountPath }}"
+          readOnly: true
+        - name: secrets
+          mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+          readOnly: true
+  # -- Launch additional containers into supersetNode pod
+  extraContainers: []
+  # -- Annotations to be added to supersetNode deployment
+  deploymentAnnotations: {}
+  # -- Labels to be added to supersetNode deployment
+  deploymentLabels: {}
+  # -- Affinity to be added to supersetNode deployment
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to supersetNode deployments
+  topologySpreadConstraints: []
+  # -- Annotations to be added to supersetNode pods
+  podAnnotations: {}
+  # -- Labels to be added to supersetNode pods
+  podLabels: {}
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 15
+    timeoutSeconds: 1
+    failureThreshold: 60
+    periodSeconds: 5
+    successThreshold: 1
+  livenessProbe:
+    tcpSocket:
+      port: 8088
+    initialDelaySeconds: 60
+    periodSeconds: 180
+    timeoutSeconds: 10
+    failureThreshold: 3
+    successThreshold: 1
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 15
+    timeoutSeconds: 30
+    failureThreshold: 6
+    periodSeconds: 120
+    successThreshold: 1
+  # -- Resource settings for the supersetNode pods - these settings overwrite might existing values from the global resources object defined above.
+  resources:
+    limits:
+      # cpu: 6
+      memory: 6000Mi
+    requests:
+      cpu: 2
+      memory: 1024Mi
+  podSecurityContext: {}
+  containerSecurityContext: {}
+  strategy:
+    {}
+    # type: RollingUpdate
+    # rollingUpdate:
+    #   maxSurge: 25%
+    #   maxUnavailable: 25%
+
+# Superset Celery worker configuration
+supersetWorker:
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationKoef: 0.9
+    targetMemoryUtilizationKoef: 0.8
+
+  # -- Worker startup command
+  # @default -- a `celery worker` command
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; celery --app=superset.tasks.celery_app:app worker --pool=prefork -c 5 -O fair"
+  # -- If true, forces deployment to reload on each upgrade
+  forceReload: true
+  # -- Init container
+  # @default -- a container waiting for postgres and redis
+  initContainers:
+    - name: wait-for-postgres-redis
+      image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag }}"
+      imagePullPolicy: "{{ .Values.initImage.pullPolicy }}"
+      envFrom:
+        - secretRef:
+            name: "{{ tpl .Values.envFromSecret . }}"
+      command:
+        - /bin/sh
+        - -c
+        - . {{ .Values.configMountPath }}/superset_bootstrap.sh; dockerize -wait "tcp://$DATABASE_HOST:$DATABASE_PORT" -wait "tcp://$REDIS_HOST:$REDIS_PORT" -timeout 120s
+      volumeMounts:
+        - name: superset-config
+          mountPath: "{{ .Values.configMountPath }}"
+          readOnly: true
+        - name: secrets
+          mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+          readOnly: true
+  # -- Launch additional containers into supersetWorker pod
+  extraContainers: []
+  # -- Annotations to be added to supersetWorker deployment
+  deploymentAnnotations: {}
+  # -- Labels to be added to supersetWorker deployment
+  deploymentLabels: {}
+  # -- Affinity to be added to supersetWorker deployment
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to supersetWorker deployments
+  topologySpreadConstraints: []
+  # -- Annotations to be added to supersetWorker pods
+  podAnnotations: {}
+  # -- Labels to be added to supersetWorker pods
+  podLabels: {}
+  # # -- Resource settings for the supersetWorker pods - these settings overwrite might existing values from the global resources object defined above.
+  resources:
+    limits:
+      # cpu: 6
+      memory: 6000Mi
+    requests:
+      cpu: 4
+      memory: 4048Mi
+
+  podSecurityContext: {}
+  containerSecurityContext: {}
+  strategy:
+    {}
+    # type: RollingUpdate
+    # rollingUpdate:
+    #   maxSurge: 25%
+    #   maxUnavailable: 25%
+  livenessProbe:
+    exec:
+      # -- Liveness probe command
+      # @default -- a `celery inspect ping` command
+      command:
+        - sh
+        - -c
+        - ". /app/pythonpath/superset_bootstrap.sh > /dev/null; celery -A superset.tasks.celery_app:app inspect ping -d celery@$HOSTNAME"
+    initialDelaySeconds: 120
+    timeoutSeconds: 60
+    failureThreshold: 3
+    periodSeconds: 60
+    successThreshold: 1
+  # -- No startup/readiness probes by default since we don't really care about its startup time (it doesn't serve traffic)
+  startupProbe: {}
+  # -- No startup/readiness probes by default since we don't really care about its startup time (it doesn't serve traffic)
+  readinessProbe: {}
+
+# Superset beat configuration (to trigger scheduled jobs like reports)
+supersetCeleryBeat:
+  # -- This is only required if you intend to use alerts and reports
+  enabled: true
+  # -- Command
+  # @default -- a `celery beat` command
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; celery --app=superset.tasks.celery_app:app beat --pidfile /tmp/celerybeat.pid --schedule /tmp/celerybeat-schedule"
+  # -- If true, forces deployment to reload on each upgrade
+  forceReload: true
+  # -- List of init containers
+  # @default -- a container waiting for postgres
+  initContainers:
+    - name: wait-for-postgres-redis
+      image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag }}"
+      imagePullPolicy: "{{ .Values.initImage.pullPolicy }}"
+      envFrom:
+        - secretRef:
+            name: "{{ tpl .Values.envFromSecret . }}"
+      command:
+        - /bin/sh
+        - -c
+        - . {{ .Values.configMountPath }}/superset_bootstrap.sh; dockerize -wait "tcp://$DATABASE_HOST:$DATABASE_PORT" -wait "tcp://$REDIS_HOST:$REDIS_PORT" -timeout 120s
+      volumeMounts:
+        - name: superset-config
+          mountPath: "{{ .Values.configMountPath }}"
+          readOnly: true
+        - name: secrets
+          mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+          readOnly: true
+  # -- Launch additional containers into supersetCeleryBeat pods
+  extraContainers: []
+  # -- Annotations to be added to supersetCeleryBeat deployment
+  deploymentAnnotations: {}
+  # -- Affinity to be added to supersetCeleryBeat deployment
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to supersetCeleryBeat deployments
+  topologySpreadConstraints: []
+  # -- Annotations to be added to supersetCeleryBeat pods
+  podAnnotations: {}
+  # -- Labels to be added to supersetCeleryBeat pods
+  podLabels: {}
+  # -- Resource settings for the CeleryBeat pods - these settings overwrite might existing values from the global resources object defined above.
+  resources:
+    limits:
+      cpu: 500m
+      memory: 1024Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  podSecurityContext: {}
+  containerSecurityContext: {}
+
+supersetCeleryFlower:
+  # -- Enables a Celery flower deployment (management UI to monitor celery jobs)
+  # WARNING: on superset 1.x, this requires a Superset image that has `flower<1.0.0` installed (which is NOT the case of the default images)
+  # flower>=1.0.0 requires Celery 5+ which Superset 1.5 does not support
+  enabled: true
+  replicaCount: 1
+  # -- Command
+  # @default -- a `celery flower` command
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; celery --app=superset.tasks.celery_app:app flower"
+  service:
+    type: ClusterIP
+    annotations: {}
+    loadBalancerIP: ~
+    port: 5555
+    nodePort:
+      # -- (int)
+      http: nil
+  ingress:
+    enabled: false
+    ingressClassName: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/limit-connections: "10000"
+      nginx.ingress.kubernetes.io/proxy-body-size: 100m
+      nginx.ingress.kubernetes.io/proxy-connect-timeout: 300s
+      nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: 300s
+      nginx.ingress.kubernetes.io/proxy-read-timeout: 300s
+      nginx.ingress.kubernetes.io/proxy-send-timeout: 300s
+    path: /
+    pathType: ImplementationSpecific
+    hosts:
+      - ss.flower
+    tls: []
+    extraHostsRaw: []
+  startupProbe:
+    httpGet:
+      path: /api/workers
+      port: flower
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 60
+    periodSeconds: 5
+    successThreshold: 1
+  livenessProbe:
+    httpGet:
+      path: /api/workers
+      port: flower
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3
+    periodSeconds: 5
+    successThreshold: 1
+  readinessProbe:
+    httpGet:
+      path: /api/workers
+      port: flower
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3
+    periodSeconds: 5
+    successThreshold: 1
+  # -- List of init containers
+  # @default -- a container waiting for postgres and redis
+  initContainers:
+    - name: wait-for-postgres-redis
+      image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag }}"
+      imagePullPolicy: "{{ .Values.initImage.pullPolicy }}"
+      envFrom:
+        - secretRef:
+            name: "{{ tpl .Values.envFromSecret . }}"
+      command:
+        - /bin/sh
+        - -c
+        - . {{ .Values.configMountPath }}/superset_bootstrap.sh; dockerize -wait "tcp://$DATABASE_HOST:$DATABASE_PORT" -wait "tcp://$REDIS_HOST:$REDIS_PORT" -timeout 120s
+      volumeMounts:
+        - name: superset-config
+          mountPath: "{{ .Values.configMountPath }}"
+          readOnly: true
+        - name: secrets
+          mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+          readOnly: true
+  # -- Launch additional containers into supersetCeleryFlower pods
+  extraContainers: []
+  # -- Annotations to be added to supersetCeleryFlower deployment
+  deploymentAnnotations: {}
+  # -- Affinity to be added to supersetCeleryFlower deployment
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to supersetCeleryFlower deployments
+  topologySpreadConstraints: []
+  # -- Annotations to be added to supersetCeleryFlower pods
+  podAnnotations: {}
+  # -- Labels to be added to supersetCeleryFlower pods
+  podLabels: {}
+  # -- Resource settings for the CeleryBeat pods - these settings overwrite might existing values from the global resources object defined above.
+  resources:
+    limits:
+      cpu: 2
+      memory: 2048Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  podSecurityContext: {}
+  containerSecurityContext: {}
+
+supersetWebsockets:
+  # -- This is only required if you intend to use `GLOBAL_ASYNC_QUERIES` in `ws` mode
+  # see https://github.com/apache/superset/blob/master/CONTRIBUTING.md#async-chart-queries
+  enabled: false
+  replicaCount: 1
+  ingress:
+    path: /ws
+    pathType: Prefix
+  image:
+    # -- There is no official image (yet), this one is community-supported
+    repository: oneacrefund/superset-websocket
+    tag: latest
+    pullPolicy: IfNotPresent
+  # -- The config.json to pass to the server, see https://github.com/apache/superset/tree/master/superset-websocket
+  # Note that the configuration can also read from environment variables (which will have priority), see https://github.com/apache/superset/blob/master/superset-websocket/src/config.ts for a list of supported variables
+  # @default -- see `values.yaml`
+  config:
+    {
+      "port": 8080,
+      "logLevel": "debug",
+      "logToFile": false,
+      "logFilename": "app.log",
+      "statsd": { "host": "127.0.0.1", "port": 8125, "globalTags": [] },
+      "redis":
+        {
+          "port": 6379,
+          "host": "127.0.0.1",
+          "password": "",
+          "db": 0,
+          "ssl": false,
+        },
+      "redisStreamPrefix": "async-events-",
+      "jwtSecret": "CHANGE-ME",
+      "jwtCookieName": "async-token",
+    }
+  service:
+    type: ClusterIP
+    annotations: {}
+    loadBalancerIP: ~
+    port: 8080
+    nodePort:
+      # -- (int)
+      http: nil
+  command: []
+  resources: {}
+  # -- Launch additional containers into supersetWebsockets pods
+  extraContainers: []
+  deploymentAnnotations: {}
+  # -- Affinity to be added to supersetWebsockets deployment
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to supersetWebsockets deployments
+  topologySpreadConstraints: []
+  podAnnotations: {}
+  podLabels: {}
+  strategy: {}
+  podSecurityContext: {}
+  containerSecurityContext: {}
+  startupProbe:
+    httpGet:
+      path: /health
+      port: ws
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 60
+    periodSeconds: 5
+    successThreshold: 1
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: ws
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3
+    periodSeconds: 5
+    successThreshold: 1
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: ws
+    initialDelaySeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3
+    periodSeconds: 5
+    successThreshold: 1
+
+init:
+  # Configure resources
+  # Warning: fab command consumes a lot of ram and can
+  # cause the process to be killed due to OOM if it exceeds limit
+  # Make sure you are giving a strong password for the admin user creation( else make sure you are changing after setup)
+  # Also change the admin email to your own custom email.
+  resources:
+    {}
+    # limits:
+    #   cpu:
+    #   memory:
+    # requests:
+    #   cpu:
+    #   memory:
+  # -- Command
+  # @default -- a `superset_init.sh` command
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; . {{ .Values.configMountPath }}/superset_init.sh"
+  enabled: true
+  jobAnnotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": "before-hook-creation"
+  loadExamples: false
+  createAdmin: true
+  adminUser:
+    username: admin
+    firstname: Superset
+    lastname: Admin
+    email: admin@superset.com
+    password: admin
+  # -- List of initContainers
+  # @default -- a container waiting for postgres
+  initContainers:
+    - name: wait-for-postgres-redis
+      image: "{{ .Values.initImage.repository }}:{{ .Values.initImage.tag }}"
+      imagePullPolicy: "{{ .Values.initImage.pullPolicy }}"
+      envFrom:
+        - secretRef:
+            name: "{{ tpl .Values.envFromSecret . }}"
+      command:
+        - /bin/sh
+        - -c
+        - . {{ .Values.configMountPath }}/superset_bootstrap.sh;  dockerize -wait "tcp://$DATABASE_HOST:$DATABASE_PORT" -wait "tcp://$REDIS_HOST:$REDIS_PORT" -timeout 120s
+      volumeMounts:
+        - name: superset-config
+          mountPath: "{{ .Values.configMountPath }}"
+          readOnly: true
+        - name: secrets
+          mountPath: "{{ .Values.secretProvider.secretsMountPath }}"
+          readOnly: true
+  # @default -- a script to create admin user and initialize roles
+  initscript: |-
+    #!/bin/sh
+    set -eu
+    echo "Upgrading DB schema..."
+    superset db upgrade
+    echo "Initializing roles..."
+    superset init
+    {{ if .Values.init.createAdmin }}
+    echo "Creating admin user..."
+    superset fab create-admin \
+                    --username {{ .Values.init.adminUser.username }} \
+                    --firstname {{ .Values.init.adminUser.firstname }} \
+                    --lastname {{ .Values.init.adminUser.lastname }} \
+                    --email {{ .Values.init.adminUser.email }} \
+                    --password ${SUPERSET_ADMIN_PASSWORD} \
+                    || true
+    {{- end }}
+    # убедимся, что пароль админа соответствует текущему из VAULT
+    echo "Reseting password for {{ .Values.init.adminUser.username }} to values of SUPERSET_ADMIN_PASSWORD secret"
+    superset fab reset-password --username {{ .Values.init.adminUser.username }} --password ${SUPERSET_ADMIN_PASSWORD} 
+    {{ if .Values.init.loadExamples }}
+    echo "Loading examples..."
+    superset load_examples
+    {{- end }}
+    if [ -f "{{ .Values.extraConfigMountPath }}/import_datasources.yaml" ]; then
+      echo "Importing database connections.... "
+      # копируем примонтированный шаблон конфигмапы в /tmp и добавляем в него секретные данные
+      cat {{ .Values.extraConfigMountPath }}/import_datasources.yaml > /tmp/import_datasources.yaml
+      CH_SQLALCHEMY_URI="clickhousedb://${CLICKHOUSE_DWH_USER}:XXXXXXXXXX@${CLICKHOUSE_DWH_HOST}:${CLICKHOUSE_DWH_PORT}/${CLICKHOUSE_DWH_DB}?verify=${CLICKHOUSE_DWH_VERIFY}"
+      echo "  password: ${CLICKHOUSE_DWH_PSSWD}" >> /tmp/import_datasources.yaml
+      echo "  database_name: ${CLICKHOUSE_DWH_DB_CONN_NAME}" >> /tmp/import_datasources.yaml
+      echo "  sqlalchemy_uri: ${CH_SQLALCHEMY_URI}" >> /tmp/import_datasources.yaml
+      superset import_datasources -p /tmp/import_datasources.yaml
+    fi
+    echo "Setting correct grants in database"
+    python3 {{ .Values.extraConfigMountPath }}/grant_rights.py
+    echo "Grants has been set"
+  # -- Launch additional containers into init job pod
+  extraContainers: []
+  ## Annotations to be added to init job pods
+  podAnnotations: {}
+  podSecurityContext: {}
+  containerSecurityContext: {}
+  ## Tolerations to be added to init job pods
+  tolerations: []
+  ## Affinity to be added to init job pods
+  affinity: {}
+  # -- TopologySpreadConstrains to be added to init job
+  topologySpreadConstraints: []
+
+# -- Configuration values for the Redis dependency.
+# ref: https://github.com/bitnami/charts/blob/master/bitnami/redis
+# More documentation can be found here: https://artifacthub.io/packages/helm/bitnami/redis
+# @default -- see `values.yaml`
+redis:
+  ##
+  ## Use the redis chart dependency.
+  ##
+  ## If you are bringing your own redis, you can set the host in supersetNode.connections.redis_host
+  ##
+  ## Set to false if bringing your own redis.
+  enabled: true
+  ##
+  ## Set architecture to standalone/replication
+  architecture: standalone
+  ##
+  ## Auth configuration:
+  ##
+  auth:
+    ## Enable password authentication
+    enabled: false
+    ## The name of an existing secret that contains the redis password.
+    existingSecret: ""
+    ## Name of the key containing the secret.
+    existingSecretKey: ""
+    ## Redis password
+    password: superset
+  ##
+  ## Master configuration
+  ##
+  master:
+    ##
+    ## Image configuration
+    # image:
+    ##
+    ## docker registry secret names (list)
+    # pullSecrets: nil
+    ##
+    ## Configure persistance
+    persistence:
+      ##
+      ## Use a PVC to persist data.
+      enabled: false
+      ##
+      ## Persistent class
+      # storageClass: classname
+      ##
+      ## Access mode:
+      accessModes:
+        - ReadWriteOnce
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+# -- TopologySpreadConstrains to be added to all deployments
+topologySpreadConstraints: []
+secretProvider:
+  enabled: true
+  name: superset-secret-provider
+  vaultSecretPath: "kv/data/superset/dev/"
+  vaultAddress: "http://vault.vault:8200"
+  secretsMountPath: /vault/
+  secrets:
+    - name: DATABASE_PASSWORD
+    - name: DATABASE_USER
+    - name: DATABASE_DB
+    - name: DATABASE_HOST
+    - name: DATABASE_PORT
+    - name: CLICKHOUSE_DWH_PSSWD
+    - name: OIDC_CLIENT_SECRET
+    - name: OIDC_CLIENT_ID
+    - name: OIDC_REDIRECT_URL
+    - name: OIDC_ISSUER_URL
+    - name: OIDC_OPENID_REALM
+    - name: SUPERSET_SECRET_KEY
+    - name: SUPERSET_ADMIN_PASSWORD
+    - name: SS_DATABASE_USER
+    - name: CLICKHOUSE_DWH_USER
+    - name: CLICKHOUSE_DWH_DB_CONN_NAME
+    - name: CLICKHOUSE_DWH_HOST
+    - name: CLICKHOUSE_DWH_PORT
+    - name: CLICKHOUSE_DWH_VERIFY
+    - name: CLICKHOUSE_DWH_DB
+    - name: DATAMART_TABLE_NAME
+    - name: ORDER_TABLE_NAME
+    - name: PRODUCT_TABLE_NAME
+    - name: DB_FACTS_TABLE_NAME
+    - name: GLOBAL_ASYNC_QUERIES_JWT_SECRET

@@ -1,0 +1,554 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+/* eslint-disable no-param-reassign */
+import {
+  DataMask,
+  DataMaskStateWithId,
+  DataMaskWithId,
+  Filter,
+  isNativeFilter,
+  SLOW_DEBOUNCE,
+  styled,
+  usePrevious,
+} from '@superset-ui/core';
+import { debounce, isEmpty, isEqual } from 'lodash';
+import React, {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { useHistory } from 'react-router-dom';
+import { URL_PARAMS } from 'src/constants';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { clearDataMask, updateDataMask } from 'src/dataMask/actions';
+import { getInitialDataMask } from 'src/dataMask/reducer';
+import { useTabId } from 'src/hooks/useTabId';
+import { logEvent } from 'src/logger/actions';
+import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
+import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { getUrlParam } from 'src/utils/urlUtils';
+import { useImmer } from 'use-immer';
+import {
+  InitialState,
+  SelectorOption,
+} from 'src/dashboard/features/selectors/types';
+import {
+  updateSelectedOptions,
+  updateSelectorByKey,
+} from 'src/dashboard/features/selectors/selectorsSlice';
+import { triggerQuery } from 'src/components/Chart/chartAction';
+import {
+  applyTempConfig,
+  clearTempConfig,
+  getFactsByOrderId,
+} from 'src/dashboard/reducers/customizeSlice';
+import { useSelectFiltersInScope } from '../state';
+import FilterActionButtons from './FilterActionButtons';
+import Horizontal from './Horizontal';
+import { createFilterKey, updateFilterKey } from './keyValue';
+import {
+  useFilters,
+  useFilterUpdates,
+  useInitialization,
+  useNativeFiltersDataMask,
+} from './state';
+import { FiltersBarProps } from './types';
+import { checkIsApplyDisabled } from './utils';
+import Vertical from './Vertical';
+import SelectorsActionButtons from './SelectorsActionButtons';
+import SetsEmptyFooter from './SetsEmptyFooter';
+import { useSelectorsLoader } from './useSelectorsLoader';
+import { useSelectorApply } from './useSelectorApply';
+
+// FilterBar is just being hidden as it must still
+// render fully due to encapsulated logics
+const HiddenFilterBar = styled.div`
+  display: none;
+`;
+
+const EXCLUDED_URL_PARAMS: string[] = [
+  URL_PARAMS.nativeFilters.name,
+  URL_PARAMS.permalinkKey.name,
+];
+
+const publishDataMask = debounce(
+  async (
+    history,
+    dashboardId,
+    updateKey,
+    dataMaskSelected: DataMaskStateWithId,
+    tabId,
+  ) => {
+    const { location } = history;
+    const { search } = location;
+    const previousParams = new URLSearchParams(search);
+    const newParams = new URLSearchParams();
+    let dataMaskKey: string | null;
+    previousParams.forEach((value, key) => {
+      if (!EXCLUDED_URL_PARAMS.includes(key)) {
+        newParams.append(key, value);
+      }
+    });
+
+    const nativeFiltersCacheKey = getUrlParam(URL_PARAMS.nativeFiltersKey);
+    const dataMask = JSON.stringify(dataMaskSelected);
+    if (
+      updateKey &&
+      nativeFiltersCacheKey &&
+      (await updateFilterKey(
+        dashboardId,
+        dataMask,
+        nativeFiltersCacheKey,
+        tabId,
+      ))
+    ) {
+      dataMaskKey = nativeFiltersCacheKey;
+    } else {
+      dataMaskKey = await createFilterKey(dashboardId, dataMask, tabId);
+    }
+    if (dataMaskKey) {
+      newParams.set(URL_PARAMS.nativeFiltersKey.name, dataMaskKey);
+    }
+
+    // pathname could be updated somewhere else through window.history
+    // keep react router history in sync with window history
+    // replace params only when current page is /superset/dashboard
+    // this prevents a race condition between updating filters and navigating to Explore
+    if (window.location.pathname.includes('/superset/dashboard')) {
+      history.replace({
+        pathname: decodeURI(window.location.pathname), // explicit decoded pathname
+        search: newParams.toString(),
+      });
+    }
+  },
+  SLOW_DEBOUNCE,
+);
+
+export const FilterBarScrollContext = createContext(false);
+const FilterBar: React.FC<FiltersBarProps> = ({
+  orientation = FilterBarOrientation.Vertical,
+  verticalConfig,
+  hidden = false,
+}) => {
+  const history = useHistory();
+  const dataMaskApplied: DataMaskStateWithId = useNativeFiltersDataMask();
+  const [dataMaskSelected, setDataMaskSelected] =
+    useImmer<DataMaskStateWithId>(dataMaskApplied);
+  const dispatch = useDispatch();
+  const [updateKey, setUpdateKey] = useState(0);
+  const tabId = useTabId();
+  const filters = useFilters();
+  const previousFilters = usePrevious(filters);
+  const filterValues = Object.values(filters);
+  const nativeFilterValues = filterValues.filter(isNativeFilter);
+  const dashboardId = useSelector<any, number>(
+    ({ dashboardInfo }) => dashboardInfo?.id,
+  );
+  const previousDashboardId = usePrevious(dashboardId);
+  const canEdit = useSelector<RootState, boolean>(
+    ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
+  );
+  const {
+    lastNOptions,
+    tempLastNOptions,
+    productGroupOptions,
+    customChartSettings,
+    tempCustomChartSettings,
+  } = useSelector((state: RootState) => state.customizeOptions);
+  const { hasChanges } = useSelector((state: RootState) => state.facts);
+  const user: UserWithPermissionsAndRoles = useSelector<
+    RootState,
+    UserWithPermissionsAndRoles
+  >(state => state.user);
+
+  const { selectors } = useSelector((state: RootState) => state.selectors);
+
+  const {
+    orders: { selectedValue: selectedOrder },
+  } = useSelector((state: RootState) => state.orders);
+
+  const charts = useSelector(state => state.charts);
+  const chartsIds = Object.keys(charts);
+
+  useSelectorsLoader();
+  const { handleSelectorApply } = useSelectorApply();
+
+  const resetComparisonPeriod = (value: string) => {
+    const updateOptions = selectors.comparisonPeriod.dictOptions[value];
+    const updateOption = updateOptions?.filter(
+      option => !option.isNotActive,
+    )[0];
+    dispatch(
+      updateSelectorByKey({
+        key: 'comparisonPeriod',
+        updates: {
+          options: updateOptions || [],
+          selectedOptions: updateOption || undefined,
+          isValueCustom: !!updateOption?.isCustom,
+        },
+      }),
+    );
+  };
+
+  const updateCustomFlag = (
+    key: keyof InitialState['selectors'],
+    option?: SelectorOption,
+  ) => {
+    dispatch(
+      updateSelectorByKey({
+        key,
+        updates: {
+          isValueCustom: !!option?.isCustom,
+        },
+      }),
+    );
+  };
+
+  const updateSelected = (
+    key: keyof InitialState['selectors'],
+    options: SelectorOption,
+  ) => {
+    dispatch(
+      updateSelectedOptions({
+        key,
+        options,
+      }),
+    );
+    if (key === 'period') {
+      resetComparisonPeriod(options?.value.toString());
+      updateCustomFlag(key, options);
+    }
+    if (key === 'comparisonPeriod') {
+      updateCustomFlag(key, options);
+    }
+  };
+
+  const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
+
+  const dataMaskSelectedRef = useRef(dataMaskSelected);
+  dataMaskSelectedRef.current = dataMaskSelected;
+  const handleFilterSelectionChange = useCallback(
+    (
+      filter: Pick<Filter, 'id'> & Partial<Filter>,
+      dataMask: Partial<DataMask>,
+    ) => {
+      setDataMaskSelected(draft => {
+        // force instant updating on initialization for filters with `requiredFirst` is true or instant filters
+        if (
+          // filterState.value === undefined - means that value not initialized
+          dataMask.filterState?.value !== undefined &&
+          dataMaskSelectedRef.current[filter.id]?.filterState?.value ===
+            undefined &&
+          filter.requiredFirst
+        ) {
+          dispatch(updateDataMask(filter.id, dataMask));
+        }
+        draft[filter.id] = {
+          ...(getInitialDataMask(filter.id) as DataMaskWithId),
+          ...dataMask,
+        };
+      });
+    },
+    [dispatch, setDataMaskSelected],
+  );
+
+  useEffect(() => {
+    if (previousFilters && dashboardId === previousDashboardId) {
+      const updates = {};
+      Object.values(filters).forEach(currentFilter => {
+        const previousFilter = previousFilters?.[currentFilter.id];
+        if (!previousFilter) {
+          return;
+        }
+        const currentType = currentFilter.filterType;
+        const currentTargets = currentFilter.targets;
+        const currentDataMask = currentFilter.defaultDataMask;
+        const previousType = previousFilter?.filterType;
+        const previousTargets = previousFilter?.targets;
+        const previousDataMask = previousFilter?.defaultDataMask;
+        const typeChanged = currentType !== previousType;
+        const targetsChanged = !isEqual(currentTargets, previousTargets);
+        const dataMaskChanged = !isEqual(currentDataMask, previousDataMask);
+
+        if (typeChanged || targetsChanged || dataMaskChanged) {
+          updates[currentFilter.id] = getInitialDataMask(currentFilter.id);
+        }
+      });
+
+      if (!isEmpty(updates)) {
+        setDataMaskSelected(draft => ({ ...draft, ...updates }));
+        Object.keys(updates).forEach(key => dispatch(clearDataMask(key)));
+      }
+    }
+  }, [
+    JSON.stringify(filters),
+    JSON.stringify(previousFilters),
+    previousDashboardId,
+  ]);
+
+  const dataMaskAppliedText = JSON.stringify(dataMaskApplied);
+
+  useEffect(() => {
+    setDataMaskSelected(() => dataMaskApplied);
+  }, [dataMaskAppliedText, setDataMaskSelected]);
+
+  useEffect(() => {
+    // embedded users can't persist filter combinations
+    if (user?.userId) {
+      publishDataMask(history, dashboardId, updateKey, dataMaskApplied, tabId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardId, dataMaskAppliedText, history, updateKey, tabId]);
+
+  useEffect(() => {
+    if (selectedOrder?.id) {
+      dispatch(getFactsByOrderId({ orderId: selectedOrder.id }));
+    }
+  }, [selectedOrder?.id]);
+
+  const handleFilterApply = useCallback(() => {
+    dispatch(logEvent(LOG_ACTIONS_CHANGE_DASHBOARD_FILTER, {}));
+    const filterIds = Object.keys(dataMaskSelected);
+    setUpdateKey(1);
+    filterIds.forEach(filterId => {
+      if (dataMaskSelected[filterId]) {
+        dispatch(updateDataMask(filterId, dataMaskSelected[filterId]));
+      }
+    });
+  }, [dataMaskSelected, dispatch]);
+
+  const handleFilterClearAll = useCallback(() => {
+    const clearDataMaskIds: string[] = [];
+    let dispatchAllowed = false;
+    filtersInScope.filter(isNativeFilter).forEach(filter => {
+      const { id } = filter;
+      if (dataMaskSelected[id]) {
+        if (filter.controlValues?.enableEmptyFilter) {
+          dispatchAllowed = false;
+        }
+        clearDataMaskIds.push(id);
+        setDataMaskSelected(draft => {
+          if (draft[id].filterState?.value !== undefined) {
+            draft[id].filterState!.value = undefined;
+          }
+        });
+      }
+    });
+    if (dispatchAllowed) {
+      clearDataMaskIds.forEach(id => dispatch(clearDataMask(id)));
+    }
+  }, [dataMaskSelected, dispatch, filtersInScope, setDataMaskSelected]);
+
+  useFilterUpdates(dataMaskSelected, setDataMaskSelected);
+  const isFilterApplyDisabled = checkIsApplyDisabled(
+    dataMaskSelected,
+    dataMaskApplied,
+    filtersInScope.filter(isNativeFilter),
+  );
+  const isInitialized = useInitialization();
+
+  const handleCustomizeOptionsApply = useCallback(() => {
+    dispatch(applyTempConfig());
+    requestAnimationFrame(() =>
+      chartsIds.forEach(id => {
+        dispatch(triggerQuery(true, id));
+      }),
+    );
+  }, [dispatch, chartsIds]);
+
+  const handleSelectorClearAll = useCallback(() => {
+    Object.keys(selectors).forEach(key => {
+      updateSelected(key, selectors[key].initialSelectedOptions);
+    });
+  }, [selectors]);
+
+  const isSelectorsValueChanged = useMemo(
+    () =>
+      Object.keys(selectors).some(
+        key =>
+          !isEqual(
+            selectors[key].selectedOptions,
+            selectors[key].initialSelectedOptions,
+          ),
+      ),
+    [selectors],
+  );
+
+  const isSelectorApplyDisabled = useMemo(
+    () =>
+      (!isSelectorsValueChanged && !hasChanges) ||
+      // TODO: refactor facts in selectors
+      Object.values(selectors)
+        .filter(selector => selector.name !== 'Fact')
+        .some(
+          selector =>
+            selector.isActive &&
+            (!selector.selectedOptions ||
+              (Array.isArray(selector.selectedOptions) &&
+                selector.selectedOptions?.length === 0) ||
+              (typeof selector.selectedOptions === 'object' &&
+                Object.keys(selector.selectedOptions)?.length === 0)),
+        ),
+    [isSelectorsValueChanged, hasChanges, selectors],
+  );
+
+  const filterActions = useMemo(
+    () => (
+      <FilterActionButtons
+        filterBarOrientation={orientation}
+        width={verticalConfig?.width}
+        onApply={handleFilterApply}
+        onClearAll={handleFilterClearAll}
+        dataMaskSelected={dataMaskSelected}
+        dataMaskApplied={dataMaskApplied}
+        isApplyDisabled={isFilterApplyDisabled}
+      />
+    ),
+    [
+      orientation,
+      verticalConfig?.width,
+      handleFilterApply,
+      handleFilterClearAll,
+      dataMaskSelected,
+      dataMaskApplied,
+      isFilterApplyDisabled,
+    ],
+  );
+
+  const selectorActions = useMemo(
+    () => (
+      <SelectorsActionButtons
+        filterBarOrientation={orientation}
+        width={verticalConfig?.width}
+        onApply={handleSelectorApply}
+        onClearAll={handleSelectorClearAll}
+        isApplyDisabled={
+          !hasChanges &&
+          isSelectorApplyDisabled &&
+          !productGroupOptions.hasChanges
+        }
+        valueChanged={isSelectorsValueChanged}
+      />
+    ),
+    [
+      orientation,
+      verticalConfig?.width,
+      handleSelectorApply,
+      handleSelectorClearAll,
+      hasChanges,
+      isSelectorApplyDisabled,
+      productGroupOptions.hasChanges,
+      isSelectorsValueChanged,
+    ],
+  );
+
+  const customizeActions = useMemo(
+    () => (
+      <SelectorsActionButtons
+        filterBarOrientation={orientation}
+        width={verticalConfig?.width}
+        onApply={handleCustomizeOptionsApply}
+        onClearAll={() => dispatch(clearTempConfig())}
+        isApplyDisabled={
+          JSON.stringify(lastNOptions) === JSON.stringify(tempLastNOptions) &&
+          JSON.stringify(customChartSettings) ===
+            JSON.stringify(tempCustomChartSettings)
+        }
+        valueChanged={
+          JSON.stringify(lastNOptions) !== JSON.stringify(tempLastNOptions) ||
+          JSON.stringify(customChartSettings) !==
+            JSON.stringify(tempCustomChartSettings)
+        }
+      />
+    ),
+    [
+      orientation,
+      verticalConfig?.width,
+      handleCustomizeOptionsApply,
+      dispatch,
+      lastNOptions,
+      tempLastNOptions,
+      customChartSettings,
+      tempCustomChartSettings,
+    ],
+  );
+
+  const [selectorsSetActionsWidth, setSelectorsSetActionsWidth] =
+    useState<number>();
+  const selectorsSetActions = useMemo(
+    () => (
+      <SetsEmptyFooter
+        filterBarOrientation={orientation}
+        width={selectorsSetActionsWidth}
+      />
+    ),
+    [orientation, selectorsSetActionsWidth],
+  );
+
+  const filterBarComponent =
+    orientation === FilterBarOrientation.Horizontal ? (
+      <Horizontal
+        actions={filterActions}
+        canEdit={canEdit}
+        dashboardId={dashboardId}
+        dataMaskSelected={dataMaskSelected}
+        filterValues={filterValues}
+        isInitialized={isInitialized}
+        onSelectionChange={handleFilterSelectionChange}
+      />
+    ) : verticalConfig ? (
+      <Vertical
+        filterActions={filterActions}
+        selectorActions={selectorActions}
+        customizeActions={customizeActions}
+        selectorsSetActions={selectorsSetActions}
+        setSelectorsSetActionsWidth={setSelectorsSetActionsWidth}
+        canEdit={canEdit}
+        dataMaskSelected={dataMaskSelected}
+        filtersOpen={verticalConfig.filtersOpen}
+        selectorsOpen={verticalConfig.selectorsOpen}
+        selectorsSetOpen={verticalConfig.selectorsSetOpen}
+        customizerOpen={verticalConfig.customizerOpen}
+        filterValues={filterValues}
+        isInitialized={isInitialized}
+        height={verticalConfig.height}
+        offset={verticalConfig.offset}
+        onSelectionChange={handleFilterSelectionChange}
+        toggleFiltersBar={verticalConfig.toggleFiltersBar}
+        toggleSelectorsBar={verticalConfig.toggleSelectorsBar}
+        toggleCustomizerBar={verticalConfig.toggleCustomizerBar}
+        toggleSelectorsSetBar={verticalConfig.toggleSelectorsSetBar}
+        width={verticalConfig.width}
+        selectors={selectors}
+        updateSelected={updateSelected}
+      />
+    ) : null;
+
+  return hidden ? (
+    <HiddenFilterBar>{filterBarComponent}</HiddenFilterBar>
+  ) : (
+    filterBarComponent
+  );
+};
+export default React.memo(FilterBar);
