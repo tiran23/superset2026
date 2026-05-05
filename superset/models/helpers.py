@@ -3816,47 +3816,48 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not metrics and not columns and not groupby:
             raise QueryObjectValidationError(_("Empty query?"))
 
-        for selector in selectors:
-            if selector['type_selector'] == "Fact":
-                selected_fact = selector.get("selected_fact", None)
-                if not selected_fact or selected_fact == NO_SELECTOR:
-                    continue
-                sql_expression, label = self.get_fact_from_datasource(
-                    datasource_id=selected_fact['datasource_id'],
-                    datasource_type=selected_fact['datasource_type'],
-                    row_id=selected_fact['row_id'],
-                    column=selected_fact['column']
-                )
-                if metrics:
-                    metrics = []
-                    metrics.append(
-                        AdhocMetric(
-                            aggregate=None,
-                            column=None,
-                            expressionType="SQL",
-                            hasCustomLabel=True,
-                            label=label,
-                            sqlExpression=sql_expression
-                        )
+        if selectors:
+            for selector in selectors:
+                if selector['type_selector'] == "Fact":
+                    selected_fact = selector.get("selected_fact", None)
+                    if not selected_fact or selected_fact == NO_SELECTOR:
+                        continue
+                    sql_expression, label = self.get_fact_from_datasource(
+                        datasource_id=selected_fact['datasource_id'],
+                        datasource_type=selected_fact['datasource_type'],
+                        row_id=selected_fact['row_id'],
+                        column=selected_fact['column']
                     )
-                    orderby = []
-                    orderby.append(
-                        tuple(
-                            [
-                                AdhocMetric(
-                                    aggregate=None,
-                                    column=None,
-                                    expressionType="SQL",
-                                    hasCustomLabel=True,
-                                    label=label,
-                                    sqlExpression=sql_expression
-                                ),
-                                False
-                            ]
+                    if metrics:
+                        metrics = []
+                        metrics.append(
+                            AdhocMetric(
+                                aggregate=None,
+                                column=None,
+                                expressionType="SQL",
+                                hasCustomLabel=True,
+                                label=label,
+                                sqlExpression=sql_expression
+                            )
                         )
-                    )
-                else:
-                    raise ValueError(f"impossible to apply a fact selector, because the original chart has more or less one FACT")
+                        orderby = []
+                        orderby.append(
+                            tuple(
+                                [
+                                    AdhocMetric(
+                                        aggregate=None,
+                                        column=None,
+                                        expressionType="SQL",
+                                        hasCustomLabel=True,
+                                        label=label,
+                                        sqlExpression=sql_expression
+                                    ),
+                                    False
+                                ]
+                            )
+                        )
+                    else:
+                        raise ValueError(f"impossible to apply a fact selector, because the original chart has more or less one FACT")
 
         metrics_exprs: list[ColumnElement] = []
         for metric in metrics:
@@ -4249,97 +4250,98 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         is_base_product_constructor = False
 
         #TODO: figure out GenericDataType.STRING
-        for selector in selectors:
-            if selector['type_selector'] == "Period":
-                selected_period = selector.get("selected_period", None)
-                if not selected_period or selected_period == NO_SELECTOR:
-                    continue
-                if PERIOD_COLUMN_NAME in columns_by_name:
-                    period_col_obj = columns_by_name.get(cast(str, PERIOD_COLUMN_NAME))
-                    period_col_type = period_col_obj.type if period_col_obj else None
-                    period_col = self.convert_tbl_column_to_sqla_col(
-                        tbl_column=period_col_obj, template_processor=template_processor
+        if selectors:
+            for selector in selectors:
+                if selector['type_selector'] == "Period":
+                    selected_period = selector.get("selected_period", None)
+                    if not selected_period or selected_period == NO_SELECTOR:
+                        continue
+                    if PERIOD_COLUMN_NAME in columns_by_name:
+                        period_col_obj = columns_by_name.get(cast(str, PERIOD_COLUMN_NAME))
+                        period_col_type = period_col_obj.type if period_col_obj else None
+                        period_col = self.convert_tbl_column_to_sqla_col(
+                            tbl_column=period_col_obj, template_processor=template_processor
+                        )
+                        period_op = utils.FilterOperator.IN.value
+                        period_target_generic_type = GenericDataType.STRING
+                        period_is_list_target = period_op in (
+                            utils.FilterOperator.IN.value,
+                            utils.FilterOperator.NOT_IN.value,
+                        )
+                        period_values = self.get_period_values(
+                            selector=selector,
+                            period_column_name=PERIOD_COLUMN_NAME,
+                            from_table=tbl,
+                        )
+                        temp_eq = self.filter_values_handler(
+                            values=period_values,
+                            operator=period_op,
+                            target_generic_type=period_target_generic_type,
+                            target_native_type=period_col_type,
+                            is_list_target=period_is_list_target,
+                            db_engine_spec=db_engine_spec,
+                        )
+                        where_clause_and.append(period_col.in_(temp_eq))
+                    # попробуем не выводить ошибку, если нужного столбца для селектора нет (мы же юзаем джинджу)
+                    #else:
+                    #    raise QueryObjectValidationError(
+                    #            _(f'Invalid selector option: period column "{PERIOD_COLUMN_NAME}" does not exsist in selected datasource')
+                    #        )
+                if selector['type_selector'] == "Market":
+                    selected_markets = selector.get("selected_markets", [])
+                    if not selected_markets or selected_markets[0] == NO_SELECTOR:
+                        continue
+                    market_col_obj = columns_by_name.get(cast(str, MARKET_COLUMN))
+                    market_col_type = market_col_obj.type if market_col_obj else None
+                    market_col = self.convert_tbl_column_to_sqla_col(
+                            tbl_column=market_col_obj, template_processor=template_processor
                     )
-                    period_op = utils.FilterOperator.IN.value
-                    period_target_generic_type = GenericDataType.STRING
-                    period_is_list_target = period_op in (
+                    market_op = utils.FilterOperator.IN.value
+                    market_target_generic_type = GenericDataType.STRING
+                    market_is_list_target = market_op in (
                         utils.FilterOperator.IN.value,
                         utils.FilterOperator.NOT_IN.value,
                     )
-                    period_values = self.get_period_values(
-                        selector=selector,
-                        period_column_name=PERIOD_COLUMN_NAME,
-                        from_table=tbl,
-                    )
                     temp_eq = self.filter_values_handler(
-                        values=period_values,
-                        operator=period_op,
-                        target_generic_type=period_target_generic_type,
-                        target_native_type=period_col_type,
-                        is_list_target=period_is_list_target,
+                        values=selected_markets,
+                        operator=market_op,
+                        target_generic_type=market_target_generic_type,
+                        target_native_type=market_col_type,
+                        is_list_target=market_is_list_target,
                         db_engine_spec=db_engine_spec,
                     )
-                    where_clause_and.append(period_col.in_(temp_eq))
-                # попробуем не выводить ошибку, если нужного столбца для селектора нет (мы же юзаем джинджу)
-                #else:
-                #    raise QueryObjectValidationError(
-                #            _(f'Invalid selector option: period column "{PERIOD_COLUMN_NAME}" does not exsist in selected datasource')
-                #        )
-            if selector['type_selector'] == "Market":
-                selected_markets = selector.get("selected_markets", [])
-                if not selected_markets or selected_markets[0] == NO_SELECTOR:
-                    continue
-                market_col_obj = columns_by_name.get(cast(str, MARKET_COLUMN))
-                market_col_type = market_col_obj.type if market_col_obj else None
-                market_col = self.convert_tbl_column_to_sqla_col(
-                        tbl_column=market_col_obj, template_processor=template_processor
-                )
-                market_op = utils.FilterOperator.IN.value
-                market_target_generic_type = GenericDataType.STRING
-                market_is_list_target = market_op in (
-                    utils.FilterOperator.IN.value,
-                    utils.FilterOperator.NOT_IN.value,
-                )
-                temp_eq = self.filter_values_handler(
-                    values=selected_markets,
-                    operator=market_op,
-                    target_generic_type=market_target_generic_type,
-                    target_native_type=market_col_type,
-                    is_list_target=market_is_list_target,
-                    db_engine_spec=db_engine_spec,
-                )
-                where_clause_and.append(market_col.in_(temp_eq))
+                    where_clause_and.append(market_col.in_(temp_eq))
 
-            if selector['type_selector'] == "Product":
-                selected_products = selector.get("selected_products", [])
-                if not selected_products or selected_products[0] == NO_SELECTOR:
-                    continue
-                # для случаев jinja LIKE, если selected_products = [[]], то не добавлять во WHERE product и product100
-                if isinstance(selected_products[0], list):
-                    is_base_product_constructor = True
-                    continue
-                # process list of lists in selected_products
-                selected_products = flatten_and_unique(selected_products)
-                product_col_obj = columns_by_name.get(cast(str, PRODUCT_COLUMN))
-                product_col_type = product_col_obj.type if product_col_obj else None
-                product_col = self.convert_tbl_column_to_sqla_col(
-                        tbl_column=product_col_obj, template_processor=template_processor
-                )
-                product_op = utils.FilterOperator.IN.value
-                product_target_generic_type = GenericDataType.STRING
-                product_is_list_target = product_op in (
-                    utils.FilterOperator.IN.value,
-                    utils.FilterOperator.NOT_IN.value,
-                )
-                temp_eq = self.filter_values_handler(
-                    values=selected_products,
-                    operator=product_op,
-                    target_generic_type=product_target_generic_type,
-                    target_native_type=product_col_type,
-                    is_list_target=product_is_list_target,
-                    db_engine_spec=db_engine_spec,
-                )
-                where_clause_and.append(product_col.in_(temp_eq))
+                if selector['type_selector'] == "Product":
+                    selected_products = selector.get("selected_products", [])
+                    if not selected_products or selected_products[0] == NO_SELECTOR:
+                        continue
+                    # для случаев jinja LIKE, если selected_products = [[]], то не добавлять во WHERE product и product100
+                    if isinstance(selected_products[0], list):
+                        is_base_product_constructor = True
+                        continue
+                    # process list of lists in selected_products
+                    selected_products = flatten_and_unique(selected_products)
+                    product_col_obj = columns_by_name.get(cast(str, PRODUCT_COLUMN))
+                    product_col_type = product_col_obj.type if product_col_obj else None
+                    product_col = self.convert_tbl_column_to_sqla_col(
+                            tbl_column=product_col_obj, template_processor=template_processor
+                    )
+                    product_op = utils.FilterOperator.IN.value
+                    product_target_generic_type = GenericDataType.STRING
+                    product_is_list_target = product_op in (
+                        utils.FilterOperator.IN.value,
+                        utils.FilterOperator.NOT_IN.value,
+                    )
+                    temp_eq = self.filter_values_handler(
+                        values=selected_products,
+                        operator=product_op,
+                        target_generic_type=product_target_generic_type,
+                        target_native_type=product_col_type,
+                        is_list_target=product_is_list_target,
+                        db_engine_spec=db_engine_spec,
+                    )
+                    where_clause_and.append(product_col.in_(temp_eq))
 
         if extras:
             where = extras.get("where")

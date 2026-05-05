@@ -144,18 +144,29 @@ except ImportError:
 
 SECRET_KEY = "1Jg37Cwy0y8t9W5D8H+t9vQ9iFUhSNDrwlmwHyNHHyVoeOJLxMtG/iwK"
 
-from keycloak_security_manager import OIDCSecurityManager
-from flask_appbuilder.security.manager import AUTH_OID
+# Регистрируем ClickHouse dialect для SQLAlchemy (entry point не всегда подхватывается автоматически)
+try:
+    from sqlalchemy.dialects import registry as _sa_registry
+    _sa_registry.register(
+        "clickhouse.connect",
+        "clickhouse_connect.cc_sqlalchemy.dialect",
+        "ClickHouseDialect",
+    )
+except Exception:
+    pass
 
-# Блок авторизации keycloak
-AUTH_TYPE = AUTH_OID
-SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
-OIDC_CLIENT_SECRETS =  '/app/docker/pythonpath_dev/client_secret.json'
-OIDC_ID_TOKEN_COOKIE_SECURE = False
-OIDC_OPENID_REALM: 'code9_demo_1'
-OIDC_INTROSPECTION_AUTH_METHOD: 'client_secret_post'
-CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
-# Блок авторизации keycloak
+# --- Keycloak/OIDC block disabled for local dev (missing keycloak_security_manager module) ---
+# from keycloak_security_manager import OIDCSecurityManager
+# from flask_appbuilder.security.manager import AUTH_OID
+#
+# AUTH_TYPE = AUTH_OID
+# SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
+# OIDC_CLIENT_SECRETS =  '/app/docker/pythonpath_dev/client_secret.json'
+# OIDC_ID_TOKEN_COOKIE_SECURE = False
+# OIDC_OPENID_REALM: 'code9_demo_1'
+# OIDC_INTROSPECTION_AUTH_METHOD: 'client_secret_post'
+# CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
+# --- end Keycloak block ---
 
 
 # Will allow user self registration, allowing to create Flask users from Authorized User
