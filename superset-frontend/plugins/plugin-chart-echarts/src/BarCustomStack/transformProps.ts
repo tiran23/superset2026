@@ -396,7 +396,7 @@ export default function transformProps(
     const seriesName = inverted[entryName] || entryName;
     const colorScaleKey = getOriginalSeries(seriesName, array);
 
-    const transformedSeries = transformSeries(
+    const transformedSeries = ctransformSeries(
       entry,
       colorScale,
       colorScaleKey,

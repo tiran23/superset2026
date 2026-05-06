@@ -21,6 +21,7 @@ import CategoricalColorScale from './CategoricalColorScale';
 import { ColorsLookup } from './types';
 import getCategoricalSchemeRegistry from './CategoricalSchemeRegistrySingleton';
 import stringifyAndTrim from './stringifyAndTrim';
+import { globalColorSchemeOverride } from './utils';
 
 export default class CategoricalColorNamespace {
   name: string;
@@ -38,7 +39,7 @@ export default class CategoricalColorNamespace {
   }
 
   getScale(schemeId?: string) {
-    const id = schemeId ?? getCategoricalSchemeRegistry().getDefaultKey() ?? '';
+    const id = globalColorSchemeOverride ?? schemeId ?? getCategoricalSchemeRegistry().getDefaultKey() ?? '';
     const scheme = getCategoricalSchemeRegistry().get(id);
     return new CategoricalColorScale(scheme?.colors ?? [], this.forcedItems);
   }

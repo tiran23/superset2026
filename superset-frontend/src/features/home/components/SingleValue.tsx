@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { styled } from '@superset-ui/core';
+import { ColorDot, LogoThumb } from './shared';
 
 const Tooltip = styled('div')<{ maxWidth: number }>`
   position: absolute;
@@ -16,7 +17,11 @@ const Tooltip = styled('div')<{ maxWidth: number }>`
 const SingleValueWrapper = styled.div`
   position: relative;
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 `;
+
 
 const Value = styled.div<{ isBold: boolean }>`
   white-space: nowrap;
@@ -32,11 +37,15 @@ export const SingleValue = ({
   isOnHold = false,
   showOnHold = false,
   isBold = false,
+  colorPalette,
+  logoBase64,
 }: {
   value: string;
   isOnHold?: boolean;
   showOnHold?: boolean;
   isBold?: boolean;
+  colorPalette?: string[];
+  logoBase64?: string;
 }) => {
   const ref = useRef<any>(null);
   const tooltipText = isOnHold ? `${value} (on hold)` : value;
@@ -54,6 +63,10 @@ export const SingleValue = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
+      {logoBase64
+        ? <LogoThumb src={logoBase64} alt="" />
+        : colorPalette?.[0] && <ColorDot color={colorPalette[0]} />
+      }
       <Value isBold={isBold}>{title}</Value>
       {tooltipVisible && (
         <Tooltip maxWidth={tooltipMaxWidth}>{tooltipText}</Tooltip>

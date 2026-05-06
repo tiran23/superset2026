@@ -134,11 +134,23 @@ export function rgbToHex(red: number, green: number, blue: number) {
  * @returns Функция (value: string) => string, которая возвращает цвет для значения
  *
  */
+export let globalColorSchemeOverride: string | undefined;
+export const setGlobalColorSchemeOverride = (scheme: string | undefined) => {
+  globalColorSchemeOverride = scheme;
+};
+
+export let globalSequentialColorSchemeOverride: string | undefined;
+export const setGlobalSequentialColorSchemeOverride = (
+  scheme: string | undefined,
+) => {
+  globalSequentialColorSchemeOverride = scheme;
+};
+
 export function getIsolatedColorScale(
   colorScheme?: string,
   colorNamespace?: string,
 ): IsolatedColorScale {
-  const scheme = getCategoricalSchemeRegistry().get(colorScheme);
+  const scheme = getCategoricalSchemeRegistry().get(globalColorSchemeOverride ?? colorScheme);
   const schemeColors = scheme?.colors ?? [];
   const colorMap = new Map<string, string>();
   let colorIndex = 0;

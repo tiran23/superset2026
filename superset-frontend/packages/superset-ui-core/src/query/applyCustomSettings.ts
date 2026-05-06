@@ -9,7 +9,8 @@ import {
   getXAxisScaleTypeOptions,
 } from './customSettingsHelpers';
 
-const DEFAULT_COLOR = '#262626';
+export let DEFAULT_COLOR = '#262626';
+export const setDefaultColor = (color: string) => { DEFAULT_COLOR = color; };
 
 export const applyCustomSettings = (
   options: any = {},

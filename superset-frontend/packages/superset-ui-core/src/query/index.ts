@@ -48,4 +48,4 @@ export { ApiLegacy, ApiV1 };
 // Utils
 export { externalCodesApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
 
-export { applyCustomSettings } from './applyCustomSettings';
+export { applyCustomSettings, setDefaultColor } from './applyCustomSettings';

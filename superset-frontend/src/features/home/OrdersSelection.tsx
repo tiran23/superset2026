@@ -11,6 +11,7 @@ import {
 import { RootState } from '../../views/store';
 import { OrderLabel } from './components';
 import { SmartSelect } from './components/SmartSelect';
+import { PaletteEditor } from './components/PaletteEditor';
 import {
   useDropdownVisibleChange,
   useEntitySelectHandler,
@@ -131,20 +132,22 @@ export const OrdersSelection = () => {
       ordersOptionsToDisplay.map((option: OptionType) => ({
         id: option.id,
         value: option.value,
-        children: `${option.label}${option.isOnHold ? ' (on hold)' : ''}`,
-        label: option.isOnHold ? <OrderLabel {...option} /> : option.label,
+        label: <OrderLabel {...option} />,
       })),
     [ordersOptionsToDisplay],
   );
 
   return (
     <Wrapper>
+      {selectedOrder && (isWelcomePage || isDashboardPage) && (
+        <PaletteEditor order={selectedOrder} />
+      )}
       <SmartSelect
         options={optionsForOrders}
         allOptions={allOrdersOptions}
         onChange={onSelectOrder}
         selectedOption={selectedOrder}
-        optionLabelProp="children"
+        optionLabelProp="label"
         maxWidth={ORDER_SELECT_MAX_WIDTH}
         minWidth={ORDER_SELECT_MIN_WIDTH}
         dropdownMatchSelectWidth={false}

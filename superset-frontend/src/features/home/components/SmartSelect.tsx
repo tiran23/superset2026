@@ -109,6 +109,8 @@ export const SmartSelect = ({
           isOnHold={selectedOption.isOnHold}
           showOnHold
           isBold={isBold}
+          colorPalette={selectedOption.colorPalette}
+          logoBase64={selectedOption.logoBase64}
         />
       </Wrapper>
     );

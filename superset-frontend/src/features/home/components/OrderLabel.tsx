@@ -1,6 +1,7 @@
 import React from 'react';
 import { styled } from '@superset-ui/core';
 import { OptionType } from '../../../dashboard/reducers/ordersSlice';
+import { ColorDot, LogoThumb } from './shared';
 
 const LabelWrapper = styled.div`
   display: flex;
@@ -23,9 +24,14 @@ const Label = styled.span`
   white-space: nowrap;
 `;
 
+
 export const OrderLabel = (option: OptionType) => (
   <LabelWrapper>
+    {option.logoBase64
+      ? <LogoThumb src={option.logoBase64} alt="" />
+      : option.colorPalette?.[0] && <ColorDot color={option.colorPalette[0]} />
+    }
     <Label title={option.label}>{option.label}</Label>
-    <OnHold>• On hold</OnHold>
+    {option.isOnHold && <OnHold>• On hold</OnHold>}
   </LabelWrapper>
 );
