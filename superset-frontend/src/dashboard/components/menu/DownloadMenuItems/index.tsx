@@ -18,7 +18,10 @@
  */
 import React from 'react';
 import { t } from '@superset-ui/core';
+import { useSelector } from 'react-redux';
 import { Menu } from 'src/components/Menu';
+import { findPermission } from 'src/utils/findPermission';
+import { RootState } from 'src/dashboard/types';
 import DownloadAsImage from './DownloadAsImage';
 import DownloadAsPdf from './DownloadAsPdf';
 import DownloadAsExcel from './DownloadAsExcel';
@@ -41,28 +44,49 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
     ...rest
   } = props;
 
+  const roles = useSelector((state: RootState) => state.user?.roles);
+  const canDownloadCSV = findPermission('can_download_as_csv', 'Dashboard', roles);
+  const canDownloadPDF = findPermission('can_download_as_pdf', 'Dashboard', roles);
+  const canDownloadImage = findPermission('can_download_as_image', 'Dashboard', roles);
+  const canDownloadExcel = findPermission('can_download_as_excel', 'Dashboard', roles);
+
   return (
     <Menu selectable={false}>
-      <DownloadAsPdf
-        text={pdfMenuItemTitle}
-        addDangerToast={addDangerToast}
-        dashboardTitle={dashboardTitle}
-        logEvent={logEvent}
-        {...rest}
-      />
-      <DownloadAsImage
-        text={imageMenuItemTitle}
-        addDangerToast={addDangerToast}
-        dashboardTitle={dashboardTitle}
-        logEvent={logEvent}
-        {...rest}
-      />
-      <DownloadAsExcel
-        text={t('Export to Excel')}
-        addDangerToast={addDangerToast}
-        logEvent={logEvent}
-        {...rest}
-      />
+      {canDownloadCSV && (
+        <DownloadAsExcel
+          text={t('Export to CSV')}
+          addDangerToast={addDangerToast}
+          logEvent={logEvent}
+          resultFormat="csv"
+          {...rest}
+        />
+      )}
+      {canDownloadPDF && (
+        <DownloadAsPdf
+          text={pdfMenuItemTitle}
+          addDangerToast={addDangerToast}
+          dashboardTitle={dashboardTitle}
+          logEvent={logEvent}
+          {...rest}
+        />
+      )}
+      {canDownloadImage && (
+        <DownloadAsImage
+          text={imageMenuItemTitle}
+          addDangerToast={addDangerToast}
+          dashboardTitle={dashboardTitle}
+          logEvent={logEvent}
+          {...rest}
+        />
+      )}
+      {canDownloadExcel && (
+        <DownloadAsExcel
+          text={t('Export to Excel')}
+          addDangerToast={addDangerToast}
+          logEvent={logEvent}
+          {...rest}
+        />
+      )}
     </Menu>
   );
 };

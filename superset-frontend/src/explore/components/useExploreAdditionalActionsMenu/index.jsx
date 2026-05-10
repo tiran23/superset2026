@@ -33,6 +33,7 @@ import Button from 'src/components/Button';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import { exportChart, getChartKey } from 'src/explore/exploreUtils';
 import downloadAsImage from 'src/utils/downloadAsImage';
+import downloadAsPdf from 'src/utils/downloadAsPdf';
 import { getChartPermalink } from 'src/utils/urlUtils';
 import copyTextToClipboard from 'src/utils/copy';
 import HeaderReportDropDown from 'src/features/reports/ReportModal/HeaderReportDropdown';
@@ -43,7 +44,9 @@ import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV_PIVOTED,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_XLS,
+  LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
+import { findPermission } from 'src/utils/findPermission';
 import ViewQueryModal from '../controls/ViewQueryModal';
 import EmbedCodeContent from '../EmbedCodeContent';
 import DashboardsSubMenu from './DashboardsSubMenu';
@@ -57,6 +60,7 @@ const MENU_KEYS = {
   EXPORT_TO_JSON: 'export_to_json',
   EXPORT_TO_XLSX: 'export_to_xlsx',
   DOWNLOAD_AS_IMAGE: 'download_as_image',
+  DOWNLOAD_AS_PDF: 'download_as_pdf',
   SHARE_SUBMENU: 'share_submenu',
   COPY_PERMALINK: 'copy_permalink',
   EMBED_CODE: 'embed_code',
@@ -134,6 +138,13 @@ export const useExploreAdditionalActionsMenu = (
   );
 
   const { datasource } = latestQueryFormData;
+
+  const roles = useSelector(state => state.user?.roles);
+  const canDownloadChartCSV = findPermission('can_download_as_csv', 'Chart', roles);
+  const canDownloadChartExcel = findPermission('can_download_as_excel', 'Chart', roles);
+  const canDownloadChartImage = findPermission('can_download_as_image', 'Chart', roles);
+  const canDownloadChartPdf = findPermission('can_download_as_pdf', 'Chart', roles);
+  const hasAnyDownloadPermission = canDownloadChartCSV || canDownloadChartExcel || canDownloadChartImage || canDownloadChartPdf;
 
   const shareByEmail = useCallback(async () => {
     try {
@@ -265,6 +276,21 @@ export const useExploreAdditionalActionsMenu = (
             }),
           );
           break;
+        case MENU_KEYS.DOWNLOAD_AS_PDF:
+          downloadAsPdf(
+            '.chart-container',
+            // eslint-disable-next-line camelcase
+            slice?.slice_name ?? t('New chart'),
+            true,
+          )(domEvent);
+          setIsDropdownVisible(false);
+          dispatch(
+            logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
+              chartId: slice?.slice_id,
+              chartName: slice?.slice_name,
+            }),
+          );
+          break;
         case MENU_KEYS.COPY_PERMALINK:
           copyLink();
           setIsDropdownVisible(false);
@@ -320,52 +346,59 @@ export const useExploreAdditionalActionsMenu = (
           </Menu.SubMenu>
           <Menu.Divider />
         </>
-        <Menu.SubMenu title={t('Download')} key={MENU_KEYS.DOWNLOAD_SUBMENU}>
-          {VIZ_TYPES_PIVOTABLE.includes(latestQueryFormData.viz_type) ? (
-            <>
+        {hasAnyDownloadPermission && (
+          <Menu.SubMenu title={t('Download')} key={MENU_KEYS.DOWNLOAD_SUBMENU}>
+            {canDownloadChartCSV && (
+              VIZ_TYPES_PIVOTABLE.includes(latestQueryFormData.viz_type) ? (
+                <>
+                  <Menu.Item
+                    key={MENU_KEYS.EXPORT_TO_CSV}
+                    icon={<Icons.FileOutlined css={iconReset} />}
+                  >
+                    {t('Export to original .CSV')}
+                  </Menu.Item>
+                  <Menu.Item
+                    key={MENU_KEYS.EXPORT_TO_CSV_PIVOTED}
+                    icon={<Icons.FileOutlined css={iconReset} />}
+                  >
+                    {t('Export to pivoted .CSV')}
+                  </Menu.Item>
+                </>
+              ) : (
+                <Menu.Item
+                  key={MENU_KEYS.EXPORT_TO_CSV}
+                  icon={<Icons.FileOutlined css={iconReset} />}
+                >
+                  {t('Export to .CSV')}
+                </Menu.Item>
+              )
+            )}
+            {canDownloadChartImage && (
               <Menu.Item
-                key={MENU_KEYS.EXPORT_TO_CSV}
-                icon={<Icons.FileOutlined css={iconReset} />}
-                disabled={!canDownloadCSV}
+                key={MENU_KEYS.DOWNLOAD_AS_IMAGE}
+                icon={<Icons.FileImageOutlined css={iconReset} />}
               >
-                {t('Export to original .CSV')}
+                {t('Download as image')}
               </Menu.Item>
+            )}
+            {canDownloadChartPdf && (
               <Menu.Item
-                key={MENU_KEYS.EXPORT_TO_CSV_PIVOTED}
+                key={MENU_KEYS.DOWNLOAD_AS_PDF}
                 icon={<Icons.FileOutlined css={iconReset} />}
-                disabled={!canDownloadCSV}
               >
-                {t('Export to pivoted .CSV')}
+                {t('Download as PDF')}
               </Menu.Item>
-            </>
-          ) : (
-            <Menu.Item
-              key={MENU_KEYS.EXPORT_TO_CSV}
-              icon={<Icons.FileOutlined css={iconReset} />}
-              disabled={!canDownloadCSV}
-            >
-              {t('Export to .CSV')}
-            </Menu.Item>
-          )}
-          <Menu.Item
-            key={MENU_KEYS.EXPORT_TO_JSON}
-            icon={<Icons.FileOutlined css={iconReset} />}
-          >
-            {t('Export to .JSON')}
-          </Menu.Item>
-          <Menu.Item
-            key={MENU_KEYS.DOWNLOAD_AS_IMAGE}
-            icon={<Icons.FileImageOutlined css={iconReset} />}
-          >
-            {t('Download as image')}
-          </Menu.Item>
-          <Menu.Item
-            key={MENU_KEYS.EXPORT_TO_XLSX}
-            icon={<Icons.FileOutlined css={iconReset} />}
-          >
-            {t('Export to Excel')}
-          </Menu.Item>
-        </Menu.SubMenu>
+            )}
+            {canDownloadChartExcel && (
+              <Menu.Item
+                key={MENU_KEYS.EXPORT_TO_XLSX}
+                icon={<Icons.FileOutlined css={iconReset} />}
+              >
+                {t('Export to Excel')}
+              </Menu.Item>
+            )}
+          </Menu.SubMenu>
+        )}
         <Menu.SubMenu title={t('Share')} key={MENU_KEYS.SHARE_SUBMENU}>
           <Menu.Item key={MENU_KEYS.COPY_PERMALINK}>
             {t('Copy permalink to clipboard')}
@@ -443,6 +476,11 @@ export const useExploreAdditionalActionsMenu = (
     [
       addDangerToast,
       canDownloadCSV,
+      canDownloadChartCSV,
+      canDownloadChartExcel,
+      canDownloadChartImage,
+      canDownloadChartPdf,
+      hasAnyDownloadPermission,
       chart,
       dashboards,
       handleMenuClick,

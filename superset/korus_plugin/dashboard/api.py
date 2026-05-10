@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import zipfile
 import pandas as pd
 from typing import Any, TYPE_CHECKING
 
@@ -162,6 +164,23 @@ class KorusDashboardRestApi(BaseSupersetApi):
                 result = korus_multi_df_to_excel(excel_metadata, **engine_options)
                 return XlsxResponse(result, headers=generate_download_headers("xlsx"))
             
+            elif result_format == ChartDataResultFormat.CSV:
+                file_name = korus_export_info.get("dashboard", {}).get("title", "dashboard")
+                zip_buffer = io.BytesIO()
+                with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+                    for payload in payloads:
+                        form_data = payload.get("form_data", {})
+                        json_list = payload.get("json")
+                        viz_type = form_data.get("viz_type", "none")
+                        sheet_name = payload.get("korus_export_info", {}).get("chart", {}).get("title", "chart")
+                        processed_data = process_client_data_json(json_list, viz_type, form_data)
+                        df = pd.DataFrame(processed_data["main_data"])
+                        zf.writestr(f"{sheet_name}.csv", df.to_csv(index=False))
+                return Response(
+                    zip_buffer.getvalue(),
+                    mimetype='application/zip',
+                    headers={'Content-Disposition': f'attachment; filename="{file_name}.zip"'},
+                )
             else:
                 return self.response_400(message=f"Unsupported result_format: {result_format}")
 

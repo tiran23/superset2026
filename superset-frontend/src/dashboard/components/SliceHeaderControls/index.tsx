@@ -46,6 +46,7 @@ import { Menu } from 'src/components/Menu';
 import { NoAnimationDropdown } from 'src/components/Dropdown';
 import ShareMenuItems from 'src/dashboard/components/menu/ShareMenuItems';
 import downloadAsImage from 'src/utils/downloadAsImage';
+import downloadAsPdf from 'src/utils/downloadAsPdf';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { Tooltip } from 'src/components/Tooltip';
 import Icons from 'src/components/Icons';
@@ -55,13 +56,17 @@ import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
 import { ResultsPaneOnDashboard } from 'src/explore/components/DataTablesPane';
 import Modal from 'src/components/Modal';
 import { DrillDetailMenuItems } from 'src/components/Chart/DrillDetail';
-import { LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE } from 'src/logger/LogUtils';
+import {
+  LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
+  LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
+} from 'src/logger/LogUtils';
 import { RootState } from 'src/dashboard/types';
 import { findPermission } from 'src/utils/findPermission';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
 
 const MENU_KEYS = {
   DOWNLOAD_AS_IMAGE: 'download_as_image',
+  DOWNLOAD_AS_PDF: 'download_as_pdf',
   EXPLORE_CHART: 'explore_chart',
   EXPORT_CSV: 'export_csv',
   EXPORT_FULL_CSV: 'export_full_csv',
@@ -284,6 +289,18 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
   const canViewTable = useSelector((state: RootState) =>
     findPermission('can_view_chart_as_table', 'Dashboard', state.user?.roles),
   );
+  const canDownloadChartCSV = useSelector((state: RootState) =>
+    findPermission('can_download_as_csv', 'Chart', state.user?.roles),
+  );
+  const canDownloadChartExcel = useSelector((state: RootState) =>
+    findPermission('can_download_as_excel', 'Chart', state.user?.roles),
+  );
+  const canDownloadChartImage = useSelector((state: RootState) =>
+    findPermission('can_download_as_image', 'Chart', state.user?.roles),
+  );
+  const canDownloadChartPdf = useSelector((state: RootState) =>
+    findPermission('can_download_as_pdf', 'Chart', state.user?.roles),
+  );
   const refreshChart = () => {
     if (props.updatedDttm) {
       props.forceRefresh(props.slice.slice_id, props.dashboardId);
@@ -297,6 +314,22 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
     key: Key;
     domEvent: MouseEvent<HTMLElement>;
   }) => {
+    const downloadWithMenuHide = (
+      downloadFn: (selector: string, name: string, exact: boolean) => (e: MouseEvent<HTMLElement>) => unknown,
+      logAction: string,
+    ) => {
+      const menu = document.querySelector(
+        '.ant-dropdown:not(.ant-dropdown-hidden)',
+      ) as HTMLElement;
+      menu.style.visibility = 'hidden';
+      Promise.resolve(
+        downloadFn(getScreenshotNodeSelector(props.slice.slice_id), props.slice.slice_name, true)(domEvent),
+      ).then(() => {
+        menu.style.visibility = 'visible';
+      });
+      props.logEvent?.(logAction, { chartId: props.slice.slice_id });
+    };
+
     switch (key) {
       case MENU_KEYS.FORCE_REFRESH:
         refreshChart();
@@ -329,26 +362,12 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         // eslint-disable-next-line no-unused-expressions
         props.exportXLSX?.(props.slice.slice_id);
         break;
-      case MENU_KEYS.DOWNLOAD_AS_IMAGE: {
-        // menu closes with a delay, we need to hide it manually,
-        // so that we don't capture it on the screenshot
-        const menu = document.querySelector(
-          '.ant-dropdown:not(.ant-dropdown-hidden)',
-        ) as HTMLElement;
-        menu.style.visibility = 'hidden';
-        downloadAsImage(
-          getScreenshotNodeSelector(props.slice.slice_id),
-          props.slice.slice_name,
-          true,
-          // @ts-ignore
-        )(domEvent).then(() => {
-          menu.style.visibility = 'visible';
-        });
-        props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE, {
-          chartId: props.slice.slice_id,
-        });
+      case MENU_KEYS.DOWNLOAD_AS_IMAGE:
+        downloadWithMenuHide(downloadAsImage, LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE);
         break;
-      }
+      case MENU_KEYS.DOWNLOAD_AS_PDF:
+        downloadWithMenuHide(downloadAsPdf, LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF);
+        break;
       case MENU_KEYS.CROSS_FILTER_SCOPING: {
         openScopingModal();
         break;
@@ -514,46 +533,62 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         </Menu.SubMenu>
       )}
 
-      {props.supersetCanCSV && (
+      {(canDownloadChartCSV || canDownloadChartExcel || canDownloadChartImage || canDownloadChartPdf) && (
         <Menu.SubMenu title={t('Download')}>
-          <Menu.Item
-            key={MENU_KEYS.EXPORT_CSV}
-            icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
-          >
-            {t('Export to .CSV')}
-          </Menu.Item>
-          <Menu.Item
-            key={MENU_KEYS.EXPORT_XLSX}
-            icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
-          >
-            {t('Export to Excel')}
-          </Menu.Item>
+          {canDownloadChartCSV && (
+            <Menu.Item
+              key={MENU_KEYS.EXPORT_CSV}
+              icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
+            >
+              {t('Export to .CSV')}
+            </Menu.Item>
+          )}
+          {canDownloadChartExcel && (
+            <Menu.Item
+              key={MENU_KEYS.EXPORT_XLSX}
+              icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
+            >
+              {t('Export to Excel')}
+            </Menu.Item>
+          )}
 
-          {isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
-            props.supersetCanCSV &&
-            isTable && (
-              <>
+          {isFeatureEnabled(FeatureFlag.AllowFullCsvExport) && isTable && (
+            <>
+              {canDownloadChartCSV && (
                 <Menu.Item
                   key={MENU_KEYS.EXPORT_FULL_CSV}
                   icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
                 >
                   {t('Export to full .CSV')}
                 </Menu.Item>
+              )}
+              {canDownloadChartExcel && (
                 <Menu.Item
                   key={MENU_KEYS.EXPORT_FULL_XLSX}
                   icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
                 >
                   {t('Export to full Excel')}
                 </Menu.Item>
-              </>
-            )}
+              )}
+            </>
+          )}
 
-          <Menu.Item
-            key={MENU_KEYS.DOWNLOAD_AS_IMAGE}
-            icon={<Icons.FileImageOutlined css={dropdownIconsStyles} />}
-          >
-            {t('Download as image')}
-          </Menu.Item>
+          {canDownloadChartImage && (
+            <Menu.Item
+              key={MENU_KEYS.DOWNLOAD_AS_IMAGE}
+              icon={<Icons.FileImageOutlined css={dropdownIconsStyles} />}
+            >
+              {t('Download as image')}
+            </Menu.Item>
+          )}
+          {canDownloadChartPdf && (
+            <Menu.Item
+              key={MENU_KEYS.DOWNLOAD_AS_PDF}
+              icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
+            >
+              {t('Download as PDF')}
+            </Menu.Item>
+          )}
         </Menu.SubMenu>
       )}
     </Menu>

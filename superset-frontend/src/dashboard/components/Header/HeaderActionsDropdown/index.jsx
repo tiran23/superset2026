@@ -95,11 +95,11 @@ const MENU_KEYS = {
 
 const mapStateToProps = state => ({
   directPathToChild: state.dashboardState.directPathToChild,
-  canDownload: findPermission(
-    'can_client_data',
-    'Dashboard',
-    state.user?.roles,
-  ),
+  canDownload:
+    findPermission('can_download_as_csv', 'Dashboard', state.user?.roles) ||
+    findPermission('can_download_as_pdf', 'Dashboard', state.user?.roles) ||
+    findPermission('can_download_as_image', 'Dashboard', state.user?.roles) ||
+    findPermission('can_download_as_excel', 'Dashboard', state.user?.roles),
 });
 
 export class HeaderActionsDropdown extends PureComponent {
