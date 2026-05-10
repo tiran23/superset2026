@@ -428,6 +428,22 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'dynamicYAxisMin',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Dynamic Y Axis Minimum'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'Automatically set primary Y-axis minimum to the smallest data value minus 10%. ' +
+                  'Prevents lines from clustering near the bottom when values are close together. ' +
+                  'Applies to primary axis only. Has no effect when Primary Y-axis Bounds minimum is set manually.',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'y_axis_bounds',
             config: {
               type: 'BoundsControl',

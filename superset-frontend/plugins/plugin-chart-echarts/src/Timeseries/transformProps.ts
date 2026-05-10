@@ -212,6 +212,7 @@ export default function transformProps(
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
+    dynamicYAxisMin,
     xAxis: xAxisOrig,
     xAxisBounds,
     xAxisForceCategorical,
@@ -525,6 +526,31 @@ export default function transformProps(
     minPositiveValue !== undefined
   ) {
     yAxisMin = calculateLowerLogTick(minPositiveValue);
+  }
+
+  if (dynamicYAxisMin && yAxisMin === undefined) {
+    const yValueIndex = isHorizontal ? 0 : 1;
+    let globalMin: number | undefined;
+    rawSeries
+      .filter(
+        s =>
+          extractForecastSeriesContext(String(s.name || '')).type ===
+          ForecastSeriesEnum.Observation,
+      )
+      .forEach(s => {
+        if (!Array.isArray(s.data)) return;
+        (s.data as unknown[]).forEach(point => {
+          if (Array.isArray(point)) {
+            const val = point[yValueIndex];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              if (globalMin === undefined || val < globalMin) globalMin = val;
+            }
+          }
+        });
+      });
+    if (globalMin !== undefined) {
+      yAxisMin = globalMin - Math.abs(globalMin) * 0.1;
+    }
   }
 
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {

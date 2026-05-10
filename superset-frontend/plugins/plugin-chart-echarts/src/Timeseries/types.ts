@@ -82,6 +82,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   tooltipTimeFormat?: string;
   truncateXAxis: boolean;
   truncateYAxis: boolean;
+  dynamicYAxisMin: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
   xAxisTimeFormat?: string;

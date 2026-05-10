@@ -75,6 +75,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   tooltipTimeFormat: 'smart_date',
   truncateXAxis: false,
   truncateYAxis: false,
+  dynamicYAxisMin: false,
   yAxisBounds: [null, null],
   zoomable: false,
   richTooltip: true,

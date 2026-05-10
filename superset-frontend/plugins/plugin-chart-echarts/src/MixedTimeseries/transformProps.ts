@@ -306,6 +306,7 @@ export default function transformProps(
     stackB,
     truncateXAxis,
     truncateYAxis,
+    dynamicYAxisMin,
     tooltipTimeFormat,
     yAxisFormat,
     currencyFormat,
@@ -619,6 +620,30 @@ export default function transformProps(
     if (yAxisMax === undefined) yAxisMax = 1;
     if (minSecondary === undefined) minSecondary = 0;
     if (maxSecondary === undefined) maxSecondary = 1;
+  }
+
+  if (dynamicYAxisMin && yAxisMin === undefined) {
+    let globalMin: number | undefined;
+    rawSeriesA
+      .filter(
+        s =>
+          extractForecastSeriesContext(String(s.name || '')).type ===
+          ForecastSeriesEnum.Observation,
+      )
+      .forEach(s => {
+        if (!Array.isArray(s.data)) return;
+        (s.data as unknown[]).forEach(point => {
+          if (Array.isArray(point)) {
+            const val = point[1];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              if (globalMin === undefined || val < globalMin) globalMin = val;
+            }
+          }
+        });
+      });
+    if (globalMin !== undefined) {
+      yAxisMin = globalMin - Math.abs(globalMin) * 0.1;
+    }
   }
 
   const tooltipFormatter =

@@ -56,6 +56,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   xAxisTimeFormat?: string;
   truncateYAxis: boolean;
   truncateYAxisSecondary: boolean;
+  dynamicYAxisMin: boolean;
   timeGrainSqla?: TimeGranularity;
   tooltipTimeFormat?: string;
   zoomable: boolean;
@@ -98,6 +99,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   minorSplitLine: TIMESERIES_DEFAULTS.minorSplitLine,
   truncateYAxis: TIMESERIES_DEFAULTS.truncateYAxis,
   truncateYAxisSecondary: TIMESERIES_DEFAULTS.truncateYAxis,
+  dynamicYAxisMin: false,
   logAxis: TIMESERIES_DEFAULTS.logAxis,
   logAxisSecondary: TIMESERIES_DEFAULTS.logAxis,
   yAxisBounds: TIMESERIES_DEFAULTS.yAxisBounds,

@@ -4292,7 +4292,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     if not selected_markets or selected_markets[0] == NO_SELECTOR:
                         continue
                     market_col_obj = columns_by_name.get(cast(str, MARKET_COLUMN))
-                    market_col_type = market_col_obj.type if market_col_obj else None
+                    if not market_col_obj:
+                        continue
+                    market_col_type = market_col_obj.type
                     market_col = self.convert_tbl_column_to_sqla_col(
                             tbl_column=market_col_obj, template_processor=template_processor
                     )
@@ -4323,7 +4325,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     # process list of lists in selected_products
                     selected_products = flatten_and_unique(selected_products)
                     product_col_obj = columns_by_name.get(cast(str, PRODUCT_COLUMN))
-                    product_col_type = product_col_obj.type if product_col_obj else None
+                    if not product_col_obj:
+                        continue
+                    product_col_type = product_col_obj.type
                     product_col = self.convert_tbl_column_to_sqla_col(
                             tbl_column=product_col_obj, template_processor=template_processor
                     )
