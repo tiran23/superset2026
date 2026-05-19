@@ -121,7 +121,7 @@ const legendMarginControl: ControlSetItem = {
     renderTrigger: true,
     isInt: true,
     default: legendMargin,
-    description: t('Additional padding for legend.'),
+    description: t('Additional margin for legend'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
       Boolean(controls?.show_legend?.value),
   },
@@ -249,6 +249,7 @@ export const legendAdvancedSection: ControlSetRow[] = [
   [legendOrientationControl],
   [legendMaxHeightControl],
   [legendMaxWidthControl],
+  [legendMarginControl],
   [legendMinFontSizeControl],
   [legendFontSizeControl],
   [showLegendButtonsControl],
@@ -660,7 +661,7 @@ export const headerRowLimit: CustomControlItem = {
     label: t('Header row limit'),
     renderTrigger: true,
     isInt: true,
-    default: 2,
+    default: 1,
     description: t(
       'Number of rows reserved for the chart header. Space is always allocated even if the text is shorter.',
     ),
@@ -674,7 +675,7 @@ export const subheaderRowLimit: CustomControlItem = {
     label: t('Subheader row limit'),
     renderTrigger: true,
     isInt: true,
-    default: 2,
+    default: 0,
     description: t(
       'Number of rows reserved for the chart subheader. Space is always allocated even if the text is shorter.',
     ),

@@ -401,6 +401,9 @@ class Chart extends React.Component {
   }
 
   getHeaderHeight() {
+    if (this.props.formData?.headerRowLimit === 0) {
+      return 0;
+    }
     if (this.headerRef) {
       const computedStyle = getComputedStyle(this.headerRef).getPropertyValue(
         'margin-bottom',
@@ -680,49 +683,52 @@ class Chart extends React.Component {
         data-test-viz-type={slice.viz_type}
         data-test-chart-name={slice.slice_name}
       >
-        <SliceHeader
-          innerRef={this.setHeaderRef}
-          slice={slice}
-          isExpanded={isExpanded}
-          isCached={isCached}
-          cachedDttm={cachedDttm}
-          updatedDttm={chartUpdateEndTime}
-          toggleExpandSlice={toggleExpandSlice}
-          forceRefresh={this.forceRefresh}
-          editMode={editMode}
-          annotationQuery={chart.annotationQuery}
-          logExploreChart={this.logExploreChart}
-          logEvent={logEvent}
-          onExploreChart={this.onExploreChart}
-          exportCSV={this.exportCSV}
-          exportXLSX={this.exportXLSX}
-          exportFullCSV={this.exportFullCSV}
-          exportFullXLSX={this.exportFullXLSX}
-          updateSliceName={updateSliceName}
-          sliceName={this.getSliceName(metrics)}
-          supersetCanExplore={supersetCanExplore}
-          supersetCanShare={supersetCanShare}
-          supersetCanCSV={supersetCanCSV}
-          componentId={componentId}
-          dashboardId={dashboardId}
-          filters={filters}
-          addSuccessToast={addSuccessToast}
-          addDangerToast={addDangerToast}
-          handleToggleFullSize={handleToggleFullSize}
-          isFullSize={isFullSize}
-          chartStatus={chart.chartStatus}
-          formData={formData}
-          width={width}
-          height={this.getHeaderHeight()}
-        />
+        {formData?.headerRowLimit !== 0 && (
+          <SliceHeader
+            innerRef={this.setHeaderRef}
+            slice={slice}
+            isExpanded={isExpanded}
+            isCached={isCached}
+            cachedDttm={cachedDttm}
+            updatedDttm={chartUpdateEndTime}
+            toggleExpandSlice={toggleExpandSlice}
+            forceRefresh={this.forceRefresh}
+            editMode={editMode}
+            annotationQuery={chart.annotationQuery}
+            logExploreChart={this.logExploreChart}
+            logEvent={logEvent}
+            onExploreChart={this.onExploreChart}
+            exportCSV={this.exportCSV}
+            exportXLSX={this.exportXLSX}
+            exportFullCSV={this.exportFullCSV}
+            exportFullXLSX={this.exportFullXLSX}
+            updateSliceName={updateSliceName}
+            sliceName={this.getSliceName(metrics)}
+            supersetCanExplore={supersetCanExplore}
+            supersetCanShare={supersetCanShare}
+            supersetCanCSV={supersetCanCSV}
+            componentId={componentId}
+            dashboardId={dashboardId}
+            filters={filters}
+            addSuccessToast={addSuccessToast}
+            addDangerToast={addDangerToast}
+            handleToggleFullSize={handleToggleFullSize}
+            isFullSize={isFullSize}
+            chartStatus={chart.chartStatus}
+            formData={formData}
+            width={width}
+            height={this.getHeaderHeight()}
+          />
+        )}
         {(() => {
           const sub = this.getSubheaderRows(metrics).join('; ');
-          return sub ? (
+          const subheaderRowLimit = formData?.subheaderRowLimit;
+          return sub || subheaderRowLimit != null ? (
             <div ref={this.setSubheaderRef}>
               <ChartSubheader
                 text={sub}
                 width={width}
-                rowLimit={formData?.subheaderRowLimit ?? 2}
+                rowLimit={subheaderRowLimit ?? 0}
               />
             </div>
           ) : null;
