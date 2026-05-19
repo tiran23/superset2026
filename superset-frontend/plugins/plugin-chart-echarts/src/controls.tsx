@@ -643,6 +643,63 @@ export const showHeaderComparisonPeriod: CustomControlItem = {
     ),
   },
 };
+
+export const showHeaderMarket: CustomControlItem = {
+  name: 'showHeaderMarket',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('Market'),
+    choices: SHOW_HEADER_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_SHOW_HEADER,
+    description: t('Allows you to show market in the chart header/subheader'),
+  },
+};
+
+export const showHeader100Market: CustomControlItem = {
+  name: 'showHeader100Market',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('100% Market'),
+    choices: SHOW_HEADER_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_SHOW_HEADER,
+    description: t('Allows you to show 100% market in the chart header/subheader'),
+  },
+};
+
+export const showHeaderProduct: CustomControlItem = {
+  name: 'showHeaderProduct',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('Product'),
+    choices: SHOW_HEADER_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_SHOW_HEADER,
+    description: t('Allows you to show product in the chart header/subheader'),
+  },
+};
+
+export const showHeader100Product: CustomControlItem = {
+  name: 'showHeader100Product',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('100% Product'),
+    choices: SHOW_HEADER_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_SHOW_HEADER,
+    description: t('Allows you to show 100% product in the chart header/subheader'),
+  },
+};
+
 export const hideHeader: CustomControlItem = {
   name: 'hideHeader',
   config: {

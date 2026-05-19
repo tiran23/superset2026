@@ -104,6 +104,11 @@ const SHOULD_UPDATE_ON_PROP_CHANGES = Object.keys(propTypes).filter(
 const DEFAULT_HEADER_HEIGHT = 22;
 const SHOW_IN_HEADER = 'showInHeader';
 const SHOW_IN_SUBHEADER = 'showInSubheader';
+
+function formatLabeledList(prefixKey, labels) {
+  const filtered = (labels || []).filter(Boolean);
+  return filtered.length ? `${t(prefixKey)}: ${filtered.join(', ')}` : null;
+}
 const PERIOD_LABELS = {
   last_month: 'Last month',
   last_2_month: 'Last 2 months',
@@ -350,16 +355,40 @@ class Chart extends React.Component {
   getSubheaderRows(metrics) {
     const {
       showHeaderMetrics,
+      showHeaderMarket,
+      showHeader100Market,
+      showHeaderProduct,
+      showHeader100Product,
       showHeaderPeriod,
       showHeaderComparisonPeriod,
       selectedPeriod,
       selectedComparisonPeriod,
+      selectedMarketLabels,
+      selected100MarketLabels,
+      selectedProductLabels,
+      selected100ProductLabels,
     } = this.props.formData ?? {};
 
     const rows = [];
     if (showHeaderMetrics === SHOW_IN_SUBHEADER && metrics.length) {
       rows.push(metrics.join('; '));
     }
+
+    const factsSegments = [
+      showHeaderMarket === SHOW_IN_SUBHEADER
+        ? formatLabeledList('Market', selectedMarketLabels)
+        : null,
+      showHeader100Market === SHOW_IN_SUBHEADER
+        ? formatLabeledList('100% Market', selected100MarketLabels)
+        : null,
+      showHeaderProduct === SHOW_IN_SUBHEADER
+        ? formatLabeledList('Product', selectedProductLabels)
+        : null,
+      showHeader100Product === SHOW_IN_SUBHEADER
+        ? formatLabeledList('100% Product', selected100ProductLabels)
+        : null,
+    ].filter(Boolean);
+    if (factsSegments.length) rows.push(factsSegments.join('; '));
 
     const periodD =
       showHeaderPeriod === SHOW_IN_SUBHEADER
@@ -582,10 +611,18 @@ class Chart extends React.Component {
     const {
       hideHeader,
       showHeaderMetrics,
+      showHeaderMarket,
+      showHeader100Market,
+      showHeaderProduct,
+      showHeader100Product,
       showHeaderPeriod,
       showHeaderComparisonPeriod,
       selectedPeriod,
       selectedComparisonPeriod,
+      selectedMarketLabels,
+      selected100MarketLabels,
+      selectedProductLabels,
+      selected100ProductLabels,
     } = this.props.formData ?? {};
 
     const periodDisplay = this.getPeriodDisplay(
@@ -603,6 +640,22 @@ class Chart extends React.Component {
     if (showHeaderMetrics === SHOW_IN_HEADER && metrics.length) {
       headerParts.push(metrics.join('; '));
     }
+
+    const headerFactsSegments = [
+      showHeaderMarket === SHOW_IN_HEADER
+        ? formatLabeledList('Market', selectedMarketLabels)
+        : null,
+      showHeader100Market === SHOW_IN_HEADER
+        ? formatLabeledList('100% Market', selected100MarketLabels)
+        : null,
+      showHeaderProduct === SHOW_IN_HEADER
+        ? formatLabeledList('Product', selectedProductLabels)
+        : null,
+      showHeader100Product === SHOW_IN_HEADER
+        ? formatLabeledList('100% Product', selected100ProductLabels)
+        : null,
+    ].filter(Boolean);
+    if (headerFactsSegments.length) headerParts.push(headerFactsSegments.join('; '));
 
     const headerPeriodD =
       showHeaderPeriod === SHOW_IN_HEADER ? periodDisplay : null;

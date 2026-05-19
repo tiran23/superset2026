@@ -31,8 +31,12 @@ import {
   headerRowLimit,
   subheaderRowLimit,
   showHeaderComparisonPeriod,
+  showHeaderMarket,
+  showHeader100Market,
   showHeaderMetrics,
   showHeaderPeriod,
+  showHeaderProduct,
+  showHeader100Product,
 } from '../../controls';
 
 export default {
@@ -51,6 +55,10 @@ export default {
         [headerRowLimit],
         [subheaderRowLimit],
         [showHeaderMetrics],
+        [showHeaderMarket],
+        [showHeader100Market],
+        [showHeaderProduct],
+        [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
         [

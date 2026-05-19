@@ -73,6 +73,10 @@ function mapStateToProps(
     selected100Markets,
     selected100Products,
     selectedComparisonPeriod,
+    selectedMarketLabels,
+    selected100MarketLabels,
+    selectedProductLabels,
+    selected100ProductLabels,
 
     selectedSelectorsForSorting = {},
     selectorsDataLoaded,
@@ -115,6 +119,10 @@ function mapStateToProps(
   formData.selected100Markets = selected100Markets;
   formData.selected100Products = selected100Products;
   formData.selectedFact = selectedFact;
+  formData.selectedMarketLabels = selectedMarketLabels;
+  formData.selected100MarketLabels = selected100MarketLabels;
+  formData.selectedProductLabels = selectedProductLabels;
+  formData.selected100ProductLabels = selected100ProductLabels;
 
   // чарт получает только свои настройки
   formData.customizeOptions = {
