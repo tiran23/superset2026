@@ -88,18 +88,18 @@ services:
     environment:
       CYPRESS_CONFIG: "false"
 
-  superset-init:
-    env_file: docker/.env
-    image: *superset-image
-    container_name: superset_init
-    command: ["/app/docker/docker-init.sh"]
-    user: root
-    depends_on: *superset-depends-on
-    volumes: *superset-volumes
-    environment:
-      CYPRESS_CONFIG: "false"
-    healthcheck:
-      disable: true
+#  superset-init:
+#    env_file: docker/.env
+#    image: *superset-image
+#    container_name: superset_init
+#    command: ["/app/docker/docker-init.sh"]
+#    user: root
+#    depends_on: *superset-depends-on
+#    volumes: *superset-volumes
+#    environment:
+#      CYPRESS_CONFIG: "false"
+#    healthcheck:
+#      disable: true
 
   superset-worker:
     env_file: docker/.env

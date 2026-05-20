@@ -25,6 +25,7 @@ import { RootState } from 'src/dashboard/types';
 import DownloadAsImage from './DownloadAsImage';
 import DownloadAsPdf from './DownloadAsPdf';
 import DownloadAsExcel from './DownloadAsExcel';
+import DownloadAsCsv from './DownloadAsCsv';
 
 export interface DownloadMenuItemProps {
   pdfMenuItemTitle: string;
@@ -53,11 +54,10 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
   return (
     <Menu selectable={false}>
       {canDownloadCSV && (
-        <DownloadAsExcel
+        <DownloadAsCsv
           text={t('Export to CSV')}
           addDangerToast={addDangerToast}
           logEvent={logEvent}
-          resultFormat="csv"
           {...rest}
         />
       )}
