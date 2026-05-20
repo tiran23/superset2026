@@ -1,6 +1,30 @@
 import { CurrencyFormatter } from '../currency-format';
 import { getNumberFormatter } from '../number-format';
 
+export function computeDynamicYAxisMin(
+  series: { name?: any; data?: unknown }[],
+  yValueIndex: number,
+  seriesFilter?: (name: string) => boolean,
+): number | undefined {
+  let globalMin: number | undefined;
+  const filtered = seriesFilter
+    ? series.filter(s => seriesFilter(String(s.name || '')))
+    : series;
+  filtered.forEach(s => {
+    if (!Array.isArray(s.data)) return;
+    (s.data as unknown[]).forEach(point => {
+      if (Array.isArray(point)) {
+        const val = point[yValueIndex];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          if (globalMin === undefined || val < globalMin) globalMin = val;
+        }
+      }
+    });
+  });
+  if (globalMin === undefined) return undefined;
+  return globalMin - Math.abs(globalMin) * 0.1;
+}
+
 export const OTHERS_SERIES_NAME = 'Others';
 export const OTHERS_ITEM_STYLE = { color: 'rgba(0,0,0,0.1)' };
 

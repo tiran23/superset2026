@@ -49,3 +49,4 @@ export { ApiLegacy, ApiV1 };
 export { externalCodesApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
 
 export { applyCustomSettings, setDefaultColor } from './applyCustomSettings';
+export { computeDynamicYAxisMin } from './customSettingsHelpers';

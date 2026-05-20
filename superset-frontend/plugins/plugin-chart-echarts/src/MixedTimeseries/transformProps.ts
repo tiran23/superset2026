@@ -42,6 +42,7 @@ import {
   ValueFormatter,
   getXAxisCategoryFormatter,
   applyCustomSettings,
+  computeDynamicYAxisMin,
   getIsolatedColorScale,
 } from '@superset-ui/core';
 import { getOriginalSeries } from '@superset-ui/chart-controls';
@@ -623,27 +624,12 @@ export default function transformProps(
   }
 
   if (dynamicYAxisMin && yAxisMin === undefined) {
-    let globalMin: number | undefined;
-    rawSeriesA
-      .filter(
-        s =>
-          extractForecastSeriesContext(String(s.name || '')).type ===
-          ForecastSeriesEnum.Observation,
-      )
-      .forEach(s => {
-        if (!Array.isArray(s.data)) return;
-        (s.data as unknown[]).forEach(point => {
-          if (Array.isArray(point)) {
-            const val = point[1];
-            if (typeof val === 'number' && Number.isFinite(val)) {
-              if (globalMin === undefined || val < globalMin) globalMin = val;
-            }
-          }
-        });
-      });
-    if (globalMin !== undefined) {
-      yAxisMin = globalMin - Math.abs(globalMin) * 0.1;
-    }
+    const minVal = computeDynamicYAxisMin(
+      rawSeriesA,
+      1,
+      name => extractForecastSeriesContext(name).type === ForecastSeriesEnum.Observation,
+    );
+    if (minVal !== undefined) yAxisMin = minVal;
   }
 
   const tooltipFormatter =
