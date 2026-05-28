@@ -58,8 +58,8 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
   // Исправлен размер холста (применяется к логике оболочки прокрутки)
- // Для вертикальной ориентации: canvasWidth управляет горизонтальной прокруткой
- // Для горизонтальной ориентации: canvasHeight управляет вертикальной прокруткой
+  // Для вертикальной ориентации: canvasWidth управляет горизонтальной прокруткой
+  // Для горизонтальной ориентации: canvasHeight управляет вертикальной прокруткой
   canvasWidth?: number;
   canvasHeight?: number;
   forecastPeriods: number;
@@ -80,6 +80,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   stack: StackType;
   timeCompare?: string[];
   tooltipTimeFormat?: string;
+  tooltipValueFormat?: string;
   truncateXAxis: boolean;
   truncateYAxis: boolean;
   dynamicYAxisMin: boolean;
