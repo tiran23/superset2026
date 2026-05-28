@@ -24,6 +24,7 @@ import {
   ControlSetRow,
   ControlStateMapping,
   ControlSubSectionHeader,
+  D3_FORMAT_OPTIONS,
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
@@ -569,6 +570,18 @@ const config: ControlPanelConfig = {
         ...xAxisTruncateSection,
         ...createAxisControl('x'),
         ...richTooltipSection,
+        [
+          {
+            name: 'tooltipValueFormat',
+            config: {
+              type: 'SelectControl',
+              label: t('Tooltip Value Format'),
+              renderTrigger: true,
+              default: 'SMART_NUMBER',
+              choices: D3_FORMAT_OPTIONS,
+            },
+          },
+        ],
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
         [showYAxisControl],
         ...yAxisTruncateSection,
