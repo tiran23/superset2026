@@ -24,6 +24,7 @@ import {
   ControlSetRow,
   ControlStateMapping,
   ControlSubSectionHeader,
+  D3_FORMAT_OPTIONS,
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
@@ -419,6 +420,18 @@ const config: ControlPanelConfig = {
             config: {
               ...sharedControls.y_axis_format,
               label: t('Axis Format'),
+            },
+          },
+        ],
+        [
+          {
+            name: 'tooltipValueFormat',
+            config: {
+              type: 'SelectControl',
+              label: t('Tooltip Value Format'),
+              renderTrigger: true,
+              default: 'SMART_NUMBER',
+              choices: D3_FORMAT_OPTIONS,
             },
           },
         ],
