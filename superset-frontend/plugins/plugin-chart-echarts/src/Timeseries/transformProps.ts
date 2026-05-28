@@ -210,6 +210,7 @@ export default function transformProps(
     timeCompare,
     stack,
     tooltipTimeFormat,
+    tooltipValueFormat,
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
@@ -533,7 +534,9 @@ export default function transformProps(
     const minVal = computeDynamicYAxisMin(
       rawSeries,
       isHorizontal ? 0 : 1,
-      name => extractForecastSeriesContext(name).type === ForecastSeriesEnum.Observation,
+      name =>
+        extractForecastSeriesContext(name).type ===
+        ForecastSeriesEnum.Observation,
     );
     if (minVal !== undefined) yAxisMin = minVal;
   }
@@ -703,6 +706,7 @@ export default function transformProps(
             return;
           }
           const originalNumberFormatter = getNumberFormatter(',d');
+          const tooltipFormatter = getNumberFormatter(tooltipValueFormat);
           // if there are no dimensions, key is a verbose name of a metric,
           // otherwise it is a comma separated string where the first part is metric name
           const formatterKey =
@@ -710,8 +714,9 @@ export default function transformProps(
           const content = formatForecastTooltipSeries({
             ...value,
             seriesName: getXAxisCategoryFormatter(true, chartLevel)(key),
-            formatter:
-              yAxisFormat === 'treshold-billion'
+            formatter: tooltipValueFormat
+              ? tooltipFormatter
+              : yAxisFormat === 'treshold-billion'
                 ? originalNumberFormatter
                 : forcePercentFormatter
                   ? percentFormatter
