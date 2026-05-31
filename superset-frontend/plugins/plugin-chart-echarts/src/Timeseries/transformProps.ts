@@ -650,7 +650,7 @@ export default function transformProps(
     ...defaultYAxis,
     type: logAxis ? AxisType.Log : AxisType.Value,
     min: yAxisMin,
-    max: yAxisMax,
+    max: (value: { max: number }) => value.max * 1.01,
     minorTick: { show: minorTicks },
     minorSplitLine: { show: minorSplitLine },
     axisLabel: {
