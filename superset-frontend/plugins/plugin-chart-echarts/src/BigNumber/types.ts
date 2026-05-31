@@ -72,6 +72,8 @@ export type BigNumberVizProps = {
   width: number;
   height: number;
   bigNumber?: DataRecordValue;
+  bigNumberColor?: string;
+  figure?: string;
   bigNumberFallback?: TimeSeriesDatum;
   headerFormatter: ValueFormatter | TimeFormatter;
   formatTime?: TimeFormatter;
