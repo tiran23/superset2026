@@ -19,6 +19,7 @@
 
 import {
   getContrastingColor,
+  getReadableLabelColor,
   addAlpha,
   hexToRgb,
   rgbToHex,
@@ -65,6 +66,29 @@ describe('color utils', () => {
       }).toThrow();
     });
   });
+  describe('getReadableLabelColor', () => {
+    it('returns white text over a dark/saturated background (purple)', () => {
+      expect(getReadableLabelColor('#9370DB')).toBe('#FFFFFF');
+    });
+
+    it('returns black text over a light background', () => {
+      expect(getReadableLabelColor('#FFFF00')).toBe('#000000');
+      expect(getReadableLabelColor('#FFFFFF')).toBe('#000000');
+    });
+
+    it('returns white text over pure black', () => {
+      expect(getReadableLabelColor('#000000')).toBe('#FFFFFF');
+    });
+
+    it('accepts rgb input', () => {
+      expect(getReadableLabelColor('rgb(0, 0, 0)')).toBe('#FFFFFF');
+    });
+
+    it('falls back to black for invalid color', () => {
+      expect(getReadableLabelColor('not-a-color')).toBe('#000000');
+    });
+  });
+
   describe('addAlpha', () => {
     it('adds 20% opacity to black', () => {
       expect(addAlpha('#000000', 0.2)).toBe('#00000033');

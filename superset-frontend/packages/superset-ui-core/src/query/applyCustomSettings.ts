@@ -8,6 +8,7 @@ import {
   getTotalValueFormatter,
   getXAxisScaleTypeOptions,
 } from './customSettingsHelpers';
+import { getReadableLabelColor } from '../color';
 
 export let DEFAULT_COLOR = '#262626';
 export const setDefaultColor = (color: string) => { DEFAULT_COLOR = color; };
@@ -161,15 +162,18 @@ export const applyCustomSettings = (
       isPie,
       othersData,
       thresholdLimit,
-    ).map((series: any) => ({
-      ...series,
-      label: series.label
-        ? {
-            ...series.label,
-            color: DEFAULT_COLOR,
-          }
-        : series.label,
-    })),
+    ).map((series: any) => {
+      if (!series.label) return series;
+      const { position } = series.label;
+      const isInside =
+        typeof position === 'string' && position.startsWith('inside');
+      const barColor = series.itemStyle?.color;
+      const labelColor =
+        series.type === 'bar' && isInside && typeof barColor === 'string'
+          ? getReadableLabelColor(barColor) // внутри бара → читаемый контраст
+          : DEFAULT_COLOR; // снаружи / не-бар → текущий дефолт
+      return { ...series, label: { ...series.label, color: labelColor } };
+    }),
   };
 
   // When adaptive legend logic runs for a top/bottom legend it may produce
