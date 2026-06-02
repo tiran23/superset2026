@@ -40,6 +40,7 @@ import MetricsControl from './MetricControl/MetricsControl';
 import AdhocFilterControl from './FilterControl/AdhocFilterControl';
 import ConditionalFormattingControl from './ConditionalFormattingControl';
 import ConditionalColorFormattingControl from './ConditionalColorFormattingControl';
+import ConditionalColorFormattingControlTest from './ConditionalColorFormattingControlTest';
 import ContourControl from './ContourControl';
 import DndColumnSelectControl, {
   DndColumnSelect,
@@ -87,6 +88,7 @@ const controlMap = {
   AdhocFilterControl,
   ConditionalFormattingControl,
   ConditionalColorFormattingControl,
+  ConditionalColorFormattingControlTest,
   XAxisSortControl,
   ContourControl,
   CustomTextarea,
