@@ -206,6 +206,7 @@ export const getColorFormatters = memoizeOne(
         ) {
           acc.push({
             column: config?.column,
+            figure: config?.figure,
             getColorFromValue: getColorFunction(
               config,
               data.map(row => row[config.column!] as number),
