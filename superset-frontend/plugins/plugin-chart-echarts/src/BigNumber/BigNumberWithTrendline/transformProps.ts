@@ -31,6 +31,7 @@ import {
   getValueFormatter,
 } from '@superset-ui/core';
 import { EChartsCoreOption, graphic } from 'echarts';
+import { Comparator } from '@superset-ui/chart-controls';
 import {
   BigNumberVizProps,
   BigNumberDatum,
@@ -40,11 +41,6 @@ import {
 import { getDateFormatter, parseMetricValue } from '../utils';
 import { getDefaultTooltip } from '../../utils/tooltip';
 import { Refs } from '../../types';
-import {
-  Comparator,
-  getColorFormatters,
-  getColorFunction,
-} from '@superset-ui/chart-controls';
 
 const defaultNumberFormatter = getNumberFormatter();
 export function renderTooltipFactory(

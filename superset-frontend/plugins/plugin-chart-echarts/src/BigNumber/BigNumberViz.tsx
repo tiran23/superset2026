@@ -149,6 +149,7 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
       colorThresholdFormatters.length > 0;
 
     let numberColor;
+    let icon: React.ReactNode = null;
     if (hasThresholdColorFormatter) {
       colorThresholdFormatters!.forEach(formatter => {
         const formatterResult = bigNumber
@@ -156,22 +157,38 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
           : false;
         if (formatterResult) {
           numberColor = formatterResult;
+          const { figure } = formatter;
+          if (figure) {
+            switch (figure) {
+              case 'triangle-up':
+                icon = (
+                  <CaretUpOutlined
+                    style={{ color: numberColor, marginRight: 4 }}
+                  />
+                );
+                break;
+              case 'triangle-down':
+                icon = (
+                  <CaretDownOutlined
+                    style={{ color: numberColor, marginRight: 4 }}
+                  />
+                );
+                break;
+              case 'dash':
+                icon = (
+                  <MinusOutlined
+                    style={{ color: numberColor, marginRight: 4 }}
+                  />
+                );
+                break;
+              default:
+                break;
+            }
+          }
         }
       });
     } else {
-      numberColor = bigNumberColor;
-    }
-
-    let icon: React.ReactNode = null;
-
-    if (figure === 'triangle-up') {
-      icon = <CaretUpOutlined style={{ color: numberColor, marginRight: 4 }} />;
-    } else if (figure === 'triangle-down') {
-      icon = (
-        <CaretDownOutlined style={{ color: numberColor, marginRight: 4 }} />
-      );
-    } else if (figure === 'dash') {
-      icon = <MinusOutlined style={{ color: numberColor, marginRight: 4 }} />;
+      numberColor = 'black';
     }
 
     const container = this.createTemporaryContainer();
