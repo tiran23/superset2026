@@ -58,6 +58,7 @@ function mapStateToProps(
     facts,
     selectors,
     orders,
+    aiInsights,
   },
   ownProps,
 ) {
@@ -164,6 +165,9 @@ function mapStateToProps(
     datasource,
     labelColors,
     sharedLabelColors,
+    aiExplanation: aiInsights?.visible
+      ? aiInsights.byChartId?.[id]
+      : undefined,
     slice: sliceEntities.slices[id],
     timeout: dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT,
     filters: getActiveFilters() || EMPTY_OBJECT,

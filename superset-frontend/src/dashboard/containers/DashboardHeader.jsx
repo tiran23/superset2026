@@ -56,6 +56,7 @@ import {
 } from 'src/components/MessageToasts/actions';
 
 import { logEvent } from 'src/logger/actions';
+import { toggleAiInsights } from 'src/dashboard/actions/aiInsights';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
 
 function mapStateToProps({
@@ -66,6 +67,7 @@ function mapStateToProps({
   charts,
   dataMask,
   user,
+  aiInsights,
 }) {
   return {
     dashboardInfo,
@@ -98,6 +100,8 @@ function mapStateToProps({
     slug: dashboardInfo.slug,
     metadata: dashboardInfo.metadata,
     reports,
+    aiInsightsLoading: !!aiInsights?.loading,
+    aiInsightsVisible: !!aiInsights?.visible,
   };
 }
 
@@ -129,6 +133,7 @@ function mapDispatchToProps(dispatch) {
       dashboardInfoChanged,
       dashboardTitleChanged,
       updateDataMask,
+      toggleAiInsights,
     },
     dispatch,
   );

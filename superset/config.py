@@ -484,6 +484,9 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     "PLAYWRIGHT_REPORTS_AND_THUMBNAILS": False,
     # Set to True to enable experimental chart plugins
     "CHART_PLUGINS_EXPERIMENTAL": False,
+    # Включить кнопку «ИИ» на дашбордах: объясняет цифры на графиках
+    # через MCP-сервер + LLM (см. секцию AI Insights ниже).
+    "AI_INSIGHTS": False,
 }
 
 # ------------------------------
@@ -507,6 +510,18 @@ SSH_TUNNEL_LOCAL_BIND_ADDRESS = "127.0.0.1"
 SSH_TUNNEL_TIMEOUT_SEC = 10.0
 #: Timeout (seconds) for transport socket (``socket.settimeout``)
 SSH_TUNNEL_PACKET_TIMEOUT_SEC = 1.0
+
+
+# ------------------------------
+# AI Insights (кнопка «ИИ» на дашборде)
+# ------------------------------
+# Используется флагом AI_INSIGHTS. Эндпоинт Superset проксирует запросы
+# во внешний сервис «ai-insights» (Python 3.11), где живут MCP-клиент и
+# оркестрация LLM. Вынос туда позволяет не тащить SDK mcp в образ Superset
+# (Python 3.9, а mcp требует >= 3.10).
+AI_INSIGHTS_SERVICE_URL = os.environ.get(
+    "AI_INSIGHTS_SERVICE_URL", "http://ai-insights:9000"
+)
 
 
 # Feature flags may also be set via 'SUPERSET_FEATURE_' prefixed environment vars.

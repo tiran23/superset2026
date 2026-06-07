@@ -26,6 +26,19 @@ import os
 from celery.schedules import crontab
 from flask_caching.backends.filesystemcache import FileSystemCache
 
+# --- ОТЛАДКА: показываем решения FAB по авторизации и трейсбеки AI Insights ---
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s:%(levelname)s:%(name)s:%(message)s",
+)
+logging.getLogger("flask_appbuilder").setLevel(logging.DEBUG)
+logging.getLogger("superset.ai_insights").setLevel(logging.DEBUG)
+logging.getLogger("superset.views.base_api").setLevel(logging.DEBUG)
+# шумные логгеры оставляем на INFO, чтобы не захлёстывало вывод
+for _noisy in ("urllib3", "sqlalchemy.engine", "werkzeug", "asyncio"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+# -----------------------------------------------------------------------
+
 logger = logging.getLogger()
 
 DATABASE_DIALECT = os.getenv("DATABASE_DIALECT")
@@ -78,7 +91,7 @@ LANGUAGES = {
 
 BABEL_DEFAULT_LOCALE = "ru"
 
-FEATURE_FLAGS = { 
+FEATURE_FLAGS = {
     "ALERT_REPORTS": False,
     "ENABLE_TEMPLATE_PROCESSING": True,
     "HORIZONTAL_FILTER_BAR": True,
@@ -90,7 +103,8 @@ FEATURE_FLAGS = {
     "DASHBOARD_FILTERS_EXPERIMENTAL": True,
     "DASHBOARD_NATIVE_FILTERS_SET": True,
     "DASHBOARD_NATIVE_FILTERS": True,
-    "DASHBOARD_RBAC": True
+    "DASHBOARD_RBAC": True,
+    "AI_INSIGHTS": True,
     }
 
 class CeleryConfig:

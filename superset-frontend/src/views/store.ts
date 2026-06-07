@@ -43,6 +43,7 @@ import explore from 'src/explore/reducers/exploreReducer';
 import exploreDatasources from 'src/explore/reducers/datasourcesReducer';
 import selectors from 'src/dashboard/features/selectors/selectorsSlice';
 import facts from 'src/dashboard/features/facts/factsSlice';
+import aiInsights from 'src/dashboard/reducers/aiInsights';
 
 import { persistSqlLabStateEnhancer } from 'src/SqlLab/middlewares/persistSqlLabStateEnhancer';
 import sqlLabReducer from 'src/SqlLab/reducers/sqlLab';
@@ -149,6 +150,7 @@ const reducers = {
   customizeOptions,
   facts,
   selectionSets,
+  aiInsights,
 };
 
 /* In some cases the jinja template injects two seperate React apps into basic.html

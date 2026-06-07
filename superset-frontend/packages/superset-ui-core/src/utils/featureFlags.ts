@@ -22,6 +22,7 @@ import logger from './logging';
 // check into source control. We're hardcoding the supported flags for now.
 export enum FeatureFlag {
   // PLEASE KEEP THE LIST SORTED ALPHABETICALLY
+  AiInsights = 'AI_INSIGHTS',
   AlertsAttachReports = 'ALERTS_ATTACH_REPORTS',
   AlertReports = 'ALERT_REPORTS',
   AllowFullCsvExport = 'ALLOW_FULL_CSV_EXPORT',

@@ -204,6 +204,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.user_custom_selectors.api import UserCustomSelectorsRestApi
         from superset.release_notes.api import ReleaseNotesRestApi
         from superset.korus_period_mapping.api import PeriodMapRestApi
+        from superset.ai_insights.api import AiInsightsRestApi
 
         #
         # Setup API views
@@ -247,6 +248,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(UserCustomSelectorsRestApi)
         appbuilder.add_api(ReleaseNotesRestApi)
         appbuilder.add_api(PeriodMapRestApi)
+        appbuilder.add_api(AiInsightsRestApi)
         #
         # Setup regular views
         #

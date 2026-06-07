@@ -195,6 +195,7 @@ class Chart extends React.Component {
       height: props.height,
       descriptionHeight: 0,
       subheaderHeight: 0,
+      aiExplanationHeight: 0,
     };
 
     this.changeFilter = this.changeFilter.bind(this);
@@ -209,6 +210,7 @@ class Chart extends React.Component {
     this.setDescriptionRef = this.setDescriptionRef.bind(this);
     this.setHeaderRef = this.setHeaderRef.bind(this);
     this.setSubheaderRef = this.setSubheaderRef.bind(this);
+    this.setAiExplanationRef = this.setAiExplanationRef.bind(this);
     this.getChartHeight = this.getChartHeight.bind(this);
     this.getDescriptionHeight = this.getDescriptionHeight.bind(this);
   }
@@ -221,6 +223,8 @@ class Chart extends React.Component {
       nextState.width !== this.state.width ||
       nextState.height !== this.state.height ||
       nextState.descriptionHeight !== this.state.descriptionHeight ||
+      nextState.aiExplanationHeight !== this.state.aiExplanationHeight ||
+      nextProps.aiExplanation !== this.props.aiExplanation ||
       !isEqual(nextProps.datasource, this.props.datasource)
     ) {
       return true;
@@ -287,6 +291,10 @@ class Chart extends React.Component {
     if (subheaderHeight !== this.state.subheaderHeight) {
       this.setState({ subheaderHeight });
     }
+    const aiExplanationHeight = this.getAiExplanationHeight();
+    if (aiExplanationHeight !== this.state.aiExplanationHeight) {
+      this.setState({ aiExplanationHeight });
+    }
   }
 
   componentWillUnmount() {
@@ -305,6 +313,15 @@ class Chart extends React.Component {
       const subheaderHeight = this.getActualSubheaderHeight();
       if (subheaderHeight !== this.state.subheaderHeight) {
         this.setState({ subheaderHeight });
+      }
+    }
+    if (
+      prevProps.aiExplanation !== this.props.aiExplanation ||
+      prevState.width !== this.state.width
+    ) {
+      const aiExplanationHeight = this.getAiExplanationHeight();
+      if (aiExplanationHeight !== this.state.aiExplanationHeight) {
+        this.setState({ aiExplanationHeight });
       }
     }
   }
@@ -424,7 +441,8 @@ class Chart extends React.Component {
       this.state.height -
         headerHeight -
         this.state.subheaderHeight -
-        this.state.descriptionHeight,
+        this.state.descriptionHeight -
+        this.state.aiExplanationHeight,
       20,
     );
   }
@@ -455,8 +473,18 @@ class Chart extends React.Component {
     this.subheaderRef = ref;
   }
 
+  setAiExplanationRef(ref) {
+    this.aiExplanationRef = ref;
+  }
+
   getActualSubheaderHeight() {
     return this.subheaderRef ? this.subheaderRef.offsetHeight : 0;
+  }
+
+  getAiExplanationHeight() {
+    return this.props.aiExplanation && this.aiExplanationRef
+      ? this.aiExplanationRef.offsetHeight
+      : 0;
   }
 
   resize() {
@@ -801,6 +829,16 @@ class Chart extends React.Component {
             // eslint-disable-next-line react/no-danger
             dangerouslySetInnerHTML={{ __html: slice.description_markeddown }}
           />
+        )}
+
+        {this.props.aiExplanation && (
+          <div
+            className="slice_description bs-callout bs-callout-default ai-explanation"
+            data-test="ai-explanation"
+            ref={this.setAiExplanationRef}
+          >
+            {this.props.aiExplanation}
+          </div>
         )}
 
         <ChartWrapper className={cx('dashboard-chart')}>

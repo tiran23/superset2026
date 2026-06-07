@@ -87,19 +87,39 @@ services:
     volumes: *superset-volumes
     environment:
       CYPRESS_CONFIG: "false"
+      AI_INSIGHTS_SERVICE_URL: "http://ai-insights:9000"
 
-#  superset-init:
-#    env_file: docker/.env
-#    image: *superset-image
-#    container_name: superset_init
-#    command: ["/app/docker/docker-init.sh"]
-#    user: root
-#    depends_on: *superset-depends-on
-#    volumes: *superset-volumes
-#    environment:
-#      CYPRESS_CONFIG: "false"
-#    healthcheck:
-#      disable: true
+  ai-insights:
+    build: ./ai-insights
+    image: superset-ai-insights:dev
+    container_name: superset_ai_insights
+    restart: unless-stopped
+    # OPENAI_API_KEY / OPENAI_MODEL берутся из docker/.env (в .gitignore);
+    # SUPERSET_USERNAME/PASSWORD по умолчанию admin/admin внутри mcp_server.py.
+    env_file: docker/.env
+    environment:
+      SUPERSET_BASE_URL: "http://superset:8088"
+    volumes:
+      - ./ai-insights:/app
+    ports:
+      # хост 9009 -> контейнер 9000 (порт 9000 на хосте занят clickhouse).
+      # Superset обращается к сервису внутри сети по http://ai-insights:9000.
+      - "127.0.0.1:9009:9000"
+    depends_on:
+      - superset
+
+  superset-init:
+    env_file: docker/.env
+    image: *superset-image
+    container_name: superset_init
+    command: ["/app/docker/docker-init.sh"]
+    user: root
+    depends_on: *superset-depends-on
+    volumes: *superset-volumes
+    environment:
+      CYPRESS_CONFIG: "false"
+    healthcheck:
+      disable: true
 
   superset-worker:
     env_file: docker/.env

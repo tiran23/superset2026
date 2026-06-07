@@ -624,6 +624,19 @@ class Header extends React.PureComponent {
               ) : (
                 <div css={actionButtonsStyle}>
                   {NavExtension && <NavExtension />}
+                  {isFeatureEnabled(FeatureFlag.AiInsights) && (
+                    <Button
+                      buttonStyle="secondary"
+                      onClick={this.props.toggleAiInsights}
+                      loading={this.props.aiInsightsLoading}
+                      data-test="ai-insights-button"
+                      className="action-button"
+                      css={editButtonStyle}
+                      aria-label={t('Explain charts with AI')}
+                    >
+                      {this.props.aiInsightsVisible ? t('Hide AI') : t('AI')}
+                    </Button>
+                  )}
                   {userCanEdit && (
                     <Button
                       buttonStyle="secondary"
