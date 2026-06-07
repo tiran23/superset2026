@@ -34,6 +34,7 @@ import {
 } from '@ant-design/icons';
 import { ConditionalFormattingConfig } from './types';
 import ColorPickerControl from '../ColorPickerControl';
+import { hexToRgb, rgbToHex, colorPalette } from './utils';
 
 const FullWidthInputNumber = styled(InputNumber)`
   width: 100%;
@@ -43,23 +44,6 @@ const JustifyEnd = styled.div`
   display: flex;
   justify-content: flex-end;
 `;
-
-const colorPalette = [
-  { r: 90, g: 193, b: 137, a: 1 },
-  { r: 252, g: 199, b: 0, a: 1 },
-  { r: 224, g: 67, b: 85, a: 1 },
-  { r: 31, g: 168, b: 201, a: 1 },
-  { r: 255, g: 127, b: 68, a: 1 },
-];
-
-const colorSchemeOptions = (theme: SupersetTheme) => [
-  { value: theme.colors.success.light1, label: t('success') },
-  { value: theme.colors.alert.light1, label: t('alert') },
-  { value: theme.colors.error.light1, label: t('error') },
-  { value: theme.colors.success.dark1, label: t('success dark') },
-  { value: theme.colors.alert.dark1, label: t('alert dark') },
-  { value: theme.colors.error.dark1, label: t('error dark') },
-];
 
 const operatorOptions = [
   { value: Comparator.None, label: t('None') },
@@ -151,7 +135,7 @@ const operatorField = (
 const renderOperatorFields = ({ getFieldValue }: GetFieldValue) =>
   isOperatorNone(getFieldValue('operator')) ? (
     <Row gutter={12}>
-      <Col span={6}>{operatorField}</Col>
+      <Col>{operatorField}</Col>
     </Row>
   ) : isOperatorMultiValue(getFieldValue('operator')) ? (
     <Row gutter={12}>
@@ -205,11 +189,13 @@ export const FormattingPopoverContent = ({
   onChange: (config: ConditionalFormattingConfig) => void;
   columns: { label: string; value: string }[];
 }) => {
-  const theme = useTheme();
-  const colorScheme = colorSchemeOptions(theme);
+  const handleFinishForm = (values: any) => {
+    onChange(values);
+  };
+
   return (
     <Form
-      onFinish={onChange}
+      onFinish={handleFinishForm}
       initialValues={config}
       requiredMark="optional"
       layout="vertical"
@@ -231,8 +217,17 @@ export const FormattingPopoverContent = ({
             label={t('Color')}
             rules={rulesRequired}
             initialValue={colorPalette[0]}
+            getValueProps={value => {
+              if (typeof value !== 'string') return { value: undefined };
+              return { value: hexToRgb(value) };
+            }}
+            getValueFromEvent={color => {
+              if (color && typeof color === 'object' && 'r' in color)
+                return rgbToHex(color);
+              return color;
+            }}
           >
-            <ColorPickerControl value={config?.colorScheme} />
+            <ColorPickerControl />
           </FormItem>
         </Col>
         <Col span={3}>

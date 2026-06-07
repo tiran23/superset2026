@@ -28,9 +28,7 @@ export type ConditionalFormattingConfig = {
   targetValueRight?: number;
   column?: string;
   figure?: 'triangle-down' | 'triangle-up' | 'dash' | undefined;
-  colorScheme?:
-    | { r: number; b: number; g: number; a: number | undefined }
-    | undefined;
+  colorScheme?: string;
 };
 
 export type ConditionalFormattingControlProps = ControlComponentProps<

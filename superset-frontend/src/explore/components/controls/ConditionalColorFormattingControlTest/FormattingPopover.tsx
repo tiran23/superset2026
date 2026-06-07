@@ -21,11 +21,6 @@ import Popover from 'src/components/Popover';
 import { FormattingPopoverContent } from './FormattingPopoverContent';
 import { ConditionalFormattingConfig, FormattingPopoverProps } from './types';
 
-const rgbToHex = (colors: { r: number; g: number; b: number } | undefined) =>
-  `#${[colors?.r, colors?.g, colors?.b]
-    .map(x => x.toString(16).padStart(2, '0'))
-    .join('')}`;
-
 export const FormattingPopover = ({
   title,
   columns,
@@ -39,11 +34,7 @@ export const FormattingPopover = ({
   const handleSave = useCallback(
     (newConfig: ConditionalFormattingConfig) => {
       setVisible(false);
-      const config = {
-        ...newConfig,
-        colorScheme: rgbToHex(newConfig?.colorScheme),
-      };
-      onChange(config);
+      onChange(newConfig);
     },
     [onChange],
   );
