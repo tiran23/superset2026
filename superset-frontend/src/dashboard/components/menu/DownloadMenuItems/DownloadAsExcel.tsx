@@ -3,7 +3,6 @@ import { logging, SupersetClient, t } from '@superset-ui/core';
 import { useStore } from 'react-redux';
 import { Menu } from 'src/components/Menu';
 import { buildDashboardExcelPayload } from 'src/dashboard/util/excelExport';
-import { LOG_ACTIONS_DASHBOARD_SAVE_TO_EXCEL } from 'src/logger/LogUtils';
 
 export default function DownloadAsExcel({
   text,
@@ -18,7 +17,7 @@ export default function DownloadAsExcel({
   const store = useStore();
   const [isLoading, setIsLoading] = useState(false);
 
-  const onSave = async (e: React.MouseEvent) => {
+  const onSaveToExcel = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
     if (isLoading) return;
@@ -33,10 +32,24 @@ export default function DownloadAsExcel({
         return;
       }
 
+      // Логи для отладки
+      console.log('[Save to Excel] Full payload:', result);
+      console.log('[Save to Excel] dashboard_name:', result.korus_export_info.dashboard.title);
+      console.log('[Save to Excel] charts count:', result.payload.length);
+      result.payload.forEach((item, i) => {
+        console.log(
+          `[Save to Excel] Chart ${i + 1}:`,
+          item.korus_export_info?.chart?.title,
+          '| viz_type:', item.form_data.viz_type,
+          '| useFacts:', item.form_data.useFacts,
+          '| json rows:', Array.isArray(item.json?.result) ? item.json.result.length : (item.json?.length ?? 0),
+        );
+      });
+
       const res = await SupersetClient.post({
         url: '/api/v1/dashboard/client_data',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...result, result_format: 'xlsx' }),
+        body: JSON.stringify(result),
         parseMethod: 'raw',
       });
 
@@ -49,7 +62,7 @@ export default function DownloadAsExcel({
       a.click();
       URL.revokeObjectURL(url);
 
-      logEvent?.(LOG_ACTIONS_DASHBOARD_SAVE_TO_EXCEL);
+      logEvent?.('dashboard_save_to_excel');
     } catch (error) {
       logging.error(error);
       addDangerToast(t('Sorry, something went wrong. Try again later.'));
@@ -60,7 +73,7 @@ export default function DownloadAsExcel({
 
   return (
     <Menu.Item key="download-excel" disabled={isLoading} {...rest}>
-      <div onClick={onSave} role="button" tabIndex={0}>
+      <div onClick={onSaveToExcel} role="button" tabIndex={0}>
         {isLoading ? t('Loading...') : text}
       </div>
     </Menu.Item>
