@@ -28,6 +28,7 @@ import CertifiedBadge, { CertifiedBadgeProps } from '../CertifiedBadge';
 import FaveStar, { FaveStarProps } from '../FaveStar';
 import Icons from '../Icons';
 import Button from '../Button';
+import { HelpModal } from './HelpModal';
 
 export const menuTriggerStyles = (theme: SupersetTheme) => css`
   width: ${theme.gridUnit * 8}px;
@@ -118,6 +119,7 @@ export type PageHeaderWithActionsProps = {
     text?: string;
     placement?: TooltipPlacement;
   };
+  onSaveDescriptionExtraText?: (descriptionExtraText: string) => never;
 };
 
 export const PageHeaderWithActions = ({
@@ -132,8 +134,10 @@ export const PageHeaderWithActions = ({
   menuDropdownProps,
   showMenuDropdown = true,
   tooltipProps,
+  onSaveDescriptionExtraText,
 }: PageHeaderWithActionsProps) => {
   const theme = useTheme();
+
   return (
     <div css={headerStyles} className="header-with-actions">
       <div className="title-panel">
@@ -150,6 +154,12 @@ export const PageHeaderWithActions = ({
       </div>
       <div className="right-button-panel">
         {rightPanelAdditionalItems}
+        {onSaveDescriptionExtraText && (
+          <HelpModal
+            onSaveDescriptionExtraText={onSaveDescriptionExtraText}
+            editableTitleProps={editableTitleProps}
+          />
+        )}
         <div css={additionalActionsContainerStyles}>
           {showMenuDropdown && (
             <AntdDropdown

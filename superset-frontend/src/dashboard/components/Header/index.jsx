@@ -197,6 +197,8 @@ class Header extends React.PureComponent {
     this.showPropertiesModal = this.showPropertiesModal.bind(this);
     this.hidePropertiesModal = this.hidePropertiesModal.bind(this);
     this.setIsDropdownVisible = this.setIsDropdownVisible.bind(this);
+    this.handleSaveDescriptionExtraText =
+      this.handleSaveDescriptionExtraText.bind(this);
   }
 
   componentDidMount() {
@@ -240,6 +242,28 @@ class Header extends React.PureComponent {
       updateDashboardTitle(nextText);
       onChange();
     }
+  }
+
+  handleSaveDescriptionExtraText(descriptionExtraText) {
+    const { dashboardInfo, dashboardInfoChanged, setUnsavedChanges } =
+      this.props;
+
+    const newDashboardInfo = {
+      slug: dashboardInfo.slug,
+      certified_by: dashboardInfo.certified_by,
+      certification_details: dashboardInfo.certification_details,
+      owners: dashboardInfo.owners,
+      roles: dashboardInfo.roles,
+      dashboard_description: dashboardInfo.dashboard_description,
+      dashboard_image_url: dashboardInfo.dashboard_image_url,
+      metadata: {
+        ...dashboardInfo.metadata,
+        dashboard_description_extra: descriptionExtraText,
+      },
+    };
+
+    dashboardInfoChanged(newDashboardInfo);
+    setUnsavedChanges(true);
   }
 
   setIsDropdownVisible(visible) {
@@ -686,6 +710,7 @@ class Header extends React.PureComponent {
           }
           showFaveStar={user?.userId && dashboardInfo?.id}
           showTitlePanelItems
+          onSaveDescriptionExtraText={this.handleSaveDescriptionExtraText}
         />
         {this.state.showingPropertiesModal && (
           <PropertiesModal
