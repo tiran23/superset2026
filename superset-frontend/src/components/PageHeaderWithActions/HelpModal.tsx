@@ -8,8 +8,6 @@ import {
   useTheme,
 } from '@superset-ui/core';
 import Markdown from 'markdown-to-jsx';
-import { RootState } from 'src/dashboard/types';
-import { useSelector } from 'react-redux';
 import { PageHeaderWithActionsProps } from '.';
 import Button from '../Button';
 import { StyledModal } from '../Modal';
@@ -56,26 +54,28 @@ const StyledModalBody = styled.div`
   }
 `;
 
+interface HelpModalProps
+  extends Pick<
+    PageHeaderWithActionsProps,
+    'onSaveDescriptionExtraText' | 'editableTitleProps'
+  > {
+  dashboardDescriptionExtra: string;
+}
+
 export const HelpModal = ({
   editableTitleProps,
   onSaveDescriptionExtraText,
-}: Pick<
-  PageHeaderWithActionsProps,
-  'onSaveDescriptionExtraText' | 'editableTitleProps'
->) => {
+  dashboardDescriptionExtra,
+}: HelpModalProps) => {
   const theme = useTheme();
   const [isHelpOpen, setHelpOpen] = useState<boolean>(false);
   const [helpText, setHelpText] = useState<string>(DEFAULT_HELP_TEMPLATE_TEXT);
   const [isPreview, setIsPreview] = useState<boolean>(true);
   const currentHelpTextLength = helpText?.length || 0;
 
-  const { dashboard_description_extra: dashboardDescription } = useSelector(
-    (state: RootState) => state.dashboardInfo.metadata,
-  );
-
   useEffect(() => {
-    if (dashboardDescription) setHelpText(dashboardDescription);
-  }, [dashboardDescription]);
+    if (dashboardDescriptionExtra) setHelpText(dashboardDescriptionExtra);
+  }, [dashboardDescriptionExtra]);
 
   const openHelp = useCallback(() => {
     setHelpOpen(true);

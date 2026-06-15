@@ -29,6 +29,7 @@ import FaveStar, { FaveStarProps } from '../FaveStar';
 import Icons from '../Icons';
 import Button from '../Button';
 import { HelpModal } from './HelpModal';
+import { HelpModalWrapper } from './HelpModalWrapper';
 
 export const menuTriggerStyles = (theme: SupersetTheme) => css`
   width: ${theme.gridUnit * 8}px;
@@ -155,7 +156,7 @@ export const PageHeaderWithActions = ({
       <div className="right-button-panel">
         {rightPanelAdditionalItems}
         {onSaveDescriptionExtraText && (
-          <HelpModal
+          <HelpModalWrapper
             onSaveDescriptionExtraText={onSaveDescriptionExtraText}
             editableTitleProps={editableTitleProps}
           />
