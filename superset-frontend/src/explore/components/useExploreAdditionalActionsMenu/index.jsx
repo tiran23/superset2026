@@ -161,13 +161,15 @@ export const useExploreAdditionalActionsMenu = (
     () =>
       canDownloadCSV
         ? exportChart({
-            formData: latestQueryFormData,
+            // на странице explore нет дашбордного контекста фактов (селекторы/период),
+            // factsDataApplier там падает — экспортируем сырые данные чарта
+            formData: { ...latestQueryFormData, useFacts: false },
             ownState,
             resultType: 'full',
             resultFormat: 'csv',
           })
         : null,
-    [canDownloadCSV, latestQueryFormData],
+    [canDownloadCSV, latestQueryFormData, ownState],
   );
 
   const exportCSVPivoted = useCallback(
@@ -195,11 +197,13 @@ export const useExploreAdditionalActionsMenu = (
   const exportExcel = useCallback(
     () =>
       exportChart({
-        formData: latestQueryFormData,
+        // см. exportCSV: на explore facts-контекста нет → сырые данные чарта
+        formData: { ...latestQueryFormData, useFacts: false },
+        ownState,
         resultType: 'results',
         resultFormat: 'xlsx',
       }),
-    [latestQueryFormData],
+    [latestQueryFormData, ownState],
   );
 
   const copyLink = useCallback(async () => {
