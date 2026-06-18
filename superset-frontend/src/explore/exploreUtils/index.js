@@ -250,7 +250,9 @@ export const exportChart = ({
   let url;
   let payload;
   const [useLegacyApi, parseMethod] = getQuerySettings(formData);
-  if (useLegacyApi) {
+  // legacy-эндпоинт (explore_json) не умеет отдавать xlsx и открывает JSON в новой вкладке,
+  // поэтому для xlsx всегда идём на v1 /api/v1/chart/data (он умеет xlsx-выгрузку)
+  if (useLegacyApi && resultFormat !== 'xlsx') {
     const endpointType = getLegacyEndpointType({ resultFormat, resultType });
     url = getExploreUrl({
       formData,
