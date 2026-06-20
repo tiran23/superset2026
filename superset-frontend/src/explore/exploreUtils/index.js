@@ -246,11 +246,15 @@ export const exportChart = ({
   force = false,
   ownState = {},
   stateForExcel,
+  onError,
 }) => {
   let url;
   let payload;
   const [useLegacyApi, parseMethod] = getQuerySettings(formData);
-  if (useLegacyApi) {
+  // legacy-эндпоинт (explore_json) не умеет отдавать xlsx — он открывает JSON в
+  // новой вкладке вместо скачивания файла. Для xlsx всегда идём на v1
+  // /api/v1/chart/data, который умеет xlsx-выгрузку.
+  if (useLegacyApi && resultFormat !== 'xlsx') {
     const endpointType = getLegacyEndpointType({ resultFormat, resultType });
     url = getExploreUrl({
       formData,
@@ -365,8 +369,17 @@ export const exportChart = ({
         })
         .catch(err => {
           console.error('Failed to export file:', err);
+          onError?.(err);
         });
-    });
+    })
+      .catch(err => {
+        // На странице чарта (explore) в formData нет dashboard-only полей
+        // (korusExportInfo/selectors/rlsRestrictions/stateForExcel), из-за чего
+        // factsDataApplier мог падать с TypeError, а промис ронялся молча.
+        // Ловим здесь, чтобы ошибка не терялась и пробрасывалась наверх.
+        console.error('Failed to export chart:', err);
+        onError?.(err);
+      });
   } else {
     SupersetClient.postForm(url, { form_data: safeStringify(payload) });
   }
