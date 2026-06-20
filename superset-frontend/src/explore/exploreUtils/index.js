@@ -272,11 +272,7 @@ export const exportChart = ({
     });
   }
 
-  // Путь через /chart/client_data доступен только из дашборда, где formData
-  // обогащается korusExportInfo/rlsRestrictions/selectors. На странице чарта
-  // (explore) этих полей нет — бэкенд вернёт 400 и скачивание молча упадёт,
-  // поэтому здесь отдаём выгрузку штатным postForm на /api/v1/chart/data.
-  if (formData.useFacts && formData.korusExportInfo) {
+  if (formData.useFacts) {
     const colsToDrop = Array.isArray(formData.column_index_config)? formData.column_index_config?.filter(c=>c.hideColumn).map(c=>c.columnIndex):formData.colsToDrop
     formData.colsToDrop = colsToDrop
 
