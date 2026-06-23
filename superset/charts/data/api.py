@@ -357,12 +357,12 @@ class ChartDataRestApi(ChartRestApi):
             rls_restriction = json_body.get("rls_restrictions")
         else:
             return self.response(400, message="Missing 'rls_restrictions' property in payload")
-
+        
         if len(json_body.get("selectors", {})) > 0:
             selectors = json_body.get("selectors")
         else:
             return self.response(400, message="Missing 'selectors' property in payload")
-
+        
         if len(json_body.get("korus_export_info", {})) > 0:
             korus_export_info = json_body.get("korus_export_info")
         else:

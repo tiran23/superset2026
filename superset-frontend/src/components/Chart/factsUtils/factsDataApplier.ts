@@ -240,7 +240,7 @@ export const factsDataApplier = async (
 
             let groupedData = processedFormedData;
             let valueForInfoColumn = null;
-            if (formData.useGroups && state?.selectors?.groupsEnabled) {
+            if (formData.useGroups && state.selectors?.groupsEnabled) {
               const { data, totalValue } = groupsApplier(
                 processedFormedData,
                 formData,
@@ -286,7 +286,7 @@ export const factsDataApplier = async (
             const { data: mappedData, periodValues } = addPeriodNameMapping(
               formData,
               sortedData,
-              state?.customizeOptions?.periodNameMapping,
+              state.customizeOptions?.periodNameMapping,
               findColLabel(query.queries[index]).period,
               formPeriods(
                 item,
@@ -296,7 +296,7 @@ export const factsDataApplier = async (
                   coordinateKeys.periodIdentifier,
                 ),
               ),
-              state?.selectors?.selectors,
+              state.selectors.selectors,
               item?.selected_period || {},
             );
 

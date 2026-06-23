@@ -17,7 +17,7 @@
  * under the License.
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import { useDispatch, useSelector, useStore } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import {
   css,
   isFeatureEnabled,
@@ -47,7 +47,6 @@ import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
 import { findPermission } from 'src/utils/findPermission';
-import extractSelectorValues from 'src/dashboard/util/excelExport/extractSelectorValues';
 import ViewQueryModal from '../controls/ViewQueryModal';
 import EmbedCodeContent from '../EmbedCodeContent';
 import DashboardsSubMenu from './DashboardsSubMenu';
@@ -132,7 +131,6 @@ export const useExploreAdditionalActionsMenu = (
   const theme = useTheme();
   const { addDangerToast, addSuccessToast } = useToasts();
   const dispatch = useDispatch();
-  const store = useStore();
   const [showReportSubMenu, setShowReportSubMenu] = useState(null);
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const chart = useSelector(
@@ -194,68 +192,15 @@ export const useExploreAdditionalActionsMenu = (
     [latestQueryFormData],
   );
 
-  const exportExcel = useCallback(() => {
-    // Одиночная выгрузка чарта в Excel должна формировать ТОТ ЖЕ payload, что и
-    // рабочая выгрузка дашборда целиком (buildDashboardExcelPayload.ts).
-    // Ключевое — обогатить formData значениями селекторов через
-    // extractSelectorValues. Иначе buildV1ChartDataPayload отдаёт период-селектор
-    // с Predefined-значением, и бэкенд при сборке шапки лезет в Period-датасет за
-    // PER_SHORT_NAME → падение и traceback вместо шапки. Когда селекторы не
-    // активны (типично для explore), selectedPeriod === 'No selector' и бэкенд
-    // период-лукап пропускает.
-    const state = store.getState();
-    const selectorsState = state.selectors || {};
-    const { customizeOptions } = state;
-    const selectedOrder = state.orders?.orders?.selectedValue;
-    const selectedCompany = state.orders?.companies?.selectedValue;
-    const rlsRestrictions = { column: 'order_id', value: selectedOrder?.value };
-    const stateForExcel = { customizeOptions, selectors: selectorsState };
-
-    const sv = extractSelectorValues(selectorsState, latestQueryFormData);
-    const sliceId = latestQueryFormData.slice_id;
-    const chartCustomizeOptions = {
-      ...customizeOptions,
-      customChartSettings: (customizeOptions?.customChartSettings || []).filter(
-        s => s.sliceId === sliceId,
-      ),
-    };
-
-    const formData = {
-      ...latestQueryFormData,
-      company_id: selectedCompany?.value ?? null,
-      is_export: true,
-      export_format: 'xlsx',
-      selectedPeriod: sv.selectedPeriod,
-      selectedMarket: sv.selectedMarket,
-      selectedProducts: sv.selectedProducts,
-      selectedComparisonPeriod: sv.selectedComparisonPeriod,
-      selected100Markets: sv.selected100Markets,
-      selected100Products: sv.selected100Products,
-      selectedFact: sv.selectedFact,
-      customizeOptions: chartCustomizeOptions,
-      selectors: sv.filteredSelectorsState,
-      basicSelectedProducts: sv.basicSelectedProducts,
-      basicSelected100Products: sv.basicSelected100Products,
-      rlsRestrictions,
-      korusExportInfo: {
-        dashboard: { title: '' },
-        company: { title: selectedCompany?.label ?? '' },
-        order: { title: selectedOrder?.label ?? '' },
-        // eslint-disable-next-line camelcase
-        chart: { title: slice?.slice_name ?? t('New chart') },
-        selected_selectors: sv.selectedSelectors,
-      },
-    };
-
-    return exportChart({
-      formData,
-      resultType: 'results',
-      resultFormat: 'xlsx',
-      stateForExcel,
-      onError: () =>
-        addDangerToast(t('Sorry, something went wrong. Try again later.')),
-    });
-  }, [addDangerToast, latestQueryFormData, slice?.slice_name, store]);
+  const exportExcel = useCallback(
+    () =>
+      exportChart({
+        formData: latestQueryFormData,
+        resultType: 'results',
+        resultFormat: 'xlsx',
+      }),
+    [latestQueryFormData],
+  );
 
   const copyLink = useCallback(async () => {
     try {

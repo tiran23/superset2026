@@ -108,7 +108,7 @@ def korus_extract_excel_headers_from_query_object(
                             )
                             period_list = period_df[PERIOD_COLUMN_NAME.upper()].tolist()
                             period_list_export = period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist()
-
+                        
                         if period_list_export:
                             period_set = set(period_list_export)
                             if len(period_set) > 1:
@@ -170,7 +170,7 @@ def korus_extract_excel_headers_from_query_object(
                         group_by_period=group_by_period
                     )
                 comparison_period_list = comparison_period_df[PERIOD_COLUMN_NAME.upper()].tolist()
-                comparison_period_list_export = comparison_period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist()
+                comparison_period_list_export = comparison_period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist() 
 
         elif comparison_period_selector_type == 'Custom':
             comparison_period_df = period_datasource.get_custom_periods_by_selected_value(
@@ -340,14 +340,7 @@ def _process_viz_params_table(form_data: dict[str, Any]) -> dict[str, Any]:
         if k in metrics_keys:
             metrics.extend(v)
     
-    # метрика может прийти как adhoc-словарь (с "label"), так и просто строкой
-    # (имя сохранённой метрики, напр. "count") — обрабатываем оба варианта так
-    # же, как groupby ниже. Иначе на строковых метриках падает 500
-    # (TypeError: string indices must be integers).
-    metrics_sort = [
-        v["label"] if isinstance(v, dict) else v
-        for v in metrics
-    ]
+    metrics_sort = [ v["label"] for v in metrics ]
 
     # обработка списка строк или словарей
     groupby = form_data.get("groupby",[])
