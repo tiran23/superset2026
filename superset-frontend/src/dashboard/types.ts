@@ -137,6 +137,7 @@ export type DashboardInfo = {
     label_colors: JsonObject;
     shared_label_colors: JsonObject;
     cross_filters_enabled: boolean;
+    dashboard_description_extra: string;
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
