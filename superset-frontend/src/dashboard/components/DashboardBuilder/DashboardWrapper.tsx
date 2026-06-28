@@ -24,11 +24,17 @@ import { useDragDropManager } from 'react-dnd';
 import classNames from 'classnames';
 import { debounce } from 'lodash';
 
-const StyledDiv = styled.div`
-  ${({ theme }) => css`
+const StyledDiv = styled.div<{ aiChatOpen?: boolean; aiChatWidth?: number }>`
+  ${({ theme, aiChatOpen, aiChatWidth }) => css`
     position: relative;
     display: grid;
-    grid-template-columns: auto 1fr;
+    /* 3-я колонка — встроенная AI-чат-панель; раздвигает контент, не перекрывая
+       его. Ширину колонки задаёт Redux (aiChat.width), её же тянет ручка ресайза.
+       minmax(0, 1fr) — чтобы колонка контента сжималась (иначе min-content шапки
+       не даёт ужаться и появляется горизонтальный скролл вместо «сдвига» дашборда). */
+    grid-template-columns: ${aiChatOpen
+      ? `auto minmax(0, 1fr) ${aiChatWidth}px`
+      : 'auto 1fr'};
     grid-template-rows: auto 1fr;
     flex: 1;
     /* Special cases */
@@ -116,6 +122,12 @@ const DashboardWrapper: React.FC<Props> = ({ children }) => {
   const editMode = useSelector<RootState, boolean>(
     state => state.dashboardState.editMode,
   );
+  const aiChatOpen = useSelector<RootState, boolean>(
+    state => !!state.aiChat?.open,
+  );
+  const aiChatWidth = useSelector<RootState, number>(
+    state => state.aiChat?.width ?? 400,
+  );
   const dragDropManager = useDragDropManager();
   const [isDragged, setIsDragged] = React.useState(
     dragDropManager.getMonitor().isDragging(),
@@ -144,6 +156,8 @@ const DashboardWrapper: React.FC<Props> = ({ children }) => {
 
   return (
     <StyledDiv
+      aiChatOpen={aiChatOpen}
+      aiChatWidth={aiChatWidth}
       className={classNames({
         'dragdroppable--dragging': editMode && isDragged,
       })}

@@ -661,6 +661,18 @@ class Header extends React.PureComponent {
                       {this.props.aiInsightsVisible ? t('Hide AI') : t('AI')}
                     </Button>
                   )}
+                  {isFeatureEnabled(FeatureFlag.AiInsights) && (
+                    <Button
+                      buttonStyle="secondary"
+                      onClick={() => this.props.toggleAiChat()}
+                      data-test="ai-chat-button"
+                      className="action-button"
+                      css={editButtonStyle}
+                      aria-label={t('Open AI chat')}
+                    >
+                      {this.props.chatOpen ? t('Hide chat') : t('Chat')}
+                    </Button>
+                  )}
                   {userCanEdit && (
                     <Button
                       buttonStyle="secondary"

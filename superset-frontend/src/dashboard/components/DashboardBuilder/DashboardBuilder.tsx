@@ -54,6 +54,7 @@ import {
   setDirectPathToChild,
   setEditMode,
 } from 'src/dashboard/actions/dashboardState';
+import { initAiInsightsFromMetadata } from 'src/dashboard/actions/aiInsights';
 import BuilderComponentPane from 'src/dashboard/components/BuilderComponentPane';
 import IconButton from 'src/dashboard/components/IconButton';
 import { Droppable } from 'src/dashboard/components/dnd/DragDroppable';
@@ -70,6 +71,8 @@ import {
 } from 'src/dashboard/constants';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import DashboardHeader from 'src/dashboard/containers/DashboardHeader';
+import AiChatPanel from 'src/dashboard/components/AiChatPanel';
+import AiChatPersistence from 'src/dashboard/components/AiChatPanel/AiChatPersistence';
 import {
   DashboardLayout,
   FilterBarOrientation,
@@ -395,6 +398,11 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
   const fullSizeChartId = useSelector<RootState, number | null>(
     state => state.dashboardState.fullSizeChartId,
   );
+  // состояние кнопки AI хранится в json_metadata дашборда (переживает перезагрузку)
+  const aiInsightsEnabled = useSelector<RootState, boolean>(
+    ({ dashboardInfo }) => !!dashboardInfo?.metadata?.ai_insights_enabled,
+  );
+  const didInitAiInsights = useRef(false);
   const crossFiltersEnabled = isFeatureEnabled(
     FeatureFlag.DashboardCrossFilters,
   );
@@ -404,6 +412,14 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
         ? dashboardInfo.filterBarOrientation
         : FilterBarOrientation.Vertical,
   );
+
+  // Один раз после гидратации: если AI включён в метаданных — показать объяснения.
+  useEffect(() => {
+    if (!didInitAiInsights.current && aiInsightsEnabled) {
+      didInitAiInsights.current = true;
+      dispatch(initAiInsightsFromMetadata());
+    }
+  }, [aiInsightsEnabled, dispatch]);
 
   const handleChangeTab = useCallback(
     ({ pathToTabIndex }: { pathToTabIndex: string[] }) => {
@@ -696,6 +712,8 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
           `}
         />
       )}
+      <AiChatPersistence />
+      <AiChatPanel />
     </DashboardWrapper>
   );
 };

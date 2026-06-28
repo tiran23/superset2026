@@ -1,40 +1,44 @@
-"""Сервис AI Insights (Python 3.11).
+"""Сервис AI Insights (Python 3.11) — HTTP-слой.
 
-Предоставляет ``POST /explain {dashboard_id}`` и возвращает объяснения по каждому
-графику ``{chart_id: text}``. Внутри — MCP-клиент (агентный цикл OpenAI), который
-запускает ``mcp_server.py`` через stdio и позволяет модели получать данные графиков
-через MCP-инструменты. Superset (Python 3.9) обращается к этому сервису как к
-тонкому HTTP-прокси — именно поэтому зависимости openai/mcp живут здесь, а не в
-образе Superset.
+Эндпоинты:
+- ``POST /explain {dashboard_id}`` — объяснения по каждому графику ``{chart_id: text}``;
+- ``POST /chat {message, dashboard_id?, history?}`` — чат-агент по данным БД
+  (plan-and-execute + reranking + триаж + кеш, строгий grounding).
+
+Бизнес-логика: features/chat.py, features/explain.py
+Агентный цикл: agent/ (loop.py + mcp.py)
+Общие утилиты: core/ (llm, cache, prompts, retrieval)
+Авторизация: auth/ws_ticket.py
 """
+import asyncio
 import json
 import logging
 import os
+from typing import Optional
 
-import httpx
-from fastapi import FastAPI
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from openai import AsyncOpenAI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
+from starlette.status import WS_1008_POLICY_VIOLATION
+
+from auth import ws_ticket
+from features.chat import chat_agent
+from features.explain import run as run_explain
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ai-insights")
 
-MAX_TOOL_ITERATIONS = 8
-# обрезаем один результат инструмента, чтобы контекст оставался компактным
-MAX_TOOL_RESULT_CHARS = 20000
+# Общий потолок времени на один запрос — зонтичная защита от любых зависаний
+# (LLM, MCP-подпроцесс, сеть). Должен быть меньше таймаута Superset-прокси (120с).
+PIPELINE_TIMEOUT = float(os.environ.get("AI_PIPELINE_TIMEOUT", "100"))
 
-SYSTEM_PROMPT = (
-    "Ты ассистент BI-аналитики. Для дашборда id={dashboard_id} объясни простым "
-    "русским языком цифры на каждом графике: ключевые значения, динамику, "
-    "аномалии. Данные получай через доступные инструменты (сначала узнай состав "
-    "графиков дашборда, затем их данные). Верни СТРОГО JSON-объект вида "
-    '{{"explanations": {{"<chart_id>": "<короткое объяснение>"}}}} без markdown. '
-    "Ключи — реальные id графиков из ответов инструментов."
-)
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
+# Предупреждаем, если WS-секрет пустой или дефолтный: иначе тикеты подделываемы
+# (а MCP ходит под admin → потенциальная утечка данных). В проде секрет обязателен.
+_WS_SECRET = os.environ.get("AI_INSIGHTS_WS_SECRET", "")
+if not _WS_SECRET or _WS_SECRET == "dev-ai-insights-ws-secret":
+    logger.warning(
+        "AI_INSIGHTS_WS_SECRET пустой или дефолтный — задайте надёжный секрет в "
+        "проде, иначе WS-тикеты можно подделать."
+    )
 
 app = FastAPI(title="Superset AI Insights")
 
@@ -43,126 +47,17 @@ class ExplainRequest(BaseModel):
     dashboard_id: int
 
 
-def _tools_to_openai(tools: list) -> list:
-    """Конвертирует MCP-инструменты в спецификации function-calling для OpenAI."""
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": tool.name,
-                "description": tool.description or "",
-                "parameters": tool.inputSchema or {"type": "object", "properties": {}},
-            },
-        }
-        for tool in tools
-    ]
+class ChatMessage(BaseModel):
+    role: str
+    content: str
 
 
-def _tool_result_to_text(content) -> str:
-    """Извлекает текст из результата MCP-инструмента.
-
-    ``CallToolResult.content`` — это список блоков контента (TextContent, ...),
-    а не строка, поэтому собираем текст из блоков, а не сериализуем их repr.
-    """
-    if isinstance(content, str):
-        return content
-    parts = []
-    for block in content or []:
-        text = getattr(block, "text", None)
-        if isinstance(text, str):
-            parts.append(text)
-            continue
-        dump = getattr(block, "model_dump_json", None)
-        parts.append(dump() if callable(dump) else str(block))
-    return "\n".join(parts)
-
-
-def _server_params() -> StdioServerParameters:
-    return StdioServerParameters(
-        command="python",
-        args=[os.path.join(_HERE, "mcp_server.py")],
-        env=dict(os.environ),
-    )
-
-
-async def _run(dashboard_id: int) -> dict:
-    proxy_url = os.environ.get("SOCKS5_PROXY")
-    http_client = httpx.AsyncClient(proxy=proxy_url) if proxy_url else None
-    client = AsyncOpenAI(
-        api_key=os.environ.get("OPENAI_API_KEY", ""),
-        base_url=os.environ.get("OPENAI_BASE_URL") or None,
-        http_client=http_client,
-    )
-    model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-
-    async with stdio_client(_server_params()) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            tools = (await session.list_tools()).tools
-            openai_tools = _tools_to_openai(tools)
-            if not openai_tools:
-                # OpenAI отклоняет пустой массив tools; без инструментов модель
-                # не может получить данные, поэтому объяснять нечего.
-                logger.error(
-                    "MCP-сервер не предоставил инструменты; дашборд %s объяснить невозможно",
-                    dashboard_id,
-                )
-                return {}
-
-            messages = [
-                {
-                    "role": "system",
-                    "content": SYSTEM_PROMPT.format(dashboard_id=dashboard_id),
-                },
-                {
-                    "role": "user",
-                    "content": f"Объясни цифры на графиках дашборда {dashboard_id}.",
-                },
-            ]
-
-            for _ in range(MAX_TOOL_ITERATIONS):
-                response = await client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    tools=openai_tools,
-                    response_format={"type": "json_object"},
-                )
-                message = response.choices[0].message
-
-                if not message.tool_calls:
-                    try:
-                        parsed = json.loads(message.content or "{}")
-                    except json.JSONDecodeError:
-                        logger.error(
-                            "Модель вернула не-JSON контент: %r", message.content
-                        )
-                        return {}
-                    return parsed.get("explanations", {})
-
-                messages.append(message)
-                for call in message.tool_calls:
-                    arguments = json.loads(call.function.arguments or "{}")
-                    try:
-                        result = await session.call_tool(
-                            call.function.name, arguments=arguments
-                        )
-                        text = _tool_result_to_text(result.content)
-                    except Exception as ex:  # noqa: BLE001
-                        logger.error("MCP-инструмент %s завершился ошибкой: %s", call.function.name, ex)
-                        text = f"ошибка инструмента: {ex}"
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": call.id,
-                            "content": text[:MAX_TOOL_RESULT_CHARS],
-                        }
-                    )
-
-            logger.warning(
-                "Достигнут предел MAX_TOOL_ITERATIONS без финального ответа для дашборда %s",
-                dashboard_id,
-            )
-            return {}
+class ChatRequest(BaseModel):
+    message: str
+    dashboard_id: Optional[int] = None
+    history: list[ChatMessage] = []
+    # готовые AI-объяснения графиков текущего дашборда (с фронта) как доп. контекст
+    insights: Optional[list] = None
 
 
 @app.get("/health")
@@ -172,5 +67,93 @@ def health() -> dict:
 
 @app.post("/explain")
 async def explain(req: ExplainRequest) -> dict:
-    explanations = await _run(req.dashboard_id)
+    try:
+        explanations = await asyncio.wait_for(
+            run_explain(req.dashboard_id), timeout=PIPELINE_TIMEOUT
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Таймаут конвейера объяснений (dashboard=%s)", req.dashboard_id)
+        explanations = {}
     return {"explanations": explanations}
+
+
+@app.post("/chat")
+async def chat(req: ChatRequest) -> dict:
+    # ВНИМАНИЕ: REST-путь доверяет dashboard_id из запроса (в отличие от WS, где он
+    # берётся из подписанного тикета). Эндпоинт рассчитан ТОЛЬКО на внутреннюю сеть
+    # (Superset-прокси). Не выставлять наружу без проверки тикета — иначе можно
+    # запросить чужой дашборд (MCP ходит под admin). См. техдолг RBAC (Q9).
+    history = [{"role": m.role, "content": m.content} for m in req.history]
+    try:
+        return await asyncio.wait_for(
+            chat_agent(req.message, req.dashboard_id, history, insights=req.insights),
+            timeout=PIPELINE_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Таймаут конвейера чата")
+        return {
+            "reply": "Не удалось ответить вовремя. Попробуйте переформулировать вопрос.",
+            "references": [],
+            "intent": "timeout",
+            "cached": False,
+        }
+
+
+@app.websocket("/ws/chat")
+async def ws_chat(websocket: WebSocket) -> None:
+    """Стриминг «процесса мышления» чат-агента.
+
+    Авторизация — короткоживущий тикет от Superset (``?ticket=...``). После accept
+    клиент шлёт один JSON ``{message, history?}`` (dashboard_id берётся из тикета,
+    не доверяя клиенту), сервер транслирует события стадий/инструментов/токенов и
+    завершает событием ``final``.
+    """
+    ticket = websocket.query_params.get("ticket", "")
+    payload = ws_ticket.verify(ticket, os.environ.get("AI_INSIGHTS_WS_SECRET", ""))
+    if payload is None:
+        # стандартный WS close-код: отказ из-за нарушения политики (невалидный тикет)
+        await websocket.close(code=WS_1008_POLICY_VIOLATION)
+        return
+
+    await websocket.accept()
+    try:
+        raw = await websocket.receive_text()
+        data = json.loads(raw or "{}")
+        message = (data.get("message") or "").strip()
+        history = data.get("history") or []
+        insights = data.get("insights") or None
+        dashboard_id = payload.get("did")  # доверяем тикету, а не клиенту
+
+        if not message:
+            await websocket.send_json({"type": "error", "message": "Пустой запрос"})
+            await websocket.close()
+            return
+
+        async def emit(event: dict) -> None:
+            await websocket.send_json(event)
+
+        result = await asyncio.wait_for(
+            chat_agent(message, dashboard_id, history, emit=emit, insights=insights),
+            timeout=PIPELINE_TIMEOUT,
+        )
+        await websocket.send_json({"type": "final", **result})
+        await websocket.close()
+    except WebSocketDisconnect:
+        return
+    except asyncio.TimeoutError:
+        logger.warning("Таймаут WS-конвейера чата")
+        try:
+            await websocket.send_json(
+                {"type": "error", "message": "Таймаут обработки запроса"}
+            )
+            await websocket.close()
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as ex:  # noqa: BLE001
+        logger.error("Ошибка WS-чата: %s", ex, exc_info=True)
+        try:
+            await websocket.send_json({"type": "error", "message": "Ошибка обработки запроса"})
+            await websocket.close()
+        except Exception:  # noqa: BLE001
+            pass
+

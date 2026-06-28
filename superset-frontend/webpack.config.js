@@ -211,6 +211,21 @@ const babelLoader = {
 };
 
 const config = {
+  // Persistent filesystem cache. Reuses the module/chunk graph from a previous
+  // run, which makes rebuilds (including Docker image rebuilds via a BuildKit
+  // cache-mount on node_modules/.cache) dramatically faster — a warm cache turns
+  // a full production build from minutes into tens of seconds. Opt-in via
+  // WEBPACK_FS_CACHE=true so production CI keeps webpack's default behaviour.
+  // buildDependencies invalidates the cache when this config or installed deps
+  // change, so stale-cache builds are not a concern.
+  cache:
+    process.env.WEBPACK_FS_CACHE === 'true'
+      ? {
+          type: 'filesystem',
+          cacheDirectory: path.resolve(__dirname, 'node_modules/.cache/webpack'),
+          buildDependencies: { config: [__filename] },
+        }
+      : undefined,
   entry: {
     preamble: PREAMBLE,
     theme: path.join(APP_DIR, '/src/theme.ts'),

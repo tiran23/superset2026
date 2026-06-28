@@ -17,11 +17,29 @@
 #
 x-superset-image: &superset-image superset-korus:dev
 
+# Infra deps for the one-shot init container. It runs `superset db upgrade` in
+# ISOLATION (before app/worker/beat start), so its DDL — e.g. ALTER TABLE ...
+# DROP CONSTRAINT, which needs an AccessExclusiveLock — never deadlocks against
+# a live app/worker holding a shared lock on the same tables.
+x-superset-init-depends-on: &superset-init-depends-on
+  db:
+    condition: service_started
+  redis:
+    condition: service_started
+
+# App / worker / beat wait for superset-init to COMPLETE: the metadata DB is
+# guaranteed fully migrated before anything queries it. The image (built by the
+# `superset` service's build: directive) is produced in compose's up-front build
+# phase, so it exists before superset-init starts even without listing `superset`.
 x-superset-depends-on: &superset-depends-on
-  - db
-  - redis
-  - clickhouse
-  - superset   # ensures image is built before other superset-* start
+  db:
+    condition: service_started
+  redis:
+    condition: service_started
+  clickhouse:
+    condition: service_healthy
+  superset-init:
+    condition: service_completed_successfully
 
 x-superset-volumes: &superset-volumes
   - ./docker:/app/docker
@@ -81,24 +99,32 @@ services:
     restart: unless-stopped
     ports:
       - "8088:8088"
-    depends_on:
-      - db
-      - redis
+    depends_on: *superset-depends-on
     volumes: *superset-volumes
     environment:
       CYPRESS_CONFIG: "false"
       AI_INSIGHTS_SERVICE_URL: "http://ai-insights:9000"
+      # Общий секрет подписи WS-тикета (одинаков для superset и ai-insights) и
+      # браузеро-доступный адрес сервиса для WebSocket-стриминга «мышления».
+      AI_INSIGHTS_WS_SECRET: "${AI_INSIGHTS_WS_SECRET:-dev-ai-insights-ws-secret}"
+      AI_INSIGHTS_WS_URL: "${AI_INSIGHTS_WS_URL:-ws://localhost:9009}"
 
   ai-insights:
     build: ./ai-insights
     image: superset-ai-insights:dev
     container_name: superset_ai_insights
     restart: unless-stopped
+    # код примонтирован volume'ом ниже; --reload подхватывает изменения без
+    # пересборки/ручного рестарта (иначе uvicorn держит старые модули в памяти).
+    command:
+      ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "9000", "--reload"]
     # OPENAI_API_KEY / OPENAI_MODEL берутся из docker/.env (в .gitignore);
     # SUPERSET_USERNAME/PASSWORD по умолчанию admin/admin внутри mcp_server.py.
     env_file: docker/.env
     environment:
       SUPERSET_BASE_URL: "http://superset:8088"
+      # должен совпадать с секретом Superset выше — иначе тикет не пройдёт проверку
+      AI_INSIGHTS_WS_SECRET: "${AI_INSIGHTS_WS_SECRET:-dev-ai-insights-ws-secret}"
     volumes:
       - ./ai-insights:/app
     ports:
@@ -114,7 +140,7 @@ services:
     container_name: superset_init
     command: ["/app/docker/docker-init.sh"]
     user: root
-    depends_on: *superset-depends-on
+    depends_on: *superset-init-depends-on
     volumes: *superset-volumes
     environment:
       CYPRESS_CONFIG: "false"

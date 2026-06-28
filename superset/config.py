@@ -523,6 +523,13 @@ AI_INSIGHTS_SERVICE_URL = os.environ.get(
     "AI_INSIGHTS_SERVICE_URL", "http://ai-insights:9000"
 )
 
+# Стриминг «процесса мышления» по WebSocket. Браузер открывает WS прямо к сервису
+# ai-insights, авторизуясь короткоживущим тикетом, который Superset подписывает этим
+# общим секретом (должен совпадать с AI_INSIGHTS_WS_SECRET сервиса). AI_INSIGHTS_WS_URL —
+# браузеро-доступный адрес сервиса (dev: проброшенный порт; prod: reverse-proxy).
+AI_INSIGHTS_WS_SECRET = os.environ.get("AI_INSIGHTS_WS_SECRET", "")
+AI_INSIGHTS_WS_URL = os.environ.get("AI_INSIGHTS_WS_URL", "ws://localhost:9009")
+
 
 # Feature flags may also be set via 'SUPERSET_FEATURE_' prefixed environment vars.
 DEFAULT_FEATURE_FLAGS.update(

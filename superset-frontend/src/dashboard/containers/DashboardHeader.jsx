@@ -57,6 +57,7 @@ import {
 
 import { logEvent } from 'src/logger/actions';
 import { toggleAiInsights } from 'src/dashboard/actions/aiInsights';
+import { toggleAiChat } from 'src/dashboard/actions/aiChat';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
 
 function mapStateToProps({
@@ -68,6 +69,7 @@ function mapStateToProps({
   dataMask,
   user,
   aiInsights,
+  aiChat,
 }) {
   return {
     dashboardInfo,
@@ -102,6 +104,7 @@ function mapStateToProps({
     reports,
     aiInsightsLoading: !!aiInsights?.loading,
     aiInsightsVisible: !!aiInsights?.visible,
+    chatOpen: !!aiChat?.open,
   };
 }
 
@@ -134,6 +137,7 @@ function mapDispatchToProps(dispatch) {
       dashboardTitleChanged,
       updateDataMask,
       toggleAiInsights,
+      toggleAiChat,
     },
     dispatch,
   );

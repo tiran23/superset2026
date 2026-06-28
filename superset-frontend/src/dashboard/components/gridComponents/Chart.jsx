@@ -37,6 +37,7 @@ import { postFormData } from 'src/explore/exploreUtils/formData';
 import { URL_PARAMS } from 'src/constants';
 
 import { Tooltip } from 'src/components/Tooltip';
+import Icons from 'src/components/Icons';
 import SliceHeader from '../SliceHeader';
 import MissingChart from '../MissingChart';
 import { slicePropShape, chartPropShape } from '../../util/propShapes';
@@ -160,6 +161,56 @@ const SubheaderStyles = styled.div`
   display: -webkit-box;
   -webkit-line-clamp: ${({ rowLimit }) => rowLimit};
   -webkit-box-orient: vertical;
+`;
+
+// ИИ-объяснение: ненавязчивый бейдж-«искра» в углу графика; объяснение
+// показывается красивой подсказкой при наведении (как AI-tooltip), а не текстом
+// поверх графика — чтобы не занимать место на карточке.
+const AiBadge = styled.div`
+  ${({ theme }) => `
+    position: absolute;
+    bottom: ${theme.gridUnit * 2}px;
+    right: ${theme.gridUnit * 2}px;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: ${theme.gridUnit * 6}px;
+    height: ${theme.gridUnit * 6}px;
+    border-radius: 50%;
+    background-color: ${theme.colors.primary.light4};
+    color: ${theme.colors.primary.dark1};
+    cursor: pointer;
+    box-shadow: 0 1px 4px 0 ${theme.colors.grayscale.light1};
+    transition:
+      background-color 0.15s ease,
+      color 0.15s ease,
+      transform 0.15s ease;
+
+    &:hover {
+      background-color: ${theme.colors.primary.base};
+      color: ${theme.colors.grayscale.light5};
+      transform: scale(1.08);
+    }
+  `}
+`;
+
+// Содержимое AI-подсказки внутри Tooltip: заголовок + текст объяснения.
+const AiTooltipBody = styled.div`
+  ${({ theme }) => `
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: ${theme.typography.sizes.s}px;
+    line-height: 1.5;
+
+    .ai-tooltip__head {
+      display: flex;
+      align-items: center;
+      gap: ${theme.gridUnit}px;
+      margin-bottom: ${theme.gridUnit}px;
+      font-weight: ${theme.typography.weights.bold};
+    }
+  `}
 `;
 
 const ChartSubheader = ({ text, width, rowLimit }) => {
@@ -832,13 +883,29 @@ class Chart extends React.Component {
         )}
 
         {this.props.aiExplanation && (
-          <div
-            className="slice_description bs-callout bs-callout-default ai-explanation"
-            data-test="ai-explanation"
-            ref={this.setAiExplanationRef}
+          <Tooltip
+            placement="topRight"
+            overlayStyle={{ maxWidth: 360 }}
+            title={
+              <AiTooltipBody>
+                <div className="ai-tooltip__head">
+                  <Icons.Bolt iconSize="s" aria-hidden />
+                  {t('AI explanation')}
+                </div>
+                {this.props.aiExplanation}
+              </AiTooltipBody>
+            }
           >
-            {this.props.aiExplanation}
-          </div>
+            <AiBadge
+              className="ai-explanation"
+              data-test="ai-explanation"
+              role="note"
+              tabIndex={0}
+              aria-label={t('AI explanation')}
+            >
+              <Icons.Bolt iconSize="m" aria-hidden />
+            </AiBadge>
+          </Tooltip>
         )}
 
         <ChartWrapper className={cx('dashboard-chart')}>

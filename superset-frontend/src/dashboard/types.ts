@@ -138,6 +138,7 @@ export type DashboardInfo = {
     shared_label_colors: JsonObject;
     cross_filters_enabled: boolean;
     dashboard_description_extra: string;
+    ai_insights_enabled?: boolean;
   };
   crossFiltersEnabled: boolean;
   filterBarOrientation: FilterBarOrientation;
@@ -172,6 +173,48 @@ export type RootState = {
   selectionSets: SelectionSetsState;
   customizeOptions: CustomizeStateType;
   facts: FactsState;
+  aiInsights: AiInsightsState;
+  aiChat: AiChatState;
+};
+
+/** ИИ-объяснения на графиках дашборда (кнопка «ИИ») */
+export type AiInsightsState = {
+  visible: boolean;
+  loading: boolean;
+  byChartId: { [id: number]: string };
+};
+
+/** Шаг «процесса мышления» (стадия конвейера или вызов инструмента) */
+export type AiChatThinkingStep = {
+  kind: 'stage' | 'tool';
+  stage?: string;
+  label?: string;
+  name?: string;
+};
+
+/** Сообщение в чате с ИИ */
+export type AiChatMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+  ts?: number;
+  streaming?: boolean;
+  thinking?: AiChatThinkingStep[];
+  references?: {
+    type?: string;
+    title?: string;
+    slug?: string;
+    url?: string;
+    chart_id?: number;
+  }[];
+  suggestions?: string[];
+};
+
+/** Состояние выдвижной чат-панели с ИИ */
+export type AiChatState = {
+  open: boolean;
+  loading: boolean;
+  messages: AiChatMessage[];
+  width: number;
 };
 
 /** State of dashboardLayout in redux */

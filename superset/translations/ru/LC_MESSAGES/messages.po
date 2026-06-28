@@ -20341,3 +20341,93 @@ msgstr "Больше фильтров"
 #: superset-frontend\src\dashboard\components\nativeFilters\FilterBar\FilterControls\FilterControls.tsx:255
 msgid "No applied filters"
 msgstr "Фильтры не применены"
+# --- AI Insights (added) ---
+
+msgid "AI assistant"
+msgstr "AI-ассистент"
+
+msgid "You"
+msgstr "Вы"
+
+msgid "This chart is not on the current dashboard"
+msgstr "Этого графика нет на текущем дашборде"
+
+msgid "Clear chat history"
+msgstr "Очистить историю чата"
+
+msgid "Ask about your data"
+msgstr "Спросите о ваших данных"
+
+msgid "For example: \"Where can I find profit data?\" — I will look it up and tell you which dashboard to open."
+msgstr "Например: «Где найти данные по прибыли?» — я найду их и подскажу, какой дашборд открыть."
+
+msgid "data request"
+msgstr "запрос данных"
+
+msgid "Thinking…"
+msgstr "Думаю…"
+
+msgid "Ask anything about your data…"
+msgstr "Спросите что угодно о ваших данных…"
+
+msgid "Message"
+msgstr "Сообщение"
+
+msgid "Enter to send · Shift+Enter for a new line"
+msgstr "Enter — отправить · Shift+Enter — новая строка"
+
+msgid "Send"
+msgstr "Отправить"
+
+msgid "Failed to get AI explanation"
+msgstr "Не удалось получить объяснение ИИ"
+
+msgid "Explain charts with AI"
+msgstr "Объяснить графики с помощью ИИ"
+
+msgid "AI"
+msgstr "ИИ"
+
+msgid "Hide AI"
+msgstr "Скрыть ИИ"
+
+msgid "Open AI chat"
+msgstr "Открыть AI-чат"
+
+msgid "Hide chat"
+msgstr "Скрыть чат"
+
+msgid "Chat"
+msgstr "Чат"
+
+msgid "AI explanation"
+msgstr "Объяснение ИИ"
+
+msgid "Failed to save AI insights setting"
+msgstr "Не удалось сохранить настройку AI Insights"
+
+# --- AI Insights chat suggestions (added) ---
+
+msgid "Resize chat panel"
+msgstr "Изменить ширину панели"
+
+msgid "Try asking"
+msgstr "Попробуйте спросить"
+
+msgid "What is this dashboard about?"
+msgstr "О чём этот дашборд?"
+
+msgid "Key changes this month"
+msgstr "Главные изменения за месяц"
+
+msgid "Top 5 by profit"
+msgstr "Топ-5 по прибыли"
+
+msgid "Where did revenue drop?"
+msgstr "Где упала выручка?"
+
+msgid "No answer received"
+msgstr "Ответ не получен"
+
+msgid "Failed to get AI answer"
+msgstr "Не удалось получить ответ ИИ"

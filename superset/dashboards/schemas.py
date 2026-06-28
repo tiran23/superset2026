@@ -134,6 +134,8 @@ class DashboardJSONMetadataSchema(Schema):
     shared_label_colors = fields.Dict()
     color_scheme_domain = fields.List(fields.Str())
     cross_filters_enabled = fields.Boolean(dump_default=True)
+    # whether AI Insights explanations are enabled/shown on this dashboard
+    ai_insights_enabled = fields.Boolean(dump_default=False)
     # used for v0 import/export
     import_time = fields.Integer()
     remote_id = fields.Integer()
