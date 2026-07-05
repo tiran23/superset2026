@@ -415,6 +415,7 @@ export type ExternalCode = {
   id: number;
   ldesc_ru: string;
   sdesc_ru: string;
+  calc_rule?: string | null;
   calc_rule_sql_parsed: string;
 };
 
