@@ -28,7 +28,6 @@ import CertifiedBadge, { CertifiedBadgeProps } from '../CertifiedBadge';
 import FaveStar, { FaveStarProps } from '../FaveStar';
 import Icons from '../Icons';
 import Button from '../Button';
-import { HelpModal } from './HelpModal';
 import { HelpModalWrapper } from './HelpModalWrapper';
 
 export const menuTriggerStyles = (theme: SupersetTheme) => css`
@@ -120,7 +119,7 @@ export type PageHeaderWithActionsProps = {
     text?: string;
     placement?: TooltipPlacement;
   };
-  onSaveDescriptionExtraText?: (descriptionExtraText: string) => never;
+  onSaveDescriptionExtraText?: (descriptionExtraText: string) => void;
 };
 
 export const PageHeaderWithActions = ({
