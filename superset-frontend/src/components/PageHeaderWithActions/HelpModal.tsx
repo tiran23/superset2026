@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   css,
   sanitizeHtml,
@@ -8,23 +8,17 @@ import {
   useTheme,
 } from '@superset-ui/core';
 import Markdown from 'markdown-to-jsx';
-import { RootState } from 'src/dashboard/types';
-import { useSelector } from 'react-redux';
 import { PageHeaderWithActionsProps } from '.';
 import Button from '../Button';
 import { StyledModal } from '../Modal';
 import Icons from '../Icons';
 import ErrorBoundary from '../ErrorBoundary';
 import { TextArea } from '../Input';
-import {
-  DEFAULT_HELP_TEMPLATE_TEXT,
-  getDashBoardBiFacts,
-  MAX_MARKDOWN_LENGTH,
-} from './utils';
+import { DEFAULT_HELP_TEMPLATE_TEXT, MAX_MARKDOWN_LENGTH } from './utils';
 import { SafeAnchor } from './SafeAnchor';
 import { Counter } from './Counter';
 import Tabs from '../Tabs';
-import Table from '../Table';
+import { DashboardBiFactsTable } from './DashboardBiFactsTable';
 
 const MIN_WIDTH = 960;
 const MODAL_MARGIN = 16;
@@ -81,19 +75,6 @@ export const HelpModal = ({
   const [isPreview, setIsPreview] = useState<boolean>(true);
   const currentHelpTextLength = helpText?.length || 0;
 
-  const { externalCodes } = useSelector(
-    (state: RootState) => state.customizeOptions,
-  );
-
-  const { slices } = useSelector((state: RootState) => state.sliceEntities);
-
-  const dashboardBiFacts = useMemo(() => getDashBoardBiFacts(slices), [slices]);
-
-  const filteredDashboardBiFacts = useMemo(() => {
-    console.log(dashboardBiFacts);
-    return externalCodes.filter(fact => dashboardBiFacts.has(fact.ext_code));
-  }, [externalCodes, dashboardBiFacts]);
-
   useEffect(() => {
     if (dashboardDescriptionExtra) setHelpText(dashboardDescriptionExtra);
   }, [dashboardDescriptionExtra]);
@@ -112,6 +93,20 @@ export const HelpModal = ({
     }
     closeHelp();
   };
+
+  const MarkDownWindow = () => (
+    <Markdown
+      options={{
+        overrides: {
+          a: {
+            component: SafeAnchor,
+          },
+        },
+      }}
+    >
+      {sanitizeHtml(helpText)}
+    </Markdown>
+  );
 
   return (
     <>
@@ -159,44 +154,18 @@ export const HelpModal = ({
           <StyledModalBody style={{ padding: theme.gridUnit * 4 }}>
             {isPreview ? (
               <div style={{ width: '100%', height: '100%', overflowY: 'auto' }}>
-                <Tabs>
-                  <Tabs.TabPane tab={t('Help')} key="help">
-                    <Markdown
-                      options={{
-                        overrides: {
-                          a: {
-                            component: SafeAnchor,
-                          },
-                        },
-                      }}
-                    >
-                      {sanitizeHtml(helpText)}
-                    </Markdown>
-                  </Tabs.TabPane>
-                  <Tabs.TabPane tab={t('BI_FACTS')} key="bi_facts">
-                    <Table
-                      data={filteredDashboardBiFacts}
-                      columns={[
-                        {
-                          title: 'Код',
-                          dataIndex: 'ext_code',
-                          key: 'ext_code',
-                        },
-                        {
-                          title: 'Описание',
-                          dataIndex: 'sdesc_ru',
-                          key: 'sdesc_ru',
-                        },
-                        {
-                          title: 'Правило расчета',
-                          dataIndex: 'calc_rule',
-                          key: 'calc_rule',
-                        },
-                      ]}
-                      key="ext_code"
-                    />
-                  </Tabs.TabPane>
-                </Tabs>
+                {editableTitleProps.canEdit ? (
+                  <MarkDownWindow />
+                ) : (
+                  <Tabs>
+                    <Tabs.TabPane tab={t('Help')} key="help">
+                      <MarkDownWindow />
+                    </Tabs.TabPane>
+                    <Tabs.TabPane tab={t('BI_FACTS')} key="bi_facts">
+                      <DashboardBiFactsTable />
+                    </Tabs.TabPane>
+                  </Tabs>
+                )}
               </div>
             ) : (
               <div
