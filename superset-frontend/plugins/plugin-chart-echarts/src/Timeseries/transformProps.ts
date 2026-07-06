@@ -766,20 +766,14 @@ export default function transformProps(
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },
-    series: addDividerMarkLine(
-      substituteColumn
-        ? dedupSeries(series)
-            .filter(s => s.name !== substituteColumn)
-            .map(s => ({
-              ...s,
-              data: s.data.map((r, i) =>
-                isHorizontal ? [r[0], i] : [i, r[1]],
-              ),
-            }))
-        : dedupSeries(series),
-      xAxisRaw,
-      isHorizontal,
-    ),
+    series: substituteColumn
+      ? dedupSeries(series)
+          .filter(s => s.name !== substituteColumn)
+          .map(s => ({
+            ...s,
+            data: s.data.map((r, i) => (isHorizontal ? [r[0], i] : [i, r[1]])),
+          }))
+      : dedupSeries(series),
     toolbox: {
       show: zoomable,
       top: TIMESERIES_CONSTANTS.toolboxTop,
