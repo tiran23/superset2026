@@ -98,6 +98,7 @@ import {
   getXAxisFormatter,
   getYAxisFormatter,
 } from '../utils/formatters';
+import { addDividerMarkLine } from '../utils/devider';
 
 const getFormatter = (
   customFormatters: Record<string, ValueFormatter>,
@@ -841,14 +842,17 @@ export default function transformProps(
     },
     series: addSeriesShift(
       formData,
-      substituteColumn
-        ? dedupSeries(series)
-            .filter(s => s.name !== substituteColumn)
-            .map(s => ({
-              ...s,
-              data: s.data.map((r, i) => [i, r[1]]),
-            }))
-        : dedupSeries(series),
+      addDividerMarkLine(
+        substituteColumn
+          ? dedupSeries(series)
+              .filter(s => s.name !== substituteColumn)
+              .map(s => ({
+                ...s,
+                data: s.data.map((r, i) => [i, r[1]]),
+              }))
+          : dedupSeries(series),
+        xAxisData,
+      ),
       formData.seriesLabelAutoIndentB
         ? getYAxisFormatter(
             metricsB,
