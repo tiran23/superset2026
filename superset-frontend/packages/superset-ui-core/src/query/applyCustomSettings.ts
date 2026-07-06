@@ -9,9 +9,15 @@ import {
   getXAxisScaleTypeOptions,
 } from './customSettingsHelpers';
 import { getReadableLabelColor } from '../color';
+import {
+  addDividerSeries,
+  getDividerCategories,
+} from './getDividerBySeriesData';
 
 export let DEFAULT_COLOR = '#262626';
-export const setDefaultColor = (color: string) => { DEFAULT_COLOR = color; };
+export const setDefaultColor = (color: string) => {
+  DEFAULT_COLOR = color;
+};
 
 export const applyCustomSettings = (
   options: any = {},
@@ -40,11 +46,9 @@ export const applyCustomSettings = (
   const { width: chartWidth = 0, height: chartHeight = 0 } = chartProps;
   const widthPercentage = chartWidth / 100 || 10;
 
-  const dataLength = new Set(
-    options.series?.[0]?.data?.map(
-      (item: any) => item[formData.orientation === 'vertical' ? 0 : 1],
-    ),
-  ).size;
+  // мутируем seriesData
+  const seriesData = getDividerCategories(options, formData);
+  const dataLength = new Set(seriesData).size;
 
   const scaleType = getScaleType(chartWidth, dataLength);
   const xAxisScaleTypeOptions = getXAxisScaleTypeOptions(
@@ -150,30 +154,44 @@ export const applyCustomSettings = (
         yAxisConfig,
       );
 
+  const updatedSeries = buildSeries(
+    options,
+    formData,
+    addedSeries,
+    isPie,
+    othersData,
+    thresholdLimit,
+  ).map((series: any) => {
+    if (!series.label) return series;
+    const { position } = series.label;
+    const isInside =
+      typeof position === 'string' && position.startsWith('inside');
+    const barColor = series.itemStyle?.color;
+    const labelColor =
+      series.type === 'bar' && isInside && typeof barColor === 'string'
+        ? getReadableLabelColor(barColor) // внутри бара → читаемый контраст
+        : DEFAULT_COLOR; // снаружи / не-бар → текущий дефолт
+    return { ...series, label: { ...series.label, color: labelColor } };
+  });
+
+  // получаем чек-боксы из состояния фактов у чарта
+  const { useFacts, needTransferPrevToCur, groupByPeriod } = formData;
+
+  const isNeededToAddDivider =
+    !isPie && Boolean(useFacts) && !needTransferPrevToCur && !groupByPeriod;
+
   const newOptions = {
     ...options,
     xAxis,
     yAxis,
     legend,
-    series: buildSeries(
-      options,
-      formData,
-      addedSeries,
-      isPie,
-      othersData,
-      thresholdLimit,
-    ).map((series: any) => {
-      if (!series.label) return series;
-      const { position } = series.label;
-      const isInside =
-        typeof position === 'string' && position.startsWith('inside');
-      const barColor = series.itemStyle?.color;
-      const labelColor =
-        series.type === 'bar' && isInside && typeof barColor === 'string'
-          ? getReadableLabelColor(barColor) // внутри бара → читаемый контраст
-          : DEFAULT_COLOR; // снаружи / не-бар → текущий дефолт
-      return { ...series, label: { ...series.label, color: labelColor } };
-    }),
+    series: isNeededToAddDivider
+      ? addDividerSeries(
+          updatedSeries,
+          seriesData,
+          formData.orientation === 'horizontal',
+        )
+      : updatedSeries,
   };
 
   // When adaptive legend logic runs for a top/bottom legend it may produce
