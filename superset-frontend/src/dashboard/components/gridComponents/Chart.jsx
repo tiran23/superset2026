@@ -106,7 +106,12 @@ const SHOW_IN_HEADER = 'showInHeader';
 const SHOW_IN_SUBHEADER = 'showInSubheader';
 
 function formatLabeledList(prefixKey, labels) {
-  const filtered = (labels || []).filter(Boolean);
+  const filtered = (labels || [])
+    .filter(Boolean)
+    // "|-|" — технический разделитель уровней иерархии, показываем как пробел
+    .map(label =>
+      typeof label === 'string' ? label.split('|-|').join(' ') : label,
+    );
   return filtered.length ? `${t(prefixKey)}: ${filtered.join(', ')}` : null;
 }
 const PERIOD_LABELS = {
