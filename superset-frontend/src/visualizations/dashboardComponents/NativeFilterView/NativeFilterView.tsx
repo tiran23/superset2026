@@ -418,8 +418,10 @@ const NativeFiltersList: React.FC<{ nativeFilters: any; dataMask: any }> = ({
         id: value,
         name: nativeFilters?.filters[value].name,
         label:
+          // "|-|" встречается только в иерархических label (продукт),
+          // для остальных фильтров stripSeparator — no-op
           nativeFilters?.filters[value]?.filterType !== 'filter_time'
-            ? dataMask[value]?.filterState?.label
+            ? stripSeparator(dataMask[value]?.filterState?.label)
             : dataMask[value]?.filterState?.value,
         type: nativeFilters?.filters[value].filterType,
         first: true,
