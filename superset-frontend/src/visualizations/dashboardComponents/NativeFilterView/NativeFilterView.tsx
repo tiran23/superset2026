@@ -285,10 +285,10 @@ const formatPeriodWithDates = (
 
 const NativeFilterViewDiv = styled.div``;
 
-// убираем технический разделитель "|-|" из любого текста виджета
+// заменяем технический разделитель уровней "|-|" на пробел (полное название)
 const stripSeparator = (text?: unknown): string | undefined => {
   if (typeof text !== 'string') return undefined;
-  return text.includes('|-|') ? text.split('|-|')[0].trim() : text;
+  return text.includes('|-|') ? text.split('|-|').join(' ').trim() : text;
 };
 
 const getProductTitle = (opt: any): string | undefined => {
