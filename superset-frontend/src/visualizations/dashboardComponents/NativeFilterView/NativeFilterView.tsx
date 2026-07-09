@@ -285,15 +285,18 @@ const formatPeriodWithDates = (
 
 const NativeFilterViewDiv = styled.div``;
 
+// убираем технический разделитель "|-|" из любого текста виджета
+const stripSeparator = (text?: unknown): string | undefined => {
+  if (typeof text !== 'string') return undefined;
+  return text.includes('|-|') ? text.split('|-|')[0].trim() : text;
+};
+
 const getProductTitle = (opt: any): string | undefined => {
-  if (opt?.title && typeof opt.title === 'string') return opt.title;
+  const cleanTitle = stripSeparator(opt?.title);
+  if (cleanTitle) return cleanTitle;
 
-  if (opt?.label && typeof opt.label === 'string') {
-    // убираем технический разделитель "|-|"
-    const cleanLabel = opt.label.includes('|-|')
-      ? opt.label.split('|-|')[0].trim()
-      : opt.label;
-
+  const cleanLabel = stripSeparator(opt?.label);
+  if (cleanLabel) {
     if (opt?.value) {
       const tag = String(opt.value);
       if (cleanLabel.endsWith(tag)) {
@@ -323,7 +326,7 @@ const getSelectedOptionLabels = (
     selectorKey === 'period' || selectorKey === 'comparisonPeriod';
 
   const getText = (opt: any): string | undefined =>
-    isProductSelector ? getProductTitle(opt) : (opt?.label ?? undefined);
+    isProductSelector ? getProductTitle(opt) : stripSeparator(opt?.label);
 
   if (Array.isArray(options)) {
     const labels = options
