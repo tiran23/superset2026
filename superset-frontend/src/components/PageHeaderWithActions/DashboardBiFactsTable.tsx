@@ -4,11 +4,13 @@ import { useSelector } from 'react-redux';
 import Table, { ColumnsType, TableSize } from 'src/components/Table';
 import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 import { RootState, Slice } from 'src/dashboard/types';
+import { resolveAllBiFacts } from 'src/biFacts/resolveFactDependencies';
 import { getDashboardBiFactCodes } from './utils';
 
 interface IDashboardBiFactRow
   extends Pick<ExternalCode, 'ext_code' | 'sdesc_ru' | 'calc_rule'> {
   key: string;
+  definition: string;
 }
 
 const columns: ColumnsType<IDashboardBiFactRow> = [
@@ -37,6 +39,11 @@ const columns: ColumnsType<IDashboardBiFactRow> = [
       return <span title={text}>{text}</span>;
     },
   },
+  {
+    title: t('Definition'),
+    dataIndex: 'definition',
+    key: 'definition',
+  },
 ];
 
 const DashboardBiFactsTableComponent = () => {
@@ -53,18 +60,21 @@ const DashboardBiFactsTableComponent = () => {
     [slices],
   );
 
-  const data = useMemo<IDashboardBiFactRow[]>(
-    () =>
-      externalCodes
-        .filter(fact => dashboardBiFactCodes.has(fact.ext_code))
-        .map(fact => ({
-          key: fact.ext_code,
-          ext_code: fact.ext_code,
-          sdesc_ru: fact.sdesc_ru,
-          calc_rule: fact.calc_rule,
-        })),
-    [dashboardBiFactCodes, externalCodes],
-  );
+  const data = useMemo<IDashboardBiFactRow[]>(() => {
+    const allRequiresCodes = resolveAllBiFacts(
+      dashboardBiFactCodes,
+      externalCodes,
+    );
+    return externalCodes
+      .filter(fact => allRequiresCodes.has(fact.ext_code))
+      .map(fact => ({
+        key: fact.ext_code,
+        ext_code: fact.ext_code,
+        sdesc_ru: fact.sdesc_ru,
+        calc_rule: fact.calc_rule,
+        definition: fact.definition,
+      }));
+  }, [dashboardBiFactCodes, externalCodes]);
 
   return (
     <Table

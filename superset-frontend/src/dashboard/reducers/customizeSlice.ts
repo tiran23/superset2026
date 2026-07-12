@@ -417,6 +417,7 @@ export type ExternalCode = {
   sdesc_ru: string;
   calc_rule?: string | null;
   calc_rule_sql_parsed: string;
+  definition: string;
 };
 
 export type PeriodNameMappingOption = {
