@@ -3,9 +3,9 @@ import { Slice } from 'src/dashboard/types';
 import { IDashboardFormData, SlicesById, StringRecord } from './types';
 
 // дефолтный текст, который будет отображаться если нет сохранненого другого текста
-export const DEFAULT_HELP_TEMPLATE_TEXT = `# GGG ${t(
-  'Help Center',
-)}\n\nинформация еще не добавлена, можете ее добавить через состояние редактирования дашборда`;
+export const DEFAULT_HELP_TEMPLATE_TEXT = t(
+  `The information has not yet been added, but you can add it through the dashboard editing state`,
+);
 
 // javascript: splitting strings
 const splitProtocol = (need: boolean) => {
@@ -15,14 +15,13 @@ const splitProtocol = (need: boolean) => {
 };
 export const PROTOCOL = splitProtocol(true);
 
-// максимально допустимая длина текста для md формата help text
-export const MAX_MARKDOWN_LENGTH = 2500;
+// максимально допустимая длина текста для формата help text
+export const MAX_MARKDOWN_LENGTH = 5000;
 
 // тайпгард на object
 function isStringRecord(val: unknown): val is StringRecord {
   return val !== null && typeof val === 'object' && !Array.isArray(val);
 }
-
 // вынес функцию добавлению в сет, передавая ориг сет
 function addCode(codes: Set<string>, value: unknown) {
   if (typeof value === 'string' && value.trim()) {
