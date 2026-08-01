@@ -64,7 +64,7 @@ const buildBiFactDependencyGraph = (externalCodes: ExternalCode[]) => {
   const graph = new Map<string, Set<string>>();
 
   externalCodes.forEach(item => {
-    const formula = item.calc_rule_sql_parsed || item.calc_rule || '';
+    const formula = item.calc_rule_ecode || '';
 
     const deps = new Set<string>();
 

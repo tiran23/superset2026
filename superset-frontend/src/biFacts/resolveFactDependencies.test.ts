@@ -1,27 +1,39 @@
 import type { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
+import { t } from '@superset-ui/core';
 import { resolveAllBiFacts } from './resolveFactDependencies';
 
 const createExternalCode = (
   extCode: string,
   calcRuleSqlParsed = extCode,
   calcRule: string | null = null,
+  factType = 'Базовый',
 ): ExternalCode => ({
   ext_code: extCode,
   id: extCode.length,
-  ldesc_ru: `${extCode} long description`,
-  sdesc_ru: `${extCode} short description`,
+  sdesc: `${extCode} short description`,
+  ldesc: `${extCode} long description`,
+  sdesc_ru: `${extCode} короткое описание`,
+  ldesc_ru: `${extCode} длинное описание`,
   calc_rule: calcRule,
+  calc_rule_ecode: calcRule,
+  calc_rule_ru: t(`${calcRule}`),
+  calc_rule_sql: calcRuleSqlParsed,
   calc_rule_sql_parsed: calcRuleSqlParsed,
   definition: `${extCode} definition`,
+  fact_type: factType,
+  source_data_column: extCode || null,
 });
+
+const resolveCodesInOrder = (
+  dashboardBiFactCodes: string[],
+  externalCodes: ExternalCode[],
+) =>
+  Array.from(resolveAllBiFacts(new Set(dashboardBiFactCodes), externalCodes));
 
 const resolveCodes = (
   dashboardBiFactCodes: string[],
   externalCodes: ExternalCode[],
-) =>
-  Array.from(
-    resolveAllBiFacts(new Set(dashboardBiFactCodes), externalCodes),
-  ).sort();
+) => resolveCodesInOrder(dashboardBiFactCodes, externalCodes).sort();
 
 describe('resolveAllBiFacts', () => {
   it('Нормализует агрегирующие функции с дашборда и распаршиваем прямых ребенков из calc_rule', () => {
@@ -32,6 +44,26 @@ describe('resolveAllBiFacts', () => {
     ];
 
     expect(resolveCodes(['MAX(PU)'], externalCodes)).toEqual(['PU', 'U', 'V']);
+  });
+
+  it('Сохраняет порядок: сначала факты с дашборда, потом дочерние факты из BFS', () => {
+    const externalCodes = [
+      createExternalCode('U'),
+      createExternalCode('V'),
+      createExternalCode('Sales', 'V / U'),
+      createExternalCode('sales_valume'),
+      createExternalCode('sales_value_100%'),
+      createExternalCode('Share', 'sales_valume / sales_value_100%*100'),
+    ];
+
+    expect(resolveCodesInOrder(['Sales', 'Share'], externalCodes)).toEqual([
+      'Sales',
+      'Share',
+      'V',
+      'U',
+      'sales_valume',
+      'sales_value_100%',
+    ]);
   });
 
   it('Рекурсивно распаршивает ребенков транзитом', () => {
