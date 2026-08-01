@@ -413,11 +413,18 @@ type LevelType = 'full' | 'short' | 'custom';
 export type ExternalCode = {
   ext_code: string;
   id: number;
-  ldesc_ru: string;
+  sdesc: string | null;
+  ldesc: string | null;
   sdesc_ru: string;
-  calc_rule?: string | null;
-  calc_rule_sql_parsed: string;
-  definition: string;
+  ldesc_ru: string | null;
+  calc_rule: string | null;
+  calc_rule_ru: string | null;
+  calc_rule_ecode: string | null;
+  calc_rule_sql: string;
+  fact_type: string;
+  definition: string | null;
+  calc_rule_sql_parsed: string | null;
+  source_data_column: string | null;
 };
 
 export type PeriodNameMappingOption = {
