@@ -244,7 +244,7 @@ const cleanPeriodLabel = (label: string): string =>
   label.replace(/\s+по\s+[WM]\s+\d{4}\s+\d{1,2}.*/i, '').trim();
 
 /**
- * Append human-readable calendar date range to preset / comparison period labels.
+ * Append human-readable calendar date range to preset period labels.
  * Used by the native filter dashboard legend.
  */
 const formatPeriodWithDates = (
@@ -257,18 +257,13 @@ const formatPeriodWithDates = (
 
   const clean = cleanPeriodLabel(label);
 
-  const customRange = getCustomPeriodRange(value);
-  if (customRange) {
-    const range = formatRange(customRange.start, customRange.end);
-    return range ? `${clean} ${range}` : clean;
-  }
+  // период сравнения: "по ..." не выводим никогда
+  if (selectorKey === 'comparisonPeriod') return clean;
 
-  if (selectorKey === 'comparisonPeriod') {
-    const range = resolveComparisonRange(value, allSelectors?.period);
-    if (!range) return clean;
-    const rangeStr = formatRange(range.start, range.end);
-    return rangeStr ? `${clean} ${rangeStr}` : clean;
-  }
+  // период: для кастомного (созданного пользователем) не выводим,
+  // для пресетов выводим ниже
+  const customRange = getCustomPeriodRange(value);
+  if (customRange) return clean;
 
   const selector = allSelectors?.[selectorKey];
   const range = resolvePresetRange(
