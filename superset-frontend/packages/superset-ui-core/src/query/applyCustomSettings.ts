@@ -8,11 +8,11 @@ import {
   getTotalValueFormatter,
   getXAxisScaleTypeOptions,
 } from './customSettingsHelpers';
-import { getReadableLabelColor } from '../color';
 import {
   addDividerSeries,
   getDividerCategories,
 } from './getDividerBySeriesData';
+import { getEchartLabelColor } from './getEchartLabelColor';
 
 export let DEFAULT_COLOR = '#262626';
 export const setDefaultColor = (color: string) => {
@@ -169,7 +169,7 @@ export const applyCustomSettings = (
     const barColor = series.itemStyle?.color;
     const labelColor =
       series.type === 'bar' && isInside && typeof barColor === 'string'
-        ? getReadableLabelColor(barColor) // внутри бара → читаемый контраст
+        ? getEchartLabelColor(barColor) // внутри бара → проверка на цвет из словаря → иначе читаемый контраст
         : DEFAULT_COLOR; // снаружи / не-бар → текущий дефолт
     return { ...series, label: { ...series.label, color: labelColor } };
   });
