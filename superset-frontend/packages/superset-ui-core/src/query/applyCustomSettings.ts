@@ -1,23 +1,21 @@
 import {
   adjustStackedTotalsForOthers,
+  applyDynamicAxisBounds,
+  applyFactLimitsToOptions,
   buildBarOthersSeries,
   buildLegendOptions,
   buildSeries,
   formAxis,
+  getDatumValueArray,
   getScaleType,
   getTotalValueFormatter,
   getXAxisScaleTypeOptions,
+  hasVisibleBarOthers,
+  hasVisiblePieOthers,
 } from './customSettingsHelpers';
-import {
-  addDividerSeries,
-  getDividerCategories,
-} from './getDividerBySeriesData';
 import { getEchartLabelColor } from './getEchartLabelColor';
 
-export let DEFAULT_COLOR = '#262626';
-export const setDefaultColor = (color: string) => {
-  DEFAULT_COLOR = color;
-};
+const DEFAULT_COLOR = '#262626';
 
 export const applyCustomSettings = (
   options: any = {},
@@ -46,15 +44,25 @@ export const applyCustomSettings = (
   const { width: chartWidth = 0, height: chartHeight = 0 } = chartProps;
   const widthPercentage = chartWidth / 100 || 10;
 
-  // мутируем seriesData
-  const seriesData = getDividerCategories(options, formData);
-  const dataLength = new Set(seriesData).size;
+  // Grid consumed by the axis auto-formatter
+  let adjustedGrid: any = options.grid;
 
-  const scaleType = getScaleType(chartWidth, dataLength);
-  const xAxisScaleTypeOptions = getXAxisScaleTypeOptions(
-    formData.maxXaxisNameLength,
-    widthPercentage,
+  // Number of category slots for the auto-scale rotation decision. Datums may
+  // be plain arrays or {value: [...]} objects; unset orientation means vertical.
+  const categoryIndex = formData.orientation === 'horizontal' ? 1 : 0;
+  const categoryAxisRaw =
+    formData.orientation === 'horizontal' ? options.yAxis : options.xAxis;
+  const categoryAxisData = (
+    Array.isArray(categoryAxisRaw) ? categoryAxisRaw[0] : categoryAxisRaw
+  )?.data;
+  const categories = new Set(
+    (options.series?.[0]?.data || [])
+      .map((item: any) => getDatumValueArray(item)?.[categoryIndex])
+      .filter((value: any) => value !== undefined),
   );
+  const dataLength =
+    categories.size ||
+    (Array.isArray(categoryAxisData) ? categoryAxisData.length : 0);
 
   const symbolWidthY =
     (+formData.yAxisLabelFontSize || options.yAxis?.axisLabel?.fontSize || 12) /
@@ -69,6 +77,241 @@ export const applyCustomSettings = (
   const maxSymbolsCountX = formData.useXaxisNameTruncate
     ? (+formData.maxXaxisNameLength * widthPercentage || 10) / symbolWidthX
     : 12;
+
+  const yAxisConfig = {
+    showAxis: formData.showYAxis,
+    showSplitLine: formData.showSplitLineY,
+    marginKey: 'yAxisMargin',
+    defaultMargin: 8,
+    useTruncate: formData.useYaxisNameTruncate,
+    maxNameLength: +formData.maxYaxisNameLength,
+    useAutoFormatter: formData.useYaxisAutoFormatter,
+    autoFormatterLinesCount: formData.yAxisAutoFormatterLinesCount,
+    labelFontSize: +formData.yAxisLabelFontSize,
+    showAllValues: formData.showAllYAxisValues,
+    maxSymbolsCount: maxSymbolsCountY,
+  };
+
+  const showOthersInLegend = formData?.addOthersInResult
+    ? isPie
+      ? hasVisiblePieOthers(options.series, othersData, thresholdLimit)
+      : hasVisibleBarOthers(addedSeries, formData.orientation === 'horizontal')
+    : false;
+
+  const { legend, customLegend, estimatedLegendHeight, estimatedLegendWidth } =
+    buildLegendOptions(
+      options,
+      formData,
+      addedSeries,
+      chartWidth,
+      chartHeight,
+      showOthersInLegend,
+    );
+
+  // A custom left/right legend lives outside the ECharts canvas: Echart.tsx
+  // shrinks the canvas to (width − maxWidth). All width-driven autoformatter
+  // math below must start from the canvas width, not the full chart width
+  const sideLegendWidth =
+    customLegend &&
+    (customLegend.orientation === 'left' ||
+      customLegend.orientation === 'right')
+      ? customLegend.maxWidth ?? 0
+      : 0;
+  const canvasWidth = Math.max(0, chartWidth - sideLegendWidth);
+
+  const PRIMARY_AXIS_WIDTH_COEF = 0.55; // коэффициент для первой оси
+  const SECONDARY_AXIS_WIDTH_COEF = 0.5; // коэффициент для вторичной оси
+  const EXTRA_PADDING_PX = 0; // дополнительный запас сверх grid.left/right
+  const MIN_AUTO_SYMBOLS = 4; // минимальное кол-во символов
+
+  const resolveGridPadding = (raw: unknown): number => {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed.endsWith('%')) {
+        const pct = parseFloat(trimmed);
+        return Number.isFinite(pct) ? (canvasWidth * pct) / 100 : 0;
+      }
+      const num = parseFloat(trimmed);
+      return Number.isFinite(num) ? num : 0;
+    }
+    return 0;
+  };
+
+  const computeHorizontalGridPadding = (): number => {
+    const grids = Array.isArray(adjustedGrid)
+      ? adjustedGrid
+      : adjustedGrid
+        ? [adjustedGrid]
+        : [];
+
+    if (!grids.length) return 0;
+
+    return grids.reduce((acc: number, g: any) => {
+      const left = resolveGridPadding(g?.left);
+      const right = resolveGridPadding(g?.right);
+      return Math.max(acc, left + right);
+    }, 0);
+  };
+
+  const getPerAxisMaxSymbols = (
+    axis: any,
+    fallback: number,
+    symbolWidth: number,
+    axisIndex: number,
+    axisCount: number,
+  ) => {
+    const axisLength = Array.isArray(axis?.data) ? axis.data.length : 0;
+    if (!axisLength || !chartWidth || !symbolWidth) return fallback;
+
+    const gridPadding = computeHorizontalGridPadding();
+    const effectiveWidth = Math.max(
+      0,
+      canvasWidth - gridPadding - EXTRA_PADDING_PX,
+    );
+    const widthPerLabel = effectiveWidth / axisLength;
+
+    const isSecondary = axisCount > 1 && axisIndex > 0;
+    const coef = isSecondary
+      ? SECONDARY_AXIS_WIDTH_COEF
+      : PRIMARY_AXIS_WIDTH_COEF;
+
+    return Math.max(
+      Math.floor((widthPerLabel * coef) / symbolWidth),
+      MIN_AUTO_SYMBOLS,
+    );
+  };
+
+  const applyAxisFormat = (
+    axis: any,
+    config: any,
+    symbolWidth: number,
+    axisIndex: number,
+    axisCount: number,
+  ) =>
+    formAxis(
+      axis,
+      formData,
+      {
+        ...config,
+        maxSymbolsCount: getPerAxisMaxSymbols(
+          axis,
+          config.maxSymbolsCount,
+          symbolWidth,
+          axisIndex,
+          axisCount,
+        ),
+      },
+      widthPercentage,
+    );
+
+  // Replace the legend reserve transformProps baked into the grid with the real
+  // pixel size (estimatedLegendWidth/Height). Must run BEFORE the axes are
+  // formatted below, because getPerAxisMaxSymbols reads adjustedGrid via
+  // computeHorizontalGridPadding to size the auto-formatter's character budget.
+  const extraMargin =
+    formData.legendMargin != null ? Number(formData.legendMargin) : 0;
+
+  const correctGridForLegend = (grid: any): any => {
+    if (!grid) return grid;
+    let result = grid;
+
+    // Top/bottom legends: replace the reserve on grid.top/bottom.
+    // transformProps passes Number(legendMaxHeight) as effectiveLegendMargin to
+    // getChartPadding when legendMaxHeight is set, so we must subtract exactly
+    // that value — not the defaultLegendPadding (20) — before adding the estimate.
+    if (estimatedLegendHeight !== null) {
+      const isTopLegend = formData.legendOrientation === 'top';
+      const isBottomLegend = formData.legendOrientation === 'bottom';
+      const LEGEND_GRID_RESERVE =
+        formData.legendMaxHeight != null
+          ? Number(formData.legendMaxHeight) + extraMargin
+          : formData.legendMargin != null
+            ? Number(formData.legendMargin)
+            : 20; // defaultLegendPadding for top/bottom
+      const gridKey = isTopLegend ? 'top' : isBottomLegend ? 'bottom' : null;
+      if (gridKey) {
+        const adjust = (g: any) => {
+          const current = typeof g?.[gridKey] === 'number' ? g[gridKey] : null;
+          if (current === null) return g;
+          return {
+            ...g,
+            [gridKey]:
+              current -
+              LEGEND_GRID_RESERVE +
+              estimatedLegendHeight +
+              extraMargin,
+          };
+        };
+        result = Array.isArray(result) ? result.map(adjust) : adjust(result);
+      }
+    }
+
+    // Left/right legends: replace the reserve on grid.left/right.
+    // transformProps passes Number(legendMaxWidth) as the reservation (raw
+    // percent treated as pixels).
+    if (estimatedLegendWidth !== null) {
+      const isLeftLegend = formData.legendOrientation === 'left';
+      const isRightLegend = formData.legendOrientation === 'right';
+      const keySide = isLeftLegend ? 'left' : isRightLegend ? 'right' : null;
+      if (keySide) {
+        const GRID_RESERVE =
+          formData.legendMaxWidth != null
+            ? Number(formData.legendMaxWidth) + extraMargin
+            : formData.legendMargin != null
+              ? Number(formData.legendMargin)
+              : 170;
+        const adjust = (g: any) => {
+          const current = typeof g?.[keySide] === 'number' ? g[keySide] : null;
+          if (current === null) return g;
+          return {
+            ...g,
+            [keySide]:
+              current - GRID_RESERVE + estimatedLegendWidth + extraMargin,
+          };
+        };
+        result = Array.isArray(result) ? result.map(adjust) : adjust(result);
+      }
+    }
+
+    return result;
+  };
+
+  adjustedGrid = correctGridForLegend(options.grid);
+
+  // The auto-scale rotation decision must see the real plot width, not the
+  // full canvas. adjustedGrid already carries the side-legend width (baked in
+  // by correctGridForLegend above, or the reserve from transformProps), so
+  // subtracting the grid padding accounts for both. containLabel additionally
+  // reserves space for Y-axis tick labels outside grid.left/right — estimate
+  // that gutter from the label font size.
+  const Y_AXIS_GUTTER_SYMBOLS = 5; // typical tick label like "12,5k"
+  const Y_AXIS_SYMBOL_WIDTH_RATIO = 0.6;
+  const yAxisGutter =
+    formData.showYAxis === false
+      ? 0
+      : (Array.isArray(options.yAxis) ? options.yAxis : [options.yAxis])
+          .filter((axis: any) => axis && axis.show !== false)
+          .reduce(
+            (acc: number, axis: any) =>
+              acc +
+              Y_AXIS_GUTTER_SYMBOLS *
+                (+formData.yAxisLabelFontSize ||
+                  axis.axisLabel?.fontSize ||
+                  12) *
+                Y_AXIS_SYMBOL_WIDTH_RATIO +
+              (+formData.yAxisMargin || axis.axisLabel?.margin || 8),
+            0,
+          );
+  const scaleWidth = Math.max(
+    0,
+    canvasWidth - computeHorizontalGridPadding() - yAxisGutter,
+  );
+  const scaleType = getScaleType(scaleWidth, dataLength);
+  const xAxisScaleTypeOptions = getXAxisScaleTypeOptions(
+    formData.maxXaxisNameLength,
+    widthPercentage,
+  );
 
   const xAxisConfig = {
     showAxis: formData.showXAxis,
@@ -87,189 +330,100 @@ export const applyCustomSettings = (
       : undefined,
   };
 
-  const yAxisConfig = {
-    showAxis: formData.showYAxis,
-    showSplitLine: formData.showSplitLineY,
-    marginKey: 'yAxisMargin',
-    defaultMargin: 8,
-    useTruncate: formData.useYaxisNameTruncate,
-    maxNameLength: +formData.maxYaxisNameLength,
-    useAutoFormatter: formData.useYaxisAutoFormatter,
-    autoFormatterLinesCount: formData.yAxisAutoFormatterLinesCount,
-    labelFontSize: +formData.yAxisLabelFontSize,
-    showAllValues: formData.showAllYAxisValues,
-    maxSymbolsCount: maxSymbolsCountY,
-  };
-
-  const applyAxisFormat = (axis: any, config: any) =>
-    formAxis(axis, formData, config, widthPercentage);
-
-  const { legend, customLegend, estimatedLegendHeight, estimatedLegendWidth } =
-    buildLegendOptions(options, formData, addedSeries, chartWidth, chartHeight);
-  const xAxis = Array.isArray(options.xAxis)
-    ? options.xAxis.map((a: any) =>
-        applyAxisFormat(
-          {
-            ...a,
-            axisLabel: {
-              ...(a?.axisLabel || {}),
-              color: DEFAULT_COLOR,
-            },
-          },
-          xAxisConfig,
-        ),
-      )
-    : applyAxisFormat(
-        {
-          ...options.xAxis,
-          axisLabel: {
-            ...(options.xAxis?.axisLabel || {}),
-            color: DEFAULT_COLOR,
-          },
-        },
-        xAxisConfig,
-      );
-
-  const yAxis = Array.isArray(options.yAxis)
-    ? options.yAxis.map((a: any) =>
-        applyAxisFormat(
-          {
-            ...a,
-            axisLabel: {
-              ...(a?.axisLabel || {}),
-              color: DEFAULT_COLOR,
-            },
-          },
-          yAxisConfig,
-        ),
-      )
-    : applyAxisFormat(
-        {
-          ...options.yAxis,
-          axisLabel: {
-            ...(options.yAxis?.axisLabel || {}),
-            color: DEFAULT_COLOR,
-          },
-        },
-        yAxisConfig,
-      );
-
-  const updatedSeries = buildSeries(
-    options,
-    formData,
-    addedSeries,
-    isPie,
-    othersData,
-    thresholdLimit,
-  ).map((series: any) => {
-    if (!series.label) return series;
-    const { position } = series.label;
-    const isInside =
-      typeof position === 'string' && position.startsWith('inside');
-    const barColor = series.itemStyle?.color;
-    const labelColor =
-      series.type === 'bar' && isInside && typeof barColor === 'string'
-        ? getEchartLabelColor(barColor) // внутри бара → проверка на цвет из словаря → иначе читаемый контраст
-        : DEFAULT_COLOR; // снаружи / не-бар → текущий дефолт
-    return { ...series, label: { ...series.label, color: labelColor } };
+  const withDefaultColor = (a: any) => ({
+    ...a,
+    axisLabel: {
+      ...(a?.axisLabel || {}),
+      color: DEFAULT_COLOR,
+    },
   });
 
-  // получаем чек-боксы из состояния фактов у чарта
-  const { useFacts, needTransferPrevToCur, groupByPeriod } = formData;
-
-  const isNeededToAddDivider =
-    !isPie && Boolean(useFacts) && !needTransferPrevToCur && !groupByPeriod;
-
-  const newOptions = {
+  const newOptions: any = {
     ...options,
-    xAxis,
-    yAxis,
-    legend,
-    series: isNeededToAddDivider
-      ? addDividerSeries(
-          updatedSeries,
-          seriesData,
-          formData.orientation === 'horizontal',
+    grid: adjustedGrid,
+    xAxis: Array.isArray(options.xAxis)
+      ? options.xAxis.map((a: any, i: number) =>
+          applyAxisFormat(
+            withDefaultColor(a),
+            xAxisConfig,
+            symbolWidthX,
+            i,
+            options.xAxis.length,
+          ),
         )
-      : updatedSeries,
+      : applyAxisFormat(
+          withDefaultColor(options.xAxis),
+          xAxisConfig,
+          symbolWidthX,
+          0,
+          1,
+        ),
+    yAxis: Array.isArray(options.yAxis)
+      ? options.yAxis.map((a: any) =>
+          formAxis(withDefaultColor(a), formData, yAxisConfig, widthPercentage),
+        )
+      : formAxis(
+          withDefaultColor(options.yAxis),
+          formData,
+          yAxisConfig,
+          widthPercentage,
+        ),
+    legend,
+    series: buildSeries(
+      options,
+      formData,
+      addedSeries,
+      isPie,
+      othersData,
+      thresholdLimit,
+    ).map((series: any) => {
+      const { position } = series.label ?? {};
+      const isInside =
+        typeof position === 'string' && position.includes('inside');
+      const barColor = series.itemStyle?.color;
+
+      let labelColor = series.label?.color;
+
+      // исправлен порядок присвоения цвета для лейбла, для выходящих за пределы диаграммы лейблов
+      if (series.label && !isInside) {
+        labelColor = DEFAULT_COLOR;
+      } else if (series.type === 'bar' && typeof barColor === 'string') {
+        labelColor = getEchartLabelColor(barColor);
+      }
+
+      return {
+        ...series,
+        label: {
+          ...series.label,
+          color: labelColor,
+        },
+      };
+    }),
   };
 
-  // When adaptive legend logic runs for a top/bottom legend it may produce
-  // more rows than the reserve baked into grid.top/bottom by transformProps.
-  // Replace that reserve with the actual estimated height so the grid doesn't
-  // overlap the legend.
-  if (estimatedLegendHeight !== null && newOptions.grid) {
-    const isTopLegend = formData.legendOrientation === 'top';
-    const isBottomLegend = formData.legendOrientation === 'bottom';
-    // transformProps passes Number(legendMaxHeight) as effectiveLegendMargin to
-    // getChartPadding when legendMaxHeight is set, so we must subtract exactly
-    // that value — not the defaultLegendPadding (20) — to recover the base
-    // grid offset before adding estimatedLegendHeight.
-    const LEGEND_GRID_RESERVE =
-      formData.legendMaxHeight != null
-        ? Number(formData.legendMaxHeight)
-        : formData.legendMargin != null
-          ? Number(formData.legendMargin)
-          : 20; // defaultLegendPadding for top/bottom
-    const gridKey = isTopLegend ? 'top' : isBottomLegend ? 'bottom' : null;
-    if (gridKey) {
-      const adjustGrid = (g: any) => {
-        const current = typeof g?.[gridKey] === 'number' ? g[gridKey] : null;
-        if (current === null) return g;
-        return {
-          ...g,
-          [gridKey]: current - LEGEND_GRID_RESERVE + estimatedLegendHeight,
-        };
-      };
-      newOptions.grid = Array.isArray(newOptions.grid)
-        ? newOptions.grid.map(adjustGrid)
-        : adjustGrid(newOptions.grid);
-    }
-  }
-
-  // Correct left/right space reservation for the legend.
-  // buildLegendOptions computes estimatedLegendWidth as real pixels
-  // (chartWidth × legendMaxWidthPct / 100), but transformProps bakes a
-  // different value into the layout. Replace the baked-in reserve with the
-  // actual pixel width for both the grid (bar/line) and pie series.
+  // Pie charts: getChartPadding bakes the legend reserve (Number(legendMaxWidth)
+  // or the 170 default) directly into the series left/right — the grid has no
+  // numeric offset — so replace it with the real legend pixel width here, after
+  // the series have been built. (Grid-based charts are handled by adjustedGrid
+  // above, before axis formatting.)
   if (estimatedLegendWidth !== null) {
     const isLeftLegend = formData.legendOrientation === 'left';
     const isRightLegend = formData.legendOrientation === 'right';
     const keySide = isLeftLegend ? 'left' : isRightLegend ? 'right' : null;
     if (keySide) {
-      // Grid charts: transformProps passes Number(legendMaxWidth) as the
-      // reservation (raw percent treated as pixels).
-      if (newOptions.grid) {
-        const GRID_RESERVE =
-          formData.legendMaxWidth != null
-            ? Number(formData.legendMaxWidth)
-            : formData.legendMargin != null
-              ? Number(formData.legendMargin)
-              : 170;
-        const adjustGrid = (g: any) => {
-          const current = typeof g?.[keySide] === 'number' ? g[keySide] : null;
-          if (current === null) return g;
-          return {
-            ...g,
-            [keySide]: current - GRID_RESERVE + estimatedLegendWidth,
-          };
-        };
-        newOptions.grid = Array.isArray(newOptions.grid)
-          ? newOptions.grid.map(adjustGrid)
-          : adjustGrid(newOptions.grid);
-      }
-
-      // Pie charts: getChartPadding bakes legendMargin (or 170 default)
-      // into the series left/right directly — the grid has no numeric offset.
       const PIE_RESERVE =
-        formData.legendMargin != null ? Number(formData.legendMargin) : 170;
+        formData.legendMaxWidth != null
+          ? Number(formData.legendMaxWidth) + extraMargin
+          : formData.legendMargin != null
+            ? Number(formData.legendMargin)
+            : 170;
       const adjustPieSeries = (s: any) => {
         if (s?.type !== 'pie') return s;
         const current = typeof s[keySide] === 'number' ? s[keySide] : null;
         if (current === null) return s;
         return {
           ...s,
-          [keySide]: current - PIE_RESERVE + estimatedLegendWidth,
+          [keySide]: current - PIE_RESERVE + estimatedLegendWidth + extraMargin,
         };
       };
       newOptions.series = Array.isArray(newOptions.series)
@@ -297,6 +451,13 @@ export const applyCustomSettings = (
       totalValueFormatter,
     );
   }
+  const resultOptions = applyFactLimitsToOptions(newOptions, formData);
 
-  return newOptions;
+  // Dynamic axis bounds are resolved last
+  const { __dynamicAxisBounds: dynamicAxisBounds, ...finalOptions } =
+    resultOptions;
+
+  return dynamicAxisBounds
+    ? applyDynamicAxisBounds(finalOptions, dynamicAxisBounds)
+    : finalOptions;
 };
