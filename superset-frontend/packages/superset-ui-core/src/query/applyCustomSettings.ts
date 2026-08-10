@@ -397,6 +397,11 @@ export const applyCustomSettings = (
           ...series.label,
           color: labelColor,
         },
+        // убираем все связанное с hover-эффектами и пр. в этом слое
+        emphasis: {
+          ...series.emphasis,
+          disabled: true,
+        },
       };
     }),
   };
