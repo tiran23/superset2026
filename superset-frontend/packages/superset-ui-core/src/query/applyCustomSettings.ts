@@ -388,7 +388,7 @@ export const applyCustomSettings = (
       if (series.label && !isInside) {
         labelColor = DEFAULT_COLOR;
       } else if (series.type === 'bar' && typeof barColor === 'string') {
-        labelColor = getEchartLabelColor(barColor);
+        labelColor = getEchartLabelColor(barColor, DEFAULT_COLOR);
       }
 
       return {
