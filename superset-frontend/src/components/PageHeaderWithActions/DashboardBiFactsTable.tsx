@@ -5,12 +5,12 @@ import Table, { ColumnsType, TableSize } from 'src/components/Table';
 import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 import { RootState, Slice } from 'src/dashboard/types';
 import { resolveAllBiFacts } from 'src/biFacts/resolveFactDependencies';
-import { factsApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
+import { factsApplier } from 'src/dashboard/features/facts/applyFactSwaps';
 import { getDashboardBiFactCodes } from './utils';
 
-type DashboardBiFactRow = Pick<
+type DashboardBiFactRow = Omit<
   ExternalCode,
-  'ldesc_ru' | 'sdesc_ru' | 'calc_rule_ru' | 'definition'
+  'ext_code' | 'id' | 'calc_rule_sql_parsed' | 'calc_rule_ecode'
 >;
 
 const BiFactsTableWrapper = styled.div`
