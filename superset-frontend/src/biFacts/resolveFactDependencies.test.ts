@@ -6,22 +6,15 @@ const createExternalCode = (
   extCode: string,
   calcRuleSqlParsed = extCode,
   calcRule: string | null = null,
-  factType = 'Базовый',
 ): ExternalCode => ({
   ext_code: extCode,
   id: extCode.length,
-  sdesc: `${extCode} short description`,
-  ldesc: `${extCode} long description`,
   sdesc_ru: `${extCode} короткое описание`,
   ldesc_ru: `${extCode} длинное описание`,
-  calc_rule: calcRule,
   calc_rule_ecode: calcRule,
   calc_rule_ru: t(`${calcRule}`),
-  calc_rule_sql: calcRuleSqlParsed,
   calc_rule_sql_parsed: calcRuleSqlParsed,
   definition: `${extCode} definition`,
-  fact_type: factType,
-  source_data_column: extCode || null,
 });
 
 const resolveCodesInOrder = (

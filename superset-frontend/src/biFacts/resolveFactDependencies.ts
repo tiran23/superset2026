@@ -8,7 +8,18 @@ import type { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 const BI_FACT_IDENTIFIER_PATTERN = /[A-Za-z_][A-Za-z0-9_%]*/g;
 const BI_FACT_CODE_PATTERN = /^[A-Za-z_][A-Za-z0-9_%]*$/;
 const BI_FACT_AGGREGATE_PATTERN =
-  /^(SUM|AVG|MIN|COUNT|MAX|COUNT_DISTINCT)\s*\(\s*([A-Za-z_][A-Za-z0-9_%]*)\s*\)$/i;
+  /^(SUM|AVG|MIN|COUNT|MAX|COUNT_DISTINCT|LM)\s*\(\s*([A-Za-z_][A-Za-z0-9_%]*)\s*\)$/i;
+
+// враппер функции (для будущего резолва вложенных фактов
+const BI_FACT_WRAPPER_FUNCTIONS = new Set([
+  'SUM',
+  'AVG',
+  'MIN',
+  'COUNT',
+  'MAX',
+  'COUNT_DISTINCT',
+  'LM',
+]);
 
 // нормализуем все биай факты по пути
 // убираем с них все возможные агрегатные функции или подобное
