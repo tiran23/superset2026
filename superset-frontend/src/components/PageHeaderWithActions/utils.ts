@@ -1,6 +1,13 @@
 import { t } from '@superset-ui/core';
 import { Slice } from 'src/dashboard/types';
-import { IDashboardFormData, SlicesById, StringRecord } from './types';
+import {
+  COLUMN_ARRAY_FIELDS,
+  IDashboardFormData,
+  METRIC_ARRAY_FIELDS,
+  METRIC_FIELDS,
+  SlicesById,
+  StringRecord,
+} from './types';
 
 // дефолтный текст, который будет отображаться если нет сохранненого другого текста
 export const DEFAULT_HELP_TEMPLATE_TEXT = t(
@@ -77,19 +84,19 @@ export const getDashboardBiFactCodes = (slices: SlicesById): Set<string> => {
   Object.values(slices).forEach(slice => {
     const formData = getFormData(slice);
 
-    ['metric', 'size'].forEach(field => {
-      addMetric(formData[field as keyof IDashboardFormData], codes);
+    METRIC_FIELDS.forEach(field => {
+      addMetric(formData[field], codes);
     });
 
-    ['metrics', 'metrics_b'].forEach(field => {
-      const metrics = formData[field as 'metrics' | 'metrics_b'];
+    METRIC_ARRAY_FIELDS.forEach(field => {
+      const metrics = formData[field];
       if (Array.isArray(metrics)) {
         metrics.forEach(metric => addMetric(metric, codes));
       }
     });
 
-    ['columns', 'groupby', 'all_columns'].forEach(field => {
-      const columns = formData[field as 'columns' | 'groupby' | 'all_columns'];
+    COLUMN_ARRAY_FIELDS.forEach(field => {
+      const columns = formData[field];
       if (Array.isArray(columns)) {
         columns.forEach(column => addColumn(column, codes));
       }

@@ -19,12 +19,48 @@ interface IColumnLike {
   column_name?: string;
 }
 
-export interface IDashboardFormData {
-  metric?: string | IMetricLike;
-  size?: string | IMetricLike;
-  metrics?: Array<string | IMetricLike>;
-  metrics_b?: Array<string | IMetricLike>;
-  columns?: Array<string | IColumnLike>;
-  groupby?: Array<string | IColumnLike>;
-  all_columns?: Array<string | IColumnLike>;
-}
+// декларативные списки полей для фактов
+// (все возможные, в том числе Bubble и Mixed charts)
+export const METRIC_FIELDS = [
+  'metric',
+  'size',
+  'x',
+  'y',
+  'dotted_x_axis',
+  'dotted_y_axis',
+] as const;
+
+export const METRIC_ARRAY_FIELDS = [
+  'metrics',
+  'metrics_b',
+  'metricsB',
+] as const;
+
+export const COLUMN_ARRAY_FIELDS = [
+  'columns',
+  'groupby',
+  'groupby_b',
+  'groupbyB',
+  'all_columns',
+  'entity',
+  'series',
+] as const;
+
+type MetricField = (typeof METRIC_FIELDS)[number];
+type MetricArrayField = (typeof METRIC_ARRAY_FIELDS)[number];
+type ColumnArrayField = (typeof COLUMN_ARRAY_FIELDS)[number];
+
+type MetricFields = {
+  [K in MetricField]?: string | IMetricLike;
+};
+type MetricArrayFields = {
+  [K in MetricArrayField]?: Array<string | IMetricLike>;
+};
+type ColumnArrayFields = {
+  [K in ColumnArrayField]?: Array<string | IColumnLike>;
+};
+
+export interface IDashboardFormData
+  extends MetricFields,
+    MetricArrayFields,
+    ColumnArrayFields {}
