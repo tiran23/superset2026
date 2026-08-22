@@ -89,6 +89,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   sort_series_type: 'name',
   sort_series_ascending: true,
   stackByDimension: false,
+  compactMarketGroups: 'none',
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(

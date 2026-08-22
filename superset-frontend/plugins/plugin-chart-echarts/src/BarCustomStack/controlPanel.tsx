@@ -68,6 +68,7 @@ const {
   zoomable,
   orientation,
   stackByDimension,
+  compactMarketGroups,
   showXaxis,
   showYaxis,
   sort_series_type,
@@ -463,6 +464,34 @@ const config: ControlPanelConfig = {
                 return {
                   choices: valueAsStringArr,
                 };
+              },
+            },
+          },
+        ],
+        [
+          {
+            name: 'compactMarketGroups',
+            config: {
+              type: 'SelectControl',
+              label: t('Compact categories within groups'),
+              default: compactMarketGroups,
+              choices: [
+                ['none', t('Off')],
+                ['compactMarketGroupsByFakeGap', t('Fake Gap')],
+                ['compactMarketGroupsByCustomSeries', t('Custom Series')],
+              ],
+              renderTrigger: true,
+              description: t(
+                'Halve the distance between categories in the same group while preserving the distance between groups by fake gap (most easier way) or custom series logic but it doesnt work on full',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) => {
+                const arr = controls.groupby?.value;
+                return (
+                  Array.isArray(arr) &&
+                  [2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value) &&
+                  controls?.orientation?.value === OrientationType.Vertical
+                );
               },
             },
           },
