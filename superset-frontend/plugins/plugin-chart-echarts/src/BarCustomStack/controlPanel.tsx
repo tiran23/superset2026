@@ -24,7 +24,6 @@ import {
   ControlSetRow,
   ControlStateMapping,
   ControlSubSectionHeader,
-  D3_FORMAT_OPTIONS,
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
@@ -41,13 +40,15 @@ import {
   minorTicks,
   richTooltipSection,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   showHeaderMarket,
   showHeader100Market,
   showHeaderMetrics,
   showHeaderPeriod,
+  showValueSection,
   showHeaderProduct,
   showHeader100Product,
-  showValueSection,
   showXAxisControl,
   showYAxisControl,
   truncateXAxis,
@@ -55,6 +56,7 @@ import {
   xAxisLabelRotation,
   xAxisTruncateSection,
   yAxisTruncateSection,
+  othersSection,
 } from '../controls';
 
 import { OrientationType } from '../types';
@@ -251,6 +253,25 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
     ],
     [
       {
+        name: 'dynamicYAxisMax',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Dynamic Axis Maximum'),
+          default: false,
+          renderTrigger: true,
+          description: t(
+            'Set the value axis maximum to the largest data value ' +
+              '(stacked total for stacked charts) rounded up to the axis tick precision, ' +
+              'instead of the next nice value. ' +
+              'Has no effect when Axis Bounds maximum is set manually.',
+          ),
+          visibility: ({ controls }: ControlPanelsContainerProps) =>
+            isXAxis ? isHorizontal(controls) : isVertical(controls),
+        },
+      },
+    ],
+    [
+      {
         name: 'y_axis_bounds',
         config: {
           type: 'BoundsControl',
@@ -314,6 +335,8 @@ const config: ControlPanelConfig = {
         [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -472,14 +495,9 @@ const config: ControlPanelConfig = {
           {
             name: 'compactMarketGroups',
             config: {
-              type: 'SelectControl',
+              type: 'CheckboxControl',
               label: t('Compact categories within groups'),
               default: compactMarketGroups,
-              choices: [
-                ['none', t('Off')],
-                ['compactMarketGroupsByFakeGap', t('Fake Gap')],
-                ['compactMarketGroupsByCustomSeries', t('Custom Series')],
-              ],
               renderTrigger: true,
               description: t(
                 'Halve the distance between categories in the same group while preserving the distance between groups by fake gap (most easier way) or custom series logic but it doesnt work on full',
@@ -599,18 +617,6 @@ const config: ControlPanelConfig = {
         ...xAxisTruncateSection,
         ...createAxisControl('x'),
         ...richTooltipSection,
-        [
-          {
-            name: 'tooltipValueFormat',
-            config: {
-              type: 'SelectControl',
-              label: t('Tooltip Value Format'),
-              renderTrigger: true,
-              default: 'SMART_NUMBER',
-              choices: D3_FORMAT_OPTIONS,
-            },
-          },
-        ],
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
         [showYAxisControl],
         ...yAxisTruncateSection,
@@ -618,6 +624,12 @@ const config: ControlPanelConfig = {
       ],
     },
     sections.factsSettingsControls,
+    sections.factLimitsCustomBarSection,
+    {
+      label: t('Others'),
+      expanded: true,
+      controlSetRows: othersSection,
+    },
   ],
   formDataOverrides: formData => ({
     ...formData,
