@@ -111,6 +111,7 @@ import {
   OrientationType,
   TimeseriesChartTransformedProps,
 } from './types';
+import { addDividerMarkLine } from '../utils/devider';
 
 const inQuotesReplace = (text: string) => {
   if (!text) {

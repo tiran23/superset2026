@@ -80,10 +80,10 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   stack: StackType;
   timeCompare?: string[];
   tooltipTimeFormat?: string;
-  tooltipValueFormat?: string;
   truncateXAxis: boolean;
   truncateYAxis: boolean;
   dynamicYAxisMin: boolean;
+  dynamicYAxisMax: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
   xAxisTimeFormat?: string;
@@ -98,6 +98,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';
   showExtraControls: boolean;
   percentageThreshold: number;
+  compactMarketGroups: boolean;
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;

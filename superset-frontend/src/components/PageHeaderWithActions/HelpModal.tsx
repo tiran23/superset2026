@@ -17,21 +17,23 @@ import { TextArea } from '../Input';
 import { DEFAULT_HELP_TEMPLATE_TEXT, MAX_MARKDOWN_LENGTH } from './utils';
 import { SafeAnchor } from './SafeAnchor';
 import { Counter } from './Counter';
+import Tabs from '../Tabs';
+import { DashboardBiFactsTable } from './DashboardBiFactsTable';
 
-const MIN_WIDTH = 960;
 const MODAL_MARGIN = 16;
+const MODAL_WIDTH = '66.6667vw'; // 2/3 от всего viewport
 
 const HeaderButton = styled(Button)`
   padding: 0;
 `;
 
 const StyledModalWrapper = styled(StyledModal)`
-  min-width: ${MIN_WIDTH}px;
-  width: ${MIN_WIDTH} !important;
+  min-width: 0;
+  width: ${MODAL_WIDTH} !important;
+  max-width: calc(100vw - ${MODAL_MARGIN * 2}px);
 
-  @media (max-width: ${MIN_WIDTH + MODAL_MARGIN * 2}px) {
+  @media (max-width: 768px) {
     width: 100% !important;
-    min-width: auto;
   }
 
   .ant-modal-body {
@@ -92,6 +94,20 @@ export const HelpModal = ({
     closeHelp();
   };
 
+  const MarkDownWindow = () => (
+    <Markdown
+      options={{
+        overrides: {
+          a: {
+            component: SafeAnchor,
+          },
+        },
+      }}
+    >
+      {sanitizeHtml(helpText)}
+    </Markdown>
+  );
+
   return (
     <>
       <HeaderButton
@@ -138,17 +154,18 @@ export const HelpModal = ({
           <StyledModalBody style={{ padding: theme.gridUnit * 4 }}>
             {isPreview ? (
               <div style={{ width: '100%', height: '100%', overflowY: 'auto' }}>
-                <Markdown
-                  options={{
-                    overrides: {
-                      a: {
-                        component: SafeAnchor,
-                      },
-                    },
-                  }}
-                >
-                  {sanitizeHtml(helpText)}
-                </Markdown>
+                {editableTitleProps.canEdit ? (
+                  <MarkDownWindow />
+                ) : (
+                  <Tabs>
+                    <Tabs.TabPane tab={t('Help')} key="help">
+                      <MarkDownWindow />
+                    </Tabs.TabPane>
+                    <Tabs.TabPane tab={t('BI_FACTS')} key="bi_facts">
+                      <DashboardBiFactsTable />
+                    </Tabs.TabPane>
+                  </Tabs>
+                )}
               </div>
             ) : (
               <div

@@ -285,15 +285,18 @@ const formatPeriodWithDates = (
 
 const NativeFilterViewDiv = styled.div``;
 
+// заменяем технический разделитель уровней "|-|" на пробел (полное название)
+const stripSeparator = (text?: unknown): string | undefined => {
+  if (typeof text !== 'string') return undefined;
+  return text.includes('|-|') ? text.split('|-|').join(' ').trim() : text;
+};
+
 const getProductTitle = (opt: any): string | undefined => {
-  if (opt?.title && typeof opt.title === 'string') return opt.title;
+  const cleanTitle = stripSeparator(opt?.title);
+  if (cleanTitle) return cleanTitle;
 
-  if (opt?.label && typeof opt.label === 'string') {
-    // убираем технический разделитель "|-|"
-    const cleanLabel = opt.label.includes('|-|')
-      ? opt.label.split('|-|')[0].trim()
-      : opt.label;
-
+  const cleanLabel = stripSeparator(opt?.label);
+  if (cleanLabel) {
     if (opt?.value) {
       const tag = String(opt.value);
       if (cleanLabel.endsWith(tag)) {
@@ -323,7 +326,7 @@ const getSelectedOptionLabels = (
     selectorKey === 'period' || selectorKey === 'comparisonPeriod';
 
   const getText = (opt: any): string | undefined =>
-    isProductSelector ? getProductTitle(opt) : (opt?.label ?? undefined);
+    isProductSelector ? getProductTitle(opt) : stripSeparator(opt?.label);
 
   if (Array.isArray(options)) {
     const labels = options
@@ -415,8 +418,10 @@ const NativeFiltersList: React.FC<{ nativeFilters: any; dataMask: any }> = ({
         id: value,
         name: nativeFilters?.filters[value].name,
         label:
+          // "|-|" встречается только в иерархических label (продукт),
+          // для остальных фильтров stripSeparator — no-op
           nativeFilters?.filters[value]?.filterType !== 'filter_time'
-            ? dataMask[value]?.filterState?.label
+            ? stripSeparator(dataMask[value]?.filterState?.label)
             : dataMask[value]?.filterState?.value,
         type: nativeFilters?.filters[value].filterType,
         first: true,

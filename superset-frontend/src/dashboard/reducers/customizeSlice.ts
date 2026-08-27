@@ -413,9 +413,12 @@ type LevelType = 'full' | 'short' | 'custom';
 export type ExternalCode = {
   ext_code: string;
   id: number;
-  ldesc_ru: string;
   sdesc_ru: string;
-  calc_rule_sql_parsed: string;
+  ldesc_ru: string | null;
+  calc_rule_ru: string | null;
+  calc_rule_sql_parsed: string | null;
+  calc_rule_ecode: string | null;
+  definition: string | null;
 };
 
 export type PeriodNameMappingOption = {

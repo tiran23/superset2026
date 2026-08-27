@@ -38,8 +38,11 @@ import {
   getIsolatedColorScale,
   getMetricLabel,
   getNumberFormatter,
+  getStarredFactLabels,
+  getValueAxisTickStep,
   getXAxisCategoryFormatter,
   getXAxisLabel,
+  withFactStar,
   isDefined,
   isEventAnnotationLayer,
   isFormulaAnnotationLayer,
@@ -51,6 +54,7 @@ import {
   t,
   TimeseriesChartDataResponseResult,
   applyCustomSettings,
+  DynamicAxisBoundsSpec,
 } from '@superset-ui/core';
 import { EChartsCoreOption, SeriesOption } from 'echarts';
 import { LineStyleOption } from 'echarts/types/src/util/types';
@@ -112,6 +116,7 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
+import { GroupedXAxisItem } from './types';
 
 const rightSideRemoveSeaprator = '|<<==|';
 
@@ -192,7 +197,6 @@ export default function transformProps(
     timeCompare,
     stack,
     tooltipTimeFormat,
-    tooltipValueFormat,
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
@@ -215,7 +219,9 @@ export default function transformProps(
     yAxisTitlePosition,
     zoomable,
     stackByDimension,
+    compactMarketGroups,
     showPercent,
+    dynamicYAxisMax,
     stackDimension,
     stackDimensionSubstitute,
     dimensionSubstitute,
@@ -232,6 +238,15 @@ export default function transformProps(
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {
     chartLevel: undefined,
   };
+
+  // Подписи фактов из estimatedFacts помечаем звёздочкой в легенде и тултипах
+  const seriesNameFormatter = withFactStar(
+    getXAxisCategoryFormatter(true, chartLevel) ?? String,
+    getStarredFactLabels(
+      (queryData as any)?.estimatedFacts,
+      formData.customizeOptions?.externalCodes,
+    ),
+  );
 
   const substituteColumn =
     typeof formData.xAxisSubstitute === 'string'
@@ -351,6 +366,12 @@ export default function transformProps(
   const series: SeriesOption[] = [];
 
   const forcePercentFormatter = Boolean(contributionMode || isAreaExpand);
+  const valueAxisTickStep = showPercent
+    ? undefined
+    : getValueAxisTickStep(yAxisFormat, {
+        forcePercent: forcePercentFormatter,
+        logAxis,
+      });
   const percentFormatter = getPercentFormatter(yAxisFormat);
   const defaultFormatter = currencyFormat?.symbol
     ? new CurrencyFormatter({ d3Format: yAxisFormat, currency: currencyFormat })
@@ -564,12 +585,16 @@ export default function transformProps(
     LegendOrientation.Bottom,
   ].includes(legendOrientation);
   const LEGEND_RIGHT_GAP = 16;
+  const extraMargin = Number(legendMargin) || 0;
   const effectiveLegendMargin =
     isTopBottomLegend && legendMaxHeight
-      ? Number(legendMaxHeight)
+      ? Number(legendMaxHeight) + extraMargin
       : !isTopBottomLegend && legendMaxWidth
         ? Number(legendMaxWidth) +
-          (legendOrientation === LegendOrientation.Right ? LEGEND_RIGHT_GAP : 0)
+          (legendOrientation === LegendOrientation.Right
+            ? LEGEND_RIGHT_GAP
+            : 0) +
+          extraMargin
         : legendMargin;
   const padding = getPadding(
     showLegend,
@@ -624,12 +649,23 @@ export default function transformProps(
     ),
   };
 
+  const useGroup =
+    stackByDimension &&
+    stackDimension &&
+    chartProps.rawFormData.groupby &&
+    [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
+
+  // флаг мкт компактинга
+  const useCompactMarketGroups =
+    compactMarketGroups && useGroup && !isHorizontal;
+
   let yAxis: any = {
     show: showYaxis,
     ...defaultYAxis,
     type: logAxis ? AxisType.Log : AxisType.Value,
     min: showPercent ? 0 : yAxisMin,
     max: showPercent ? 100 : yAxisMax,
+    minInterval: valueAxisTickStep,
     minorTick: { show: minorTicks },
     minorSplitLine: { show: minorSplitLine },
     axisLabel: {
@@ -647,6 +683,15 @@ export default function transformProps(
     name: yAxisTitle,
     nameGap: convertInteger(yAxisTitleMargin),
     nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
+    // TODO: не знаю, для обоих режимов будем пока отключать axis Line и Tick
+    ...(useCompactMarketGroups && {
+      axisLine: {
+        show: false,
+      },
+      axisTick: {
+        show: false,
+      },
+    }),
   };
 
   if (isHorizontal) {
@@ -654,17 +699,12 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
-  const useGroup =
-    stackByDimension &&
-    stackDimension &&
-    chartProps.rawFormData.groupby &&
-    [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
-
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
     rawDataInfo: {
       x: string;
       dim: string;
+      isGap?: boolean;
     }[],
     serNames: any[],
   ) => {
@@ -697,6 +737,7 @@ export default function transformProps(
         },
         stack: 'one',
         data: rawDataInfo.map((info, order) => {
+          if (info.isGap) return [order, undefined];
           let dataRecord = {};
 
           if (substituteColumn) {
@@ -790,7 +831,10 @@ export default function transformProps(
               data: seriesItem.data.reduce<
                 { name: string; coord: (string | number)[]; value: number }[]
               >((acc, record, dataIndex) => {
-                if (seriesIndex !== topSeriesIndexByDataIndex[dataIndex]) {
+                if (
+                  rawDataInfo[dataIndex]?.isGap ||
+                  seriesIndex !== topSeriesIndexByDataIndex[dataIndex]
+                ) {
                   return acc;
                 }
                 const totalValue = totalsByDataIndex[dataIndex];
@@ -1094,7 +1138,95 @@ export default function transformProps(
         .map(s => xAxisLabels.map(x => ({ x, dim: s })))
         .flat();
 
-      const unsortedSeries = formSeriesData(rawDataInfo, serNames);
+      const compactDataMap: GroupedXAxisItem[] = useCompactMarketGroups
+        ? newSeriesDim
+            .map((mkt, mktIdx) => {
+              const groupItems = xAxisLabels.map(prod => ({
+                x: prod,
+                dim: mkt,
+              }));
+              return mktIdx === newSeriesDim.length - 1
+                ? groupItems
+                : [...groupItems, { x: '', dim: mkt, isGap: true }];
+            })
+            .flat()
+        : rawDataInfo;
+
+      // [x1, x2, x3]
+      const primaryXAxisData = compactDataMap.map(item => item.x);
+
+      const compactAxisPositionKey = (value: number) => value.toFixed(6);
+
+      const compactMarketCenterMap = new Map(
+        newSeriesDim.map(mkt => {
+          const marketIndexes = compactDataMap
+            .map((item, index) => ({ item, index }))
+            .filter(({ item }) => item.dim === mkt && !item.isGap)
+            .map(({ index }) => index);
+          const firstIndex = marketIndexes[0] ?? 0;
+          const lastIndex =
+            marketIndexes[marketIndexes.length - 1] ?? firstIndex;
+          return [compactAxisPositionKey((firstIndex + lastIndex) / 2), mkt];
+        }),
+      );
+
+      const othersDataMap = compactDataMap.map(item => ({
+        xAxisPrimary: item.x,
+        xAxisSecondary: item.dim,
+        isGap: item.isGap,
+      }));
+
+      const finalNewXAxis = useCompactMarketGroups
+        ? [
+            {
+              show: showXaxis,
+              nameLocation: 'middle',
+              type: 'category',
+              axisLabel: {
+                hideOverlap: true,
+                formatter: formattedValue,
+                rotate: xAxisLabelRotation,
+              },
+              data: primaryXAxisData,
+            },
+            {
+              show: showXaxis,
+              position: 'bottom',
+              offset: 30,
+              type: AxisType.Value,
+              min: -0.5,
+              max: compactDataMap.length - 0.5,
+              interval: 0.5,
+              axisLabel: {
+                hideOverlap: true,
+                formatter: (value: number) =>
+                  formattedValue(
+                    compactMarketCenterMap.get(compactAxisPositionKey(value)) ||
+                      '',
+                  ),
+                rotate: xAxisLabelRotation,
+              },
+              axisLine: {
+                show: false,
+              },
+              axisTick: {
+                show: false,
+              },
+              // TODO: не знаю, как связать поинтер на категории 2-ой оси
+              // скорее всего на типе AxisType.Value не получится нативно
+              axisPointer: {
+                show: false,
+              },
+            },
+          ]
+        : newXAxis;
+
+      const unsortedSeries = formSeriesData(compactDataMap, serNames);
+
+      const getSeriesNumericValues = (serie: { data: any[][] }) =>
+        serie.data
+          .map(record => record[1])
+          .filter((value): value is number => typeof value === 'number');
 
       const seriesOrder = () => {
         // console.log('series order', sortSeriesType);
@@ -1103,7 +1235,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: Math.max(...s.data.map(d => d[1])),
+              value: Math.max(...getSeriesNumericValues(s), 0),
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1112,7 +1244,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: Math.min(...s.data.map(d => d[1])),
+              value: Math.min(...getSeriesNumericValues(s), 0),
             }))
             .sort((a, b) => b.value - a.value)
             .map(s => s.name);
@@ -1121,7 +1253,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: s.data.reduce((pv, cv) => pv + cv[1], 0),
+              value: getSeriesNumericValues(s).reduce((pv, cv) => pv + cv, 0),
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1130,7 +1262,9 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: s.data.reduce((pv, cv) => pv + cv[1], 0) / s.data.length,
+              value:
+                getSeriesNumericValues(s).reduce((pv, cv) => pv + cv, 0) /
+                (getSeriesNumericValues(s).length || 1),
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1192,21 +1326,48 @@ export default function transformProps(
 
         return {
           series: percentedSeries,
-          xAxis: newXAxis,
-          dataMap: rawDataInfo,
+          xAxis: finalNewXAxis,
+          dataMap: compactDataMap,
+          othersDataMap,
         };
       }
 
       return {
         series: newSeries,
-        xAxis: newXAxis,
-        dataMap: rawDataInfo,
+        xAxis: finalNewXAxis,
+        dataMap: compactDataMap,
+        othersDataMap,
       };
     }
-    return { series, xAxis, dataMap: undefined };
+
+    return { series, xAxis, dataMap: undefined, othersDataMap: undefined };
   };
 
-  const { xAxis: newXaxis, series: newSeries, dataMap } = formSeries(series);
+  const {
+    xAxis: newXaxis,
+    series: newSeries,
+    dataMap,
+    othersDataMap,
+  } = formSeries(series);
+
+  const dynamicAxisBounds: DynamicAxisBoundsSpec | undefined =
+    dynamicYAxisMax &&
+    !showPercent &&
+    yAxisMax === undefined &&
+    stack !== StackControlsValue.Stream
+      ? {
+          axisKey: isHorizontal ? 'xAxis' : 'yAxis',
+          valueIndex: isHorizontal ? 0 : 1,
+          // useGroup series are hardcoded stack: 'one', so they are always stacked
+          stacked: Boolean(stack) || Boolean(useGroup),
+          applyMax: true,
+          labelHeadroom:
+            Boolean(showValue) &&
+            !labelsHidden &&
+            resolvedStackedValueLabelsMode !== 'segments',
+          tickStep: valueAxisTickStep,
+        }
+      : undefined;
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
@@ -1216,6 +1377,7 @@ export default function transformProps(
     },
     xAxis: newXaxis,
     yAxis,
+    __dynamicAxisBounds: dynamicAxisBounds,
     tooltip: {
       ...getDefaultTooltip(refs),
       show: !inContextMenu,
@@ -1241,25 +1403,25 @@ export default function transformProps(
             isHorizontal,
           );
 
+        const xAxisDataItem: any = dataMap?.[+xValue];
+        if (useCompactMarketGroups && xAxisDataItem?.isGap) return '';
+
         Object.keys(forecastValues).forEach(key => {
           const value = forecastValues[key];
           if (value.observation === 0 && stack) {
             return;
           }
-          const tooltipFormatter = getNumberFormatter(tooltipValueFormat);
           // if there are no dimensions, key is a verbose name of a metric,
           // otherwise it is a comma separated string where the first part is metric name
           const formatterKey =
             groupBy.length === 0 ? inverted[key] : labelMap[key]?.[0];
           const content = formatForecastTooltipSeries({
             ...value,
-            seriesName: getXAxisCategoryFormatter(true, chartLevel)(key),
-            formatter: tooltipValueFormat
-              ? tooltipFormatter
-              : forcePercentFormatter
-                ? percentFormatter
-                : getCustomFormatter(customFormatters, metrics, formatterKey) ??
-                  defaultFormatter,
+            seriesName: seriesNameFormatter(key),
+            formatter: forcePercentFormatter
+              ? percentFormatter
+              : getCustomFormatter(customFormatters, metrics, formatterKey) ??
+                defaultFormatter,
           });
           const contentStyle =
             key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
@@ -1278,10 +1440,10 @@ export default function transformProps(
               ? `${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(dataMap?.[+xValue]?.dim)} ${getXAxisCategoryFormatter(
+                )?.(xAxisDataItem?.dim)} ${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(dataMap?.[+xValue]?.x)}`
+                )?.(xAxisDataItem?.x)}`
               : tooltipFormatter(xValue)
           }`,
         );
@@ -1304,7 +1466,7 @@ export default function transformProps(
         : // .reverse()
           (legendData as string[]),
       formatter: value => {
-        const val = getXAxisCategoryFormatter(true, chartLevel)(value);
+        const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },
@@ -1346,9 +1508,12 @@ export default function transformProps(
   const onFocusedSeries = (seriesName: string | null) => {
     focusedSeries = seriesName;
   };
-
   return {
-    echartOptions: applyCustomSettings(echartOptions, formData, chartProps),
+    echartOptions: applyCustomSettings(
+      echartOptions,
+      { ...formData, othersDataMap },
+      chartProps,
+    ),
     emitCrossFilters,
     formData,
     groupby: groupBy,
