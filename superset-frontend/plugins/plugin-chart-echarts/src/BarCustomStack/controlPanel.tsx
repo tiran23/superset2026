@@ -491,6 +491,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        // компакт настройка в виде чекбокса и ВСЕ!
         [
           {
             name: 'compactMarketGroups',
@@ -511,6 +512,24 @@ const config: ControlPanelConfig = {
                   controls?.orientation?.value === OrientationType.Vertical
                 );
               },
+            },
+          },
+        ],
+        // числовые значения гэпа в процентах для compactMarketGroups
+        [
+          {
+            name: 'compactMarketGroupsGapPct',
+            config: {
+              type: 'TextControl',
+              label: t('Value of gap in %'),
+              renderTrigger: true,
+              isInt: true,
+              default: DEFAULT_FORM_DATA.compactMarketGroupsGapPct,
+              description: t(
+                'Value of group gap in % for compacting within groups',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.compactMarketGroups?.value),
             },
           },
         ],
@@ -624,12 +643,12 @@ const config: ControlPanelConfig = {
       ],
     },
     sections.factsSettingsControls,
-    sections.factLimitsCustomBarSection,
-    {
-      label: t('Others'),
-      expanded: true,
-      controlSetRows: othersSection,
-    },
+    // sections.factLimitsCustomBarSection,
+    // {
+    //   label: t('Others'),
+    //   expanded: true,
+    //   controlSetRows: othersSection,
+    // },
   ],
   formDataOverrides: formData => ({
     ...formData,

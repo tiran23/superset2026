@@ -116,7 +116,11 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
-import { GroupedXAxisItem } from './types';
+import {
+  compactMarketGroupsFormSeriesBuilder,
+  getCompactGridIndex,
+  getCompactTooltipContext,
+} from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
 
@@ -220,6 +224,7 @@ export default function transformProps(
     zoomable,
     stackByDimension,
     compactMarketGroups,
+    compactMarketGroupsGapPct,
     showPercent,
     dynamicYAxisMax,
     stackDimension,
@@ -649,16 +654,6 @@ export default function transformProps(
     ),
   };
 
-  const useGroup =
-    stackByDimension &&
-    stackDimension &&
-    chartProps.rawFormData.groupby &&
-    [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
-
-  // флаг мкт компактинга
-  const useCompactMarketGroups =
-    compactMarketGroups && useGroup && !isHorizontal;
-
   let yAxis: any = {
     show: showYaxis,
     ...defaultYAxis,
@@ -683,15 +678,6 @@ export default function transformProps(
     name: yAxisTitle,
     nameGap: convertInteger(yAxisTitleMargin),
     nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
-    // TODO: не знаю, для обоих режимов будем пока отключать axis Line и Tick
-    ...(useCompactMarketGroups && {
-      axisLine: {
-        show: false,
-      },
-      axisTick: {
-        show: false,
-      },
-    }),
   };
 
   if (isHorizontal) {
@@ -699,12 +685,20 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
+  const useGroup =
+    stackByDimension &&
+    stackDimension &&
+    chartProps.rawFormData.groupby &&
+    [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
+
+  const useCompactMarketGroups =
+    compactMarketGroups && useGroup && !isHorizontal;
+
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
     rawDataInfo: {
       x: string;
       dim: string;
-      isGap?: boolean;
     }[],
     serNames: any[],
   ) => {
@@ -737,7 +731,6 @@ export default function transformProps(
         },
         stack: 'one',
         data: rawDataInfo.map((info, order) => {
-          if (info.isGap) return [order, undefined];
           let dataRecord = {};
 
           if (substituteColumn) {
@@ -831,10 +824,7 @@ export default function transformProps(
               data: seriesItem.data.reduce<
                 { name: string; coord: (string | number)[]; value: number }[]
               >((acc, record, dataIndex) => {
-                if (
-                  rawDataInfo[dataIndex]?.isGap ||
-                  seriesIndex !== topSeriesIndexByDataIndex[dataIndex]
-                ) {
+                if (seriesIndex !== topSeriesIndexByDataIndex[dataIndex]) {
                   return acc;
                 }
                 const totalValue = totalsByDataIndex[dataIndex];
@@ -1101,6 +1091,12 @@ export default function transformProps(
 
       const newSeriesDim = xAxisOrder;
 
+      const othersDataMap = newSeriesDim
+        .map((el, ind) =>
+          xAxisLabels.map(x => ({ xAxisPrimary: x, xAxisSecondary: el })),
+        )
+        .flat();
+
       const newXAxis = [
         {
           show: showXaxis,
@@ -1138,95 +1134,7 @@ export default function transformProps(
         .map(s => xAxisLabels.map(x => ({ x, dim: s })))
         .flat();
 
-      const compactDataMap: GroupedXAxisItem[] = useCompactMarketGroups
-        ? newSeriesDim
-            .map((mkt, mktIdx) => {
-              const groupItems = xAxisLabels.map(prod => ({
-                x: prod,
-                dim: mkt,
-              }));
-              return mktIdx === newSeriesDim.length - 1
-                ? groupItems
-                : [...groupItems, { x: '', dim: mkt, isGap: true }];
-            })
-            .flat()
-        : rawDataInfo;
-
-      // [x1, x2, x3]
-      const primaryXAxisData = compactDataMap.map(item => item.x);
-
-      const compactAxisPositionKey = (value: number) => value.toFixed(6);
-
-      const compactMarketCenterMap = new Map(
-        newSeriesDim.map(mkt => {
-          const marketIndexes = compactDataMap
-            .map((item, index) => ({ item, index }))
-            .filter(({ item }) => item.dim === mkt && !item.isGap)
-            .map(({ index }) => index);
-          const firstIndex = marketIndexes[0] ?? 0;
-          const lastIndex =
-            marketIndexes[marketIndexes.length - 1] ?? firstIndex;
-          return [compactAxisPositionKey((firstIndex + lastIndex) / 2), mkt];
-        }),
-      );
-
-      const othersDataMap = compactDataMap.map(item => ({
-        xAxisPrimary: item.x,
-        xAxisSecondary: item.dim,
-        isGap: item.isGap,
-      }));
-
-      const finalNewXAxis = useCompactMarketGroups
-        ? [
-            {
-              show: showXaxis,
-              nameLocation: 'middle',
-              type: 'category',
-              axisLabel: {
-                hideOverlap: true,
-                formatter: formattedValue,
-                rotate: xAxisLabelRotation,
-              },
-              data: primaryXAxisData,
-            },
-            {
-              show: showXaxis,
-              position: 'bottom',
-              offset: 30,
-              type: AxisType.Value,
-              min: -0.5,
-              max: compactDataMap.length - 0.5,
-              interval: 0.5,
-              axisLabel: {
-                hideOverlap: true,
-                formatter: (value: number) =>
-                  formattedValue(
-                    compactMarketCenterMap.get(compactAxisPositionKey(value)) ||
-                      '',
-                  ),
-                rotate: xAxisLabelRotation,
-              },
-              axisLine: {
-                show: false,
-              },
-              axisTick: {
-                show: false,
-              },
-              // TODO: не знаю, как связать поинтер на категории 2-ой оси
-              // скорее всего на типе AxisType.Value не получится нативно
-              axisPointer: {
-                show: false,
-              },
-            },
-          ]
-        : newXAxis;
-
-      const unsortedSeries = formSeriesData(compactDataMap, serNames);
-
-      const getSeriesNumericValues = (serie: { data: any[][] }) =>
-        serie.data
-          .map(record => record[1])
-          .filter((value): value is number => typeof value === 'number');
+      const unsortedSeries = formSeriesData(rawDataInfo, serNames);
 
       const seriesOrder = () => {
         // console.log('series order', sortSeriesType);
@@ -1235,7 +1143,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: Math.max(...getSeriesNumericValues(s), 0),
+              value: Math.max(...s.data.map(d => d[1])),
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1244,7 +1152,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: Math.min(...getSeriesNumericValues(s), 0),
+              value: Math.min(...s.data.map(d => d[1])),
             }))
             .sort((a, b) => b.value - a.value)
             .map(s => s.name);
@@ -1253,7 +1161,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value: getSeriesNumericValues(s).reduce((pv, cv) => pv + cv, 0),
+              value: s.data.reduce((pv, cv) => pv + cv[1], 0),
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1262,9 +1170,7 @@ export default function transformProps(
           return unsortedSeries
             .map(s => ({
               name: s.name,
-              value:
-                getSeriesNumericValues(s).reduce((pv, cv) => pv + cv, 0) /
-                (getSeriesNumericValues(s).length || 1),
+              value: s.data.reduce((pv, cv) => pv + cv[1], 0) / s.data.length,
             }))
             .sort((a, b) => a.value - b.value)
             .map(s => s.name);
@@ -1296,6 +1202,39 @@ export default function transformProps(
       // console.log('final series order', seriesOrders);
 
       const sortedColorScale = getIsolatedColorScale(colorScheme as string);
+
+      // билдер formSeries при компактинге
+      // UPD: вынес, дабы не захламлять и так большой файл
+      if (useCompactMarketGroups)
+        return compactMarketGroupsFormSeriesBuilder({
+          dimensions: newSeriesDim,
+          groupGapPct: compactMarketGroupsGapPct,
+          rawDataInfo,
+          unsortedSeries,
+          yAxisMax,
+          yAxisMin,
+          xAxisLabels,
+          formSeriesData,
+          stackSeparator: rightSideRemoveSeaprator,
+          seriesOrders,
+          seriesNames: serNames,
+          colorScale: sortedColorScale,
+          showXaxis,
+          formatValue: formattedValue,
+          xAxisLabelRotation,
+          showPercent,
+          baseYAxis: yAxis,
+          showYaxis,
+          minorTicks,
+          getYAxisFormatter,
+          metrics,
+          forcePercentFormatter,
+          customFormatters,
+          defaultFormatter,
+          yAxisFormat,
+          yAxisTitle,
+        });
+
       const newSeries = unsortedSeries
         .map(s => ({ ...s, order: seriesOrders.indexOf(s.name) }))
         .sort((a, b) => a.order - b.order)
@@ -1326,16 +1265,16 @@ export default function transformProps(
 
         return {
           series: percentedSeries,
-          xAxis: finalNewXAxis,
-          dataMap: compactDataMap,
+          xAxis: newXAxis,
+          dataMap: rawDataInfo,
           othersDataMap,
         };
       }
 
       return {
         series: newSeries,
-        xAxis: finalNewXAxis,
-        dataMap: compactDataMap,
+        xAxis: newXAxis,
+        dataMap: rawDataInfo,
         othersDataMap,
       };
     }
@@ -1346,9 +1285,13 @@ export default function transformProps(
   const {
     xAxis: newXaxis,
     series: newSeries,
+    yAxis: newYAxis,
+    grid: newGrid,
+    graphic: newGraphic,
     dataMap,
     othersDataMap,
-  } = formSeries(series);
+    newSeriesDim,
+  } = formSeries(series) as any;
 
   const dynamicAxisBounds: DynamicAxisBoundsSpec | undefined =
     dynamicYAxisMax &&
@@ -1371,12 +1314,15 @@ export default function transformProps(
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
-    grid: {
-      ...defaultGrid,
-      ...padding,
-    },
+    grid: useCompactMarketGroups
+      ? newGrid
+      : {
+          ...defaultGrid,
+          ...padding,
+        },
     xAxis: newXaxis,
-    yAxis,
+    yAxis: useCompactMarketGroups ? newYAxis : yAxis,
+    graphic: newGraphic,
     __dynamicAxisBounds: dynamicAxisBounds,
     tooltip: {
       ...getDefaultTooltip(refs),
@@ -1384,27 +1330,61 @@ export default function transformProps(
       trigger: richTooltip ? 'axis' : 'item',
       formatter: (params: any) => {
         const [xIndex, yIndex] = isHorizontal ? [1, 0] : [0, 1];
-        const xValue: number = richTooltip
-          ? params[0].value[xIndex]
-          : params.value[xIndex];
-        const forecastValue: any[] = richTooltip ? params : [params];
+        // валид тултипы для варианта при компактинге при режиме значений в процентах
+        const rawTooltipParams: any[] = richTooltip ? params : [params];
+        const validTooltipParams = useCompactMarketGroups
+          ? rawTooltipParams.filter(param => {
+              const value = param?.value ?? param?.data;
+              return Array.isArray(value) && Number.isFinite(value[yIndex]);
+            })
+          : rawTooltipParams;
+        const tooltipParam = validTooltipParams[0] ?? rawTooltipParams[0];
+        if (!tooltipParam) return '';
+        const compactTooltipGridIndex = useCompactMarketGroups
+          ? getCompactGridIndex(tooltipParam, newSeries)
+          : undefined;
+        const xValue: number = tooltipParam.value[xIndex];
+        const forecastValue: any[] = useCompactMarketGroups
+          ? validTooltipParams.filter(
+              param =>
+                getCompactGridIndex(param, newSeries) ===
+                compactTooltipGridIndex,
+            )
+          : rawTooltipParams;
+
+        if (!forecastValue.length) return '';
 
         if (richTooltip && tooltipSortByMetric) {
-          forecastValue.sort((a, b) => b.data[yIndex] - a.data[yIndex]);
+          forecastValue.sort(
+            (a, b) => (b.data?.[yIndex] ?? 0) - (a.data?.[yIndex] ?? 0),
+          );
         }
 
         const rows: string[] = [];
         const forecastValues: Record<string, ForecastValue> =
           extractForecastValuesFromTooltipParams(
             forecastValue.map(v => ({
-              ...v,
+              ...getCompactTooltipContext(
+                v,
+                useCompactMarketGroups,
+                newSeriesDim,
+                newSeries,
+              ),
               seriesId: v.seriesName || v.seriesName,
             })),
             isHorizontal,
           );
 
-        const xAxisDataItem: any = dataMap?.[+xValue];
-        if (useCompactMarketGroups && xAxisDataItem?.isGap) return '';
+        const compactTitleContext = useCompactMarketGroups
+          ? {
+              dim: newSeriesDim?.[getCompactGridIndex(tooltipParam, newSeries)],
+              x: tooltipParam.name,
+            }
+          : undefined;
+
+        const xAxisDataItem: any = useCompactMarketGroups
+          ? compactTitleContext
+          : dataMap?.[+xValue];
 
         Object.keys(forecastValues).forEach(key => {
           const value = forecastValues[key];
@@ -1461,21 +1441,33 @@ export default function transformProps(
         legendState,
       ),
       padding: [5, 0, 0, 0],
-      data: useGroup
-        ? newSeries?.map(s => s.name)
-        : // .reverse()
-          (legendData as string[]),
-      formatter: value => {
+      // в режиме компактинга выпадает в X markets раз больше сериэсев
+      // поэтому спредим множеством (избежав повторы)
+      data: useCompactMarketGroups
+        ? Array.from(
+            new Set(
+              (newSeries ?? [])
+                .map((s: any) => s.name)
+                .filter((name: any): name is string => Boolean(name)),
+            ),
+          )
+        : useGroup
+          ? newSeries?.map((s: any) => s.name)
+          : // .reverse()
+            (legendData as string[]),
+      formatter: (value: string) => {
         const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },
     series: substituteColumn
       ? newSeries
-          ?.filter(s => s.name !== substituteColumn)
-          .map(s => ({
+          ?.filter((s: any) => s.name !== substituteColumn)
+          .map((s: any) => ({
             ...s,
-            data: s.data.map((r, i) => (isHorizontal ? [r[0], i] : [i, r[1]])),
+            data: s.data.map((r: any[], i: number) =>
+              isHorizontal ? [r[0], i] : [i, r[1]],
+            ),
           }))
       : newSeries,
     toolbox: {
