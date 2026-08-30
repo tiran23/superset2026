@@ -377,17 +377,25 @@ export const applyCustomSettings = (
       othersData,
       thresholdLimit,
     ).map((series: any) => {
-      const { position } = series.label ?? {};
-      const isInside =
-        typeof position === 'string' && position.includes('inside');
+      // теперь проверяем не только метки, но и внутри каждого бара метки (eugene)
+      // (можно забирать данные с первого объекта с меткой он у всех будет одинаковый)
+      const { position: labelPosition } = series.label ?? {};
+      const { position: dataLabelPosition } = series.data?.[0].label ?? {};
+
+      const isInsideByLabel =
+        typeof labelPosition === 'string' && labelPosition.includes('inside');
+      const isInsideByDataLabel =
+        typeof dataLabelPosition === 'string' &&
+        dataLabelPosition.includes('inside');
+
       const barColor = series.itemStyle?.color;
 
       let labelColor = series.label?.color;
 
       // исправлен порядок присвоения цвета для лейбла, для выходящих за пределы диаграммы лейблов
-      if (series.label && !isInside) {
+      if (series.label && (!isInsideByLabel || !isInsideByDataLabel)) {
         labelColor = DEFAULT_COLOR;
-      } else if (series.type === 'bar' && typeof barColor === 'string') {
+      } else {
         labelColor = getEchartLabelColor(barColor, DEFAULT_COLOR);
       }
 
