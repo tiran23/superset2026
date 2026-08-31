@@ -21,7 +21,7 @@ import {
   sections,
 } from '@superset-ui/chart-controls';
 import { t } from '@superset-ui/core';
-import { LegendMode, LegendOrientation, LegendType } from '../types';
+import { LegendOrientation, LegendType } from '../types';
 import {
   OrientationType,
   EchartsTimeseriesSeriesType,
@@ -41,7 +41,9 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   legendMargin: null,
   legendOrientation: LegendOrientation.Top,
   legendType: LegendType.Scroll,
-  showLegend: LegendMode.Shown,
+  // LegendFormData.showLegend — boolean; enum LegendMode в ../types не существует,
+  // обращение к нему роняло весь бандл на старте (TypeError при вычислении модуля)
+  showLegend: true,
   // ...DEFAULT_TITLE_FORM_DATA, // TODO: figure out why these break things for stories (e.g. Bubble Chart)
   // here are the contents of DEFAULT_TITLE_FORM_DATA:
   xAxisTitle: '',
