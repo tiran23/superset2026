@@ -24,11 +24,16 @@ import { AntdButton } from 'src/components';
 import Icons from 'src/components/Icons';
 import { TextArea } from 'src/components/Input';
 import { EmptyStateSmall } from 'src/components/EmptyState';
-import { addWarningToast } from 'src/components/MessageToasts/actions';
+import {
+  addSuccessToast,
+  addWarningToast,
+} from 'src/components/MessageToasts/actions';
+import copyTextToClipboard from 'src/utils/copy';
 import { MAIN_HEADER_HEIGHT } from 'src/dashboard/constants';
 import { RootState, AiChatMessage } from 'src/dashboard/types';
 import {
   sendChatMessageStream,
+  stopAiChatStream,
   toggleAiChat,
   clearAiChat,
 } from 'src/dashboard/actions/aiChat';
@@ -43,6 +48,22 @@ const STARTER_PROMPTS = [
   'Top 5 by profit',
   'Where did revenue drop?',
 ];
+
+// человеческие подписи шагов «мышления»: имя MCP-инструмента ни о чём не говорит
+const TOOL_LABELS: Record<string, string> = {
+  get_dashboard: t('Reading dashboard structure'),
+  get_chart_data: t('Reading chart data'),
+  list_datasets: t('Browsing datasets'),
+  get_dataset: t('Reading dataset details'),
+  list_dashboards: t('Browsing dashboards'),
+  query_dataset: t('Querying dataset'),
+};
+
+// текст ответа без markdown-ссылок на графики — то, что ожидаешь получить,
+// вставляя ответ в письмо или заметку
+function toPlainText(content: string): string {
+  return (content || '').replace(/\[([^\]]+)\]\(#chart-[^)]*\)/g, '$1');
+}
 
 // Панель встроена в сетку дашборда (3-я колонка DashboardWrapper) и раздвигает
 // контент, а не перекрывает его. Ширину колонки задаёт Redux (aiChat.width),
@@ -131,6 +152,16 @@ const HeaderActions = styled.div`
   gap: ${({ theme }) => theme.gridUnit}px;
 `;
 
+// Обёртка ленты: даёт точку отсчёта для плавающей кнопки «вниз» (сама лента
+// прокручивается, поэтому кнопка не может лежать внутри неё).
+const MessagesWrap = styled.div`
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+`;
+
 const Messages = styled.div`
   ${({ theme }) => css`
     flex: 1 1 auto;
@@ -152,6 +183,10 @@ const MessageGroup = styled.div<{ messageRole: AiChatMessage['role'] }>`
     max-width: 88%;
     align-self: ${messageRole === 'user' ? 'flex-end' : 'flex-start'};
     align-items: ${messageRole === 'user' ? 'flex-end' : 'flex-start'};
+
+    &:hover .ai-chat-message-actions {
+      opacity: 1;
+    }
   `}
 `;
 
@@ -170,7 +205,9 @@ const Bubble = styled.div<{ messageRole: AiChatMessage['role'] }>`
     padding: ${theme.gridUnit * 2}px ${theme.gridUnit * 3}px;
     border-radius: ${theme.borderRadius}px;
     line-height: 1.5;
-    white-space: pre-wrap;
+    /* переносы пользовательского ввода сохраняем как есть; ответ ассистента —
+       markdown, там pre-wrap дублировал бы отступы блоков */
+    white-space: ${messageRole === 'user' ? 'pre-wrap' : 'normal'};
     word-break: break-word;
     color: ${theme.colors.grayscale.dark1};
     background-color: ${messageRole === 'user'
@@ -217,6 +254,24 @@ const MarkdownBody = styled.div`
       &:hover {
         text-decoration: underline;
       }
+    }
+    table {
+      border-collapse: collapse;
+      margin: ${theme.gridUnit}px 0;
+    }
+    th,
+    td {
+      border: 1px solid ${theme.colors.grayscale.light2};
+      padding: ${theme.gridUnit / 2}px ${theme.gridUnit}px;
+      font-size: ${theme.typography.sizes.s}px;
+    }
+    code {
+      background: ${theme.colors.grayscale.light3};
+      padding: 0 ${theme.gridUnit / 2}px;
+      border-radius: 2px;
+    }
+    pre {
+      overflow-x: auto;
     }
   `}
 `;
@@ -279,6 +334,83 @@ const Dot = styled.span<{ active?: boolean }>`
         animation: ${pulse} 1.2s ease-in-out infinite;
       }
     `}
+  `}
+`;
+
+// Заголовок-раскрывашка «мышления» у завершённого ответа: по умолчанию трейс
+// свёрнут, чтобы готовый ответ читался, а не тонул в служебных шагах.
+const TraceToggle = styled.button`
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.gridUnit}px;
+    margin-bottom: ${theme.gridUnit}px;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    font-size: ${theme.typography.sizes.s}px;
+    color: ${theme.colors.grayscale.base};
+
+    &:hover {
+      color: ${theme.colors.grayscale.dark1};
+    }
+  `}
+`;
+
+// Ошибка живёт в самом пузыре: текст + повтор рядом, без ловли исчезающего тоста.
+const ErrorNote = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: ${theme.gridUnit * 2}px;
+    padding: ${theme.gridUnit}px ${theme.gridUnit * 2}px;
+    border-radius: ${theme.borderRadius}px;
+    background-color: ${theme.colors.error.light2};
+    color: ${theme.colors.error.dark1};
+    font-size: ${theme.typography.sizes.s}px;
+  `}
+`;
+
+// Ряд действий под готовым ответом (копирование): проявляется по наведению
+// на сообщение, чтобы не шуметь в спокойном состоянии.
+const MessageActions = styled.div`
+  ${({ theme }) => css`
+    display: flex;
+    gap: ${theme.gridUnit}px;
+    margin-top: ${theme.gridUnit / 2}px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+
+    &:focus-within {
+      opacity: 1;
+    }
+  `}
+`;
+
+// «К последнему ответу»: появляется, когда пользователь ушёл вверх по истории.
+const ScrollToBottom = styled.button`
+  ${({ theme }) => css`
+    position: absolute;
+    right: ${theme.gridUnit * 4}px;
+    bottom: ${theme.gridUnit * 2}px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: ${theme.gridUnit * 8}px;
+    height: ${theme.gridUnit * 8}px;
+    border-radius: 50%;
+    border: 1px solid ${theme.colors.grayscale.light2};
+    background-color: ${theme.colors.grayscale.light5};
+    color: ${theme.colors.grayscale.dark1};
+    cursor: pointer;
+    box-shadow: 0 2px 6px ${theme.colors.grayscale.light2};
+
+    &:hover {
+      background-color: ${theme.colors.grayscale.light4};
+    }
   `}
 `;
 
@@ -375,13 +507,35 @@ export default function AiChatPanel() {
     (state: RootState) => state.dashboardLayout?.present,
   );
   const [draft, setDraft] = useState('');
+  // индексы сообщений, у которых трейс «мышления» раскрыт вручную
+  const [openTraces, setOpenTraces] = useState<Record<number, boolean>>({});
   const messagesRef = useRef<HTMLDivElement>(null);
   const handleResizeStart = useChatPanelResize();
+  // «прилипание» к низу: пока пользователь у последнего сообщения, новые токены
+  // догоняют его сами; стоит уйти вверх по истории — прокрутка его не дёргает
+  const stickToBottom = useRef(true);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
-  // авто-скролл вниз при новых сообщениях/токенах
+  const handleMessagesScroll = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    stickToBottom.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    setShowScrollDown(!stickToBottom.current);
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stickToBottom.current = true;
+    setShowScrollDown(false);
+  }, []);
+
   useEffect(() => {
-    if (messagesRef.current) {
-      messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
+    const el = messagesRef.current;
+    if (el && stickToBottom.current) {
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages, loading]);
 
@@ -391,6 +545,19 @@ export default function AiChatPanel() {
     setDraft('');
     dispatch(sendChatMessageStream(text));
   }, [draft, loading, dispatch]);
+
+  const handleCopy = useCallback(
+    (content: string) => {
+      copyTextToClipboard(() => Promise.resolve(toPlainText(content))).then(() =>
+        dispatch(addSuccessToast(t('Copied to clipboard'))),
+      );
+    },
+    [dispatch],
+  );
+
+  const toggleTrace = useCallback((idx: number) => {
+    setOpenTraces(prev => ({ ...prev, [idx]: !prev[idx] }));
+  }, []);
 
   // отправка по клику на подсказку-таблетку (стартовую или follow-up)
   const handleSuggestion = useCallback(
@@ -487,8 +654,10 @@ export default function AiChatPanel() {
             </HeaderActions>
           </Header>
 
+          <MessagesWrap>
           <Messages
             ref={messagesRef}
+            onScroll={handleMessagesScroll}
             role="log"
             aria-live="polite"
             aria-busy={loading}
@@ -529,13 +698,30 @@ export default function AiChatPanel() {
                     {m.role === 'user' ? t('You') : t('AI assistant')}
                   </Sender>
                   <Bubble messageRole={m.role}>
-                  {steps.length > 0 && (
+                  {/* во время стрима трейс развёрнут (это и есть обратная связь),
+                      у готового ответа — свёрнут под заголовок */}
+                  {steps.length > 0 && !m.streaming && (
+                    <TraceToggle
+                      type="button"
+                      onClick={() => toggleTrace(idx)}
+                      aria-expanded={!!openTraces[idx]}
+                      data-test="ai-chat-thinking-toggle"
+                    >
+                      {openTraces[idx] ? (
+                        <Icons.CaretUp iconSize="s" />
+                      ) : (
+                        <Icons.CaretDown iconSize="s" />
+                      )}
+                      {`${t('How I got this answer')} (${steps.length})`}
+                    </TraceToggle>
+                  )}
+                  {steps.length > 0 && (m.streaming || openTraces[idx]) && (
                     <ThinkingTrace data-test="ai-chat-thinking">
                       {steps.map((stepItem, i) => {
                         const isActive = !!m.streaming && i === steps.length - 1;
                         const label =
                           stepItem.kind === 'tool'
-                            ? `${t('data request')}: ${stepItem.name}`
+                            ? TOOL_LABELS[stepItem.name || ''] || stepItem.name
                             : stepItem.label || stepItem.stage;
                         return (
                           // eslint-disable-next-line react/no-array-index-key
@@ -555,6 +741,22 @@ export default function AiChatPanel() {
                     m.content
                   )}
                   {m.streaming && <Cursor aria-hidden />}
+                  {m.error && (
+                    <ErrorNote data-test="ai-chat-error">
+                      <Icons.ErrorSolidSmall iconSize="m" />
+                      <span>{t('Failed to get an answer')}</span>
+                      <Button
+                        buttonStyle="secondary"
+                        buttonSize="xsmall"
+                        onClick={() =>
+                          dispatch(sendChatMessageStream(m.retryText || ''))
+                        }
+                        data-test="ai-chat-retry"
+                      >
+                        {t('Retry')}
+                      </Button>
+                    </ErrorNote>
+                  )}
                   {/* графики теперь кликабельны ПО МЕСТУ в тексте (inline),
                       поэтому в сноски выносим только дашборды/датасеты */}
                   {dashRefs.length > 0 && (
@@ -573,6 +775,18 @@ export default function AiChatPanel() {
                     </References>
                   )}
                   </Bubble>
+                  {m.role === 'assistant' && !m.streaming && !!m.content && (
+                    <MessageActions className="ai-chat-message-actions">
+                      <AntdButton
+                        type="text"
+                        size="small"
+                        icon={<Icons.Copy iconSize="s" />}
+                        onClick={() => handleCopy(m.content)}
+                        aria-label={t('Copy answer')}
+                        data-test="ai-chat-copy"
+                      />
+                    </MessageActions>
+                  )}
                 </MessageGroup>
               );
             })}
@@ -613,6 +827,17 @@ export default function AiChatPanel() {
               );
             })()}
           </Messages>
+          {showScrollDown && (
+            <ScrollToBottom
+              type="button"
+              onClick={scrollToBottom}
+              aria-label={t('Scroll to the latest message')}
+              data-test="ai-chat-scroll-down"
+            >
+              <Icons.CaretDown iconSize="m" />
+            </ScrollToBottom>
+          )}
+          </MessagesWrap>
 
           <Composer>
             <TextArea
@@ -627,16 +852,26 @@ export default function AiChatPanel() {
             />
             <ComposerActions>
               <Hint>{t('Enter to send · Shift+Enter for a new line')}</Hint>
-              <Button
-                buttonStyle="primary"
-                buttonSize="small"
-                onClick={handleSend}
-                loading={loading}
-                disabled={loading || !draft.trim()}
-                data-test="ai-chat-send"
-              >
-                {t('Send')}
-              </Button>
+              {loading ? (
+                <Button
+                  buttonStyle="danger"
+                  buttonSize="small"
+                  onClick={() => dispatch(stopAiChatStream())}
+                  data-test="ai-chat-stop"
+                >
+                  {t('Stop')}
+                </Button>
+              ) : (
+                <Button
+                  buttonStyle="primary"
+                  buttonSize="small"
+                  onClick={handleSend}
+                  disabled={!draft.trim()}
+                  data-test="ai-chat-send"
+                >
+                  {t('Send')}
+                </Button>
+              )}
             </ComposerActions>
           </Composer>
       </Chrome>

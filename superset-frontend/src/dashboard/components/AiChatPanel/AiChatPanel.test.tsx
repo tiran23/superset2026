@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { render, screen } from 'spec/helpers/testing-library';
+import { fireEvent, render, screen } from 'spec/helpers/testing-library';
 import AiChatPanel from 'src/dashboard/components/AiChatPanel';
 import aiChat from 'src/dashboard/reducers/aiChat';
 
@@ -113,5 +113,63 @@ describe('AiChatPanel', () => {
     expect(
       screen.getAllByText(/^(AI assistant|AI-ассистент)$/).length,
     ).toBeGreaterThanOrEqual(1);
+  });
+
+  it('swaps Send for Stop while a request is in flight', () => {
+    renderPanel({ open: true, loading: true, messages: [], width: 400 });
+    expect(screen.getByTestId('ai-chat-stop')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-send')).not.toBeInTheDocument();
+  });
+
+  it('renders an inline error with a retry button', () => {
+    renderPanel({
+      open: true,
+      loading: false,
+      width: 400,
+      messages: [
+        { role: 'user', content: 'где прибыль' },
+        { role: 'assistant', content: '', error: true, retryText: 'где прибыль' },
+      ],
+    });
+    expect(screen.getByTestId('ai-chat-error')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-chat-retry')).toBeInTheDocument();
+  });
+
+  it('offers copy on a finished answer but not on a streaming one', () => {
+    renderPanel({
+      open: true,
+      loading: false,
+      width: 400,
+      messages: [{ role: 'assistant', content: 'готовый ответ' }],
+    });
+    expect(screen.getByTestId('ai-chat-copy')).toBeInTheDocument();
+
+    renderPanel({
+      open: true,
+      loading: true,
+      width: 400,
+      messages: [{ role: 'assistant', content: 'ещё пишу', streaming: true }],
+    });
+    expect(screen.getAllByTestId('ai-chat-copy')).toHaveLength(1);
+  });
+
+  it('collapses the thinking trace on a finished answer and expands it on click', () => {
+    renderPanel({
+      open: true,
+      loading: false,
+      width: 400,
+      messages: [
+        {
+          role: 'assistant',
+          content: 'ответ',
+          thinking: [{ kind: 'tool', name: 'get_chart_data' }],
+        },
+      ],
+    });
+    expect(screen.queryByTestId('ai-chat-thinking')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-chat-thinking-toggle'));
+    expect(screen.getByTestId('ai-chat-thinking')).toBeInTheDocument();
+    // подпись шага — человеческая, а не имя MCP-инструмента
+    expect(screen.queryByText('get_chart_data')).not.toBeInTheDocument();
   });
 });

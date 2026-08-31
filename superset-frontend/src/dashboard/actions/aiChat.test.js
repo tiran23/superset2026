@@ -28,6 +28,8 @@ describe('aiChat async actions', () => {
   const mockState = {
     aiChat: { open: true, loading: false, messages: [], width: 400 },
     dashboardInfo: { id: 42 },
+    charts: {},
+    sliceEntities: { slices: {} },
   };
 
   function setup(stateOverrides) {

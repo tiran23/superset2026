@@ -1,5 +1,5 @@
 import { SupersetClient, t } from '@superset-ui/core';
-import { addDangerToast } from 'src/components/MessageToasts/actions';
+import getAiChartsData from '../util/getAiChartsData';
 
 export const TOGGLE_AI_CHAT = 'TOGGLE_AI_CHAT';
 export const SET_AI_CHAT_WIDTH = 'SET_AI_CHAT_WIDTH';
@@ -13,11 +13,20 @@ export const ADD_AI_CHAT_TOOL = 'ADD_AI_CHAT_TOOL';
 export const APPEND_AI_CHAT_TOKEN = 'APPEND_AI_CHAT_TOKEN';
 export const FINISH_AI_CHAT_STREAM = 'FINISH_AI_CHAT_STREAM';
 export const ABORT_AI_CHAT_STREAM = 'ABORT_AI_CHAT_STREAM';
+// ошибка ответа показывается в самом пузыре (с кнопкой повтора), а не тостом
+export const FAIL_AI_CHAT = 'FAIL_AI_CHAT';
 // восстановление сохранённого диалога (per-dashboard) после перезагрузки
 export const RESTORE_AI_CHAT = 'RESTORE_AI_CHAT';
 
 // сколько последних ходов диалога отправляем как контекст
 const HISTORY_DEPTH = 6;
+
+// активный WS текущего запроса — чтобы Stop мог его закрыть
+let activeSocket = null;
+// поколение запроса: Stop и каждая новая отправка его инкрементят, ответ
+// устаревшего поколения игнорируется (иначе незавершённый REST-фолбэк допишет
+// ответ уже ПОСЛЕ нажатия Stop)
+let requestGeneration = 0;
 
 export function restoreAiChat(payload) {
   return { type: RESTORE_AI_CHAT, payload };
@@ -78,6 +87,34 @@ export function abortAiChatStream() {
   return { type: ABORT_AI_CHAT_STREAM };
 }
 
+export function failAiChat(question) {
+  return { type: FAIL_AI_CHAT, question };
+}
+
+/**
+ * Останавливает генерацию: закрывает сокет, фиксирует уже набранный текст и
+ * гасит loading. Поздний ответ прежнего запроса будет проигнорирован.
+ */
+export function stopAiChatStream() {
+  return (dispatch, getState) => {
+    requestGeneration += 1;
+    if (activeSocket) {
+      try {
+        activeSocket.close();
+      } catch (e) {} // сокет мог уже закрыться
+      activeSocket = null;
+    }
+    const { messages } = getState().aiChat;
+    const last = messages[messages.length - 1];
+    if (last && last.streaming) {
+      // фиксируем набранный контент; на REST-пути заглушки нет — там
+      // finishAiChatStream мутировал бы сообщение ПОЛЬЗОВАТЕЛЯ, поэтому guard
+      dispatch(finishAiChatStream({}));
+    }
+    dispatch(setAiChatLoading(false));
+  };
+}
+
 // история = предыдущие завершённые ходы (без текущего вопроса и стрим-заглушки)
 function buildHistory(aiChat) {
   return aiChat.messages
@@ -87,12 +124,23 @@ function buildHistory(aiChat) {
 }
 
 // общий REST-запрос ответа (используется и напрямую, и как фолбэк стриминга)
-function postChat(dispatch, { message, dashboardId, history, insights }) {
+function postChat(
+  dispatch,
+  { message, dashboardId, history, insights, chartsData },
+  gen,
+) {
   return SupersetClient.post({
     endpoint: '/api/v1/ai_insights/chat',
-    jsonPayload: { message, dashboard_id: dashboardId, history, insights },
+    jsonPayload: {
+      message,
+      dashboard_id: dashboardId,
+      history,
+      insights,
+      charts_data: chartsData,
+    },
   })
     .then(({ json }) => {
+      if (gen !== requestGeneration) return;
       const result = json?.result || {};
       dispatch(
         addAiChatMessage({
@@ -106,8 +154,8 @@ function postChat(dispatch, { message, dashboardId, history, insights }) {
       dispatch(setAiChatLoading(false));
     })
     .catch(() => {
-      dispatch(setAiChatLoading(false));
-      dispatch(addDangerToast(t('Failed to get AI answer')));
+      if (gen !== requestGeneration) return;
+      dispatch(failAiChat(message));
     });
 }
 
@@ -126,14 +174,22 @@ export function sendChatMessage(text) {
     }
     const history = buildHistory(aiChat);
     const insights = buildInsights(getState);
+    const { charts, sliceEntities } = getState();
+    const chartsData = getAiChartsData(charts, sliceEntities?.slices || {});
+    const gen = ++requestGeneration;
     dispatch(addAiChatMessage({ role: 'user', content: trimmed, ts: Date.now() }));
     dispatch(setAiChatLoading(true));
-    return postChat(dispatch, {
-      message: trimmed,
-      dashboardId: dashboardInfo.id,
-      history,
-      insights,
-    });
+    return postChat(
+      dispatch,
+      {
+        message: trimmed,
+        dashboardId: dashboardInfo.id,
+        history,
+        insights,
+        chartsData,
+      },
+      gen,
+    );
   };
 }
 
@@ -142,7 +198,7 @@ export function sendChatMessage(text) {
 function streamOverWs(
   dispatch,
   { ticket, ws_url: wsUrl },
-  { message, history, insights },
+  { message, history, insights, chartsData },
 ) {
   return new Promise((resolve, reject) => {
     let socket;
@@ -153,10 +209,13 @@ function streamOverWs(
       reject(err);
       return;
     }
+    activeSocket = socket;
     dispatch(startAiChatStream());
 
     socket.onopen = () =>
-      socket.send(JSON.stringify({ message, history, insights }));
+      socket.send(
+        JSON.stringify({ message, history, insights, charts_data: chartsData }),
+      );
     socket.onmessage = event => {
       let data;
       try {
@@ -176,15 +235,15 @@ function streamOverWs(
           break;
         case 'final':
           finished = true;
+          activeSocket = null;
           dispatch(finishAiChatStream(data));
           socket.close();
           resolve();
           break;
         case 'error':
           finished = true;
-          dispatch(finishAiChatStream({ reply: '' }));
-          dispatch(setAiChatLoading(false));
-          dispatch(addDangerToast(t('Failed to get AI answer')));
+          activeSocket = null;
+          dispatch(failAiChat(message));
           socket.close();
           resolve();
           break;
@@ -194,11 +253,13 @@ function streamOverWs(
     };
     socket.onerror = () => {
       if (!finished) {
+        activeSocket = null;
         socket.close();
         reject(new Error('ws error'));
       }
     };
     socket.onclose = () => {
+      activeSocket = null;
       if (!finished) {
         reject(new Error('ws closed'));
       }
@@ -223,17 +284,30 @@ export function sendChatMessageStream(text) {
     }
     const history = buildHistory(aiChat);
     const insights = buildInsights(getState);
+    const { charts, sliceEntities } = getState();
+    const chartsData = getAiChartsData(charts, sliceEntities?.slices || {});
+    const gen = ++requestGeneration;
     dispatch(addAiChatMessage({ role: 'user', content: trimmed, ts: Date.now() }));
     dispatch(setAiChatLoading(true));
 
     const restFallback = () => {
+      // Stop (или новая отправка) сменил поколение — закрытие сокета не должно
+      // поднимать фолбэк и дописывать ответ на уже остановленный запрос
+      if (gen !== requestGeneration) {
+        return Promise.resolve();
+      }
       dispatch(abortAiChatStream());
-      return postChat(dispatch, {
-        message: trimmed,
-        dashboardId: dashboardInfo.id,
-        history,
-        insights,
-      });
+      return postChat(
+        dispatch,
+        {
+          message: trimmed,
+          dashboardId: dashboardInfo.id,
+          history,
+          insights,
+          chartsData,
+        },
+        gen,
+      );
     };
 
     return SupersetClient.post({
@@ -249,6 +323,7 @@ export function sendChatMessageStream(text) {
           message: trimmed,
           history,
           insights,
+          chartsData,
         }).catch(restFallback);
       })
       .catch(restFallback);

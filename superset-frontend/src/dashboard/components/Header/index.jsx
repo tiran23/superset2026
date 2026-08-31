@@ -658,7 +658,20 @@ class Header extends React.PureComponent {
                       css={editButtonStyle}
                       aria-label={t('Explain charts with AI')}
                     >
-                      {this.props.aiInsightsVisible ? t('Hide AI') : t('AI')}
+                      {/* во время стриминга кнопка сама показывает прогресс:
+                          «сколько графиков уже объяснено» вместо немого спиннера */}
+                      <span aria-live="polite">
+                        {this.props.aiInsightsLoading &&
+                        this.props.aiInsightsTotal > 0
+                          ? t(
+                              'AI %s/%s',
+                              this.props.aiInsightsDone,
+                              this.props.aiInsightsTotal,
+                            )
+                          : this.props.aiInsightsVisible
+                            ? t('Hide AI')
+                            : t('AI')}
+                      </span>
                     </Button>
                   )}
                   {isFeatureEnabled(FeatureFlag.AiInsights) && (

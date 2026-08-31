@@ -29,6 +29,7 @@ import {
   appendAiChatToken,
   finishAiChatStream,
   abortAiChatStream,
+  failAiChat,
 } from '../actions/aiChat';
 
 describe('aiChat reducer', () => {
@@ -135,5 +136,26 @@ describe('aiChat reducer — стриминг', () => {
     const aborted = aiChatReducer(s, abortAiChatStream());
     expect(aborted.messages).toHaveLength(1);
     expect(aborted.messages[0].role).toBe('user');
+  });
+
+  it('FAIL_AI_CHAT помечает стрим-сообщение ошибкой и хранит текст для повтора', () => {
+    let s = aiChatReducer(base, startAiChatStream());
+    s = aiChatReducer(s, appendAiChatToken('частич'));
+    s = aiChatReducer(s, failAiChat('где прибыль'));
+    const last = s.messages[s.messages.length - 1];
+    expect(last.error).toBe(true);
+    expect(last.retryText).toBe('где прибыль');
+    expect(last.streaming).toBe(false);
+    expect(s.loading).toBe(false);
+  });
+
+  it('FAIL_AI_CHAT на REST-пути добавляет отдельное сообщение с ошибкой', () => {
+    const s = aiChatReducer({ ...base, loading: true }, failAiChat('где прибыль'));
+    expect(s.messages).toHaveLength(2);
+    const last = s.messages[1];
+    expect(last.role).toBe('assistant');
+    expect(last.error).toBe(true);
+    expect(last.retryText).toBe('где прибыль');
+    expect(s.loading).toBe(false);
   });
 });

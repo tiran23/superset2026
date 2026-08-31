@@ -10,6 +10,7 @@ import {
   APPEND_AI_CHAT_TOKEN,
   FINISH_AI_CHAT_STREAM,
   ABORT_AI_CHAT_STREAM,
+  FAIL_AI_CHAT,
   RESTORE_AI_CHAT,
 } from '../actions/aiChat';
 
@@ -109,6 +110,39 @@ export default function aiChatReducer(state = initialState, action) {
         return { ...state, messages: state.messages.slice(0, -1) };
       }
       return state;
+
+    case FAIL_AI_CHAT: {
+      // ошибка живёт в пузыре ассистента: там же кнопка повтора с исходным
+      // вопросом, поэтому её не приходится перенабирать
+      const failed = {
+        error: true,
+        retryText: action.question,
+        streaming: false,
+      };
+      const last = state.messages[state.messages.length - 1];
+      if (last && last.streaming) {
+        return {
+          ...state,
+          loading: false,
+          messages: updateLast(state.messages, m => ({ ...m, ...failed })),
+        };
+      }
+      return {
+        ...state,
+        loading: false,
+        messages: [
+          ...state.messages,
+          {
+            role: 'assistant',
+            content: '',
+            references: [],
+            thinking: [],
+            ts: Date.now(),
+            ...failed,
+          },
+        ],
+      };
+    }
 
     case CLEAR_AI_CHAT:
       // сохраняем открытость панели и выбранную ширину

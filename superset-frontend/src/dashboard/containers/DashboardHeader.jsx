@@ -104,6 +104,8 @@ function mapStateToProps({
     reports,
     aiInsightsLoading: !!aiInsights?.loading,
     aiInsightsVisible: !!aiInsights?.visible,
+    aiInsightsTotal: aiInsights?.total || 0,
+    aiInsightsDone: aiInsights?.done || 0,
     chatOpen: !!aiChat?.open,
   };
 }
