@@ -119,6 +119,19 @@ def _annotate_if_empty(data: dict) -> dict:
     return data
 
 
+def _mark_saved_coverage(data: dict) -> dict:
+    """Помечает данные как прочитанные из сохранённой конфигурации графика.
+
+    Канал сервера не знает про native-фильтры дашборда, поэтому цифры могут не
+    совпасть с экраном пользователя — ответ обязан это оговаривать."""
+    if isinstance(data, dict):
+        data["coverage_note"] = (
+            "Данные получены из сохранённой конфигурации графика БЕЗ учёта текущих "
+            "фильтров дашборда пользователя."
+        )
+    return data
+
+
 def _charts_for_dashboard(dashboard_id: int) -> list[dict]:
     """Список графиков дашборда ``{id, slice_name, viz_type}``."""
     data = _get(f"/api/v1/dashboard/{dashboard_id}/charts")
@@ -182,6 +195,72 @@ def _viz_dims(fd: dict) -> list:
     return dims
 
 
+# Разрезы, которые конкретные viz-типы держат вне groupby/columns
+# (см. ai-insight-v2/03-chart-coverage-matrix.md).
+_VIZ_EXTRA_DIM_KEYS: dict[str, tuple[str, ...]] = {
+    "graph_chart": ("source", "target"),
+    "pivot_table_v2": ("groupbyRows", "groupbyColumns"),
+    "custom_pivot_table": ("groupbyRows", "groupbyColumns"),
+    "tree_chart": ("id", "parent", "name"),
+}
+# Меры, которые viz-тип держит вне metrics/metric (adhoc-метрики).
+_VIZ_EXTRA_METRIC_KEYS: dict[str, tuple[str, ...]] = {
+    "bubble": ("x", "y", "size"),
+    "bubble-custom": ("x", "y", "size"),
+}
+
+
+def _collect_keys(fd: dict, keys: tuple) -> list:
+    out: list = []
+    for key in keys:
+        val = fd.get(key)
+        if isinstance(val, (str, dict)) and val:
+            out.append(val)
+        elif isinstance(val, list):
+            out.extend(v for v in val if v)
+    return out
+
+
+def _time_axis_column(fd: dict):
+    """Колонка оси времени: x_axis (echarts) или granularity_sqla (legacy).
+
+    Возвращает BASE_AXIS-колонку с timeGrain (тот же формат, что строит
+    buildQuery плагинов), adhoc-словарь как есть, либо None."""
+    col = fd.get("x_axis") or fd.get("granularity_sqla")
+    if not col:
+        return None
+    if isinstance(col, dict):
+        return col
+    grain = fd.get("time_grain_sqla")
+    if grain:
+        return {
+            "columnType": "BASE_AXIS",
+            "sqlExpression": col,
+            "label": col,
+            "expressionType": "SQL",
+            "timeGrain": grain,
+        }
+    return col
+
+
+def _simple_filters(fd: dict) -> list:
+    """SIMPLE-фильтры WHERE из form_data → формат /chart/data. SQL-фильтры
+    (expressionType=SQL) намеренно пропускаются."""
+    out = []
+    for f in fd.get("adhoc_filters") or []:
+        if (
+            isinstance(f, dict)
+            and f.get("expressionType") == "SIMPLE"
+            and f.get("clause") == "WHERE"
+            and f.get("subject")
+        ):
+            out.append(
+                {"col": f["subject"], "op": f.get("operator"),
+                 "val": f.get("comparator")}
+            )
+    return out
+
+
 def _query_context_from_form_data(chart: dict) -> dict | None:
     """Строит query_context из настроек графика (form_data), если он не сохранён.
 
@@ -209,6 +288,7 @@ def _query_context_from_form_data(chart: dict) -> dict | None:
                 ds_type = stype or ds_type
     if not ds_id:
         return None
+    viz = fd.get("viz_type") or ""
     dimensions = (
         fd.get("groupby")
         or fd.get("columns")
@@ -216,7 +296,19 @@ def _query_context_from_form_data(chart: dict) -> dict | None:
         or _viz_dims(fd)
         or []
     )
+    dimensions = list(dimensions) + _collect_keys(fd, _VIZ_EXTRA_DIM_KEYS.get(viz, ()))
+    time_col = _time_axis_column(fd)
+    if time_col is not None:
+        # дедуп и по самому объекту, и по имени колонки: строка "ds" в groupby
+        # не должна дублировать BASE_AXIS-колонку с sqlExpression="ds"
+        time_expr = (
+            time_col.get("sqlExpression") if isinstance(time_col, dict) else time_col
+        )
+        dimensions = [time_col] + [
+            d for d in dimensions if d != time_col and d != time_expr
+        ]
     metrics = fd.get("metrics") or ([fd["metric"]] if fd.get("metric") else [])
+    metrics = list(metrics) + _collect_keys(fd, _VIZ_EXTRA_METRIC_KEYS.get(viz, ()))
     if not dimensions and not metrics:
         return None
     row_limit = min(int(fd.get("row_limit") or MAX_DATA_ROWS), MAX_DATA_ROWS)
@@ -230,9 +322,30 @@ def _query_context_from_form_data(chart: dict) -> dict | None:
         if isinstance(metrics[0], str):
             order_desc = bool(fd.get("order_desc", True))
             query["orderby"] = [[metrics[0], not order_desc]]
+    if fd.get("time_range"):
+        query["time_range"] = fd["time_range"]
+    filters = _simple_filters(fd)
+    if filters:
+        query["filters"] = filters
+    queries = [query]
+    # вторая query mixed_timeseries (metrics_b/groupby_b)
+    metrics_b = fd.get("metrics_b") or []
+    if metrics_b:
+        query_b = dict(query)
+        query_b["metrics"] = metrics_b
+        cols_b = list(fd.get("groupby_b") or [])
+        if time_col is not None:
+            cols_b = [time_col] + cols_b
+        query_b["columns"] = cols_b
+        query_b["orderby"] = (
+            [[metrics_b[0], not bool(fd.get("order_desc", True))]]
+            if isinstance(metrics_b[0], str)
+            else []
+        )
+        queries.append(query_b)
     return {
         "datasource": {"id": ds_id, "type": ds_type},
-        "queries": [query],
+        "queries": queries,
         "result_format": "json",
         "result_type": "full",
     }
@@ -309,12 +422,17 @@ def get_chart_data(
         query_context = None
     if query_context:
         logger.info("get_chart_data(%s): сохранённый query_context", chart_id)
-        return _annotate_if_empty(_run_query_context(query_context))
+        return _mark_saved_coverage(_annotate_if_empty(_run_query_context(query_context)))
 
     # 2) строим query_context из form_data (чтобы всё равно вернуть реальные цифры)
     built = _query_context_from_form_data(chart)
     if built:
-        cols = [c for c in (built["queries"][0].get("columns") or []) if isinstance(c, str)]
+        cols = []
+        for c in built["queries"][0].get("columns") or []:
+            if isinstance(c, str):
+                cols.append(c)
+            elif isinstance(c, dict) and isinstance(c.get("sqlExpression"), str):
+                cols.append(c["sqlExpression"])
         real = _dataset_column_names(built["datasource"]["id"])
         # разрезы графика, не зарегистрированные как колонки датасета: Superset отклонит
         # запрос ("Columns missing"), да ещё уронит async-задачу — не стреляем впустую
@@ -333,7 +451,7 @@ def get_chart_data(
                 built["queries"][0].get("metrics"),
             )
             try:
-                return _annotate_if_empty(_run_query_context(built))
+                return _mark_saved_coverage(_annotate_if_empty(_run_query_context(built)))
             except Exception as ex:  # noqa: BLE001
                 # не вышло — логируем и отдаём описание ниже (видимый сигнал в логах)
                 logger.warning(

@@ -223,3 +223,119 @@ def test_get_chart_data_empty_query_result_flags_no_data(monkeypatch):
     out = mcp_server.get_chart_data(189)
     assert out["no_data"] is True
     assert "НЕ придумывай" in out["note"]
+
+
+# --- декларативный билдер: ось времени и viz-специфичные ключи -------------
+
+import json  # noqa: E402 — блок фикстур viz-типов ниже
+
+import mcp_server as m  # noqa: E402
+
+
+def _fd(**kw):
+    base = {"datasource": "20__table", "viz_type": "table"}
+    base.update(kw)
+    return base
+
+
+def _chart(fd):
+    return {"params": json.dumps(fd), "datasource_id": 20, "datasource_type": "table"}
+
+
+def test_builder_legacy_line_gets_time_axis():
+    fd = _fd(viz_type="line", granularity_sqla="date", time_grain_sqla="P1M",
+             metrics=["sum__profit"], groupby=[])
+    qc = m._query_context_from_form_data(_chart(fd))
+    cols = qc["queries"][0]["columns"]
+    assert any(
+        isinstance(c, dict) and c.get("columnType") == "BASE_AXIS"
+        and c.get("sqlExpression") == "date" and c.get("timeGrain") == "P1M"
+        for c in cols
+    )
+
+
+def test_builder_echarts_x_axis():
+    fd = _fd(viz_type="echarts_timeseries_line", x_axis="ds", time_grain_sqla="P1W",
+             metrics=["count"], groupby=["country"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    cols = qc["queries"][0]["columns"]
+    assert "country" in cols
+    assert any(isinstance(c, dict) and c.get("sqlExpression") == "ds" for c in cols)
+
+
+def test_builder_pivot_uses_rows_and_columns():
+    fd = _fd(viz_type="pivot_table_v2", groupbyRows=["region"],
+             groupbyColumns=["year"], metrics=["count"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert set(qc["queries"][0]["columns"]) >= {"region", "year"}
+
+
+def test_builder_custom_pivot_same_keys():
+    fd = _fd(viz_type="custom_pivot_table", groupbyRows=["fact"],
+             groupbyColumns=["period"], metrics=["val"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert set(qc["queries"][0]["columns"]) >= {"fact", "period"}
+
+
+def test_builder_graph_source_target():
+    fd = _fd(viz_type="graph_chart", source="src", target="dst", metric="cnt")
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert set(qc["queries"][0]["columns"]) >= {"src", "dst"}
+
+
+def test_builder_bubble_measures():
+    fd = _fd(viz_type="bubble", entity="country", series="region",
+             x={"label": "x_m"}, y={"label": "y_m"}, size={"label": "s_m"})
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert len(qc["queries"][0]["metrics"]) == 3
+    assert "country" in qc["queries"][0]["columns"]
+
+
+def test_builder_mixed_second_query():
+    fd = _fd(viz_type="mixed_timeseries", x_axis="ds", metrics=["m1"], groupby=["g1"],
+             metrics_b=["m2"], groupby_b=["g2"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert len(qc["queries"]) == 2
+    assert "g2" in qc["queries"][1]["columns"]
+
+
+def test_builder_bar_custom_stack_time_axis():
+    fd = _fd(viz_type="bar-custom-stack", x_axis="period", time_grain_sqla="P1W",
+             metrics=["value"], groupby=["market"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert "market" in qc["queries"][0]["columns"]
+    assert any(isinstance(c, dict) and c.get("sqlExpression") == "period"
+               for c in qc["queries"][0]["columns"])
+
+
+def test_builder_time_range_and_simple_filters_pass_through():
+    fd = _fd(viz_type="table", groupby=["name"], metrics=["count"],
+             time_range="Last year",
+             adhoc_filters=[{"expressionType": "SIMPLE", "clause": "WHERE",
+                             "subject": "state", "operator": "==",
+                             "comparator": "CA"}])
+    qc = m._query_context_from_form_data(_chart(fd))
+    q = qc["queries"][0]
+    assert q["time_range"] == "Last year"
+    assert q["filters"] == [{"col": "state", "op": "==", "val": "CA"}]
+
+
+def test_get_chart_data_marks_saved_coverage(monkeypatch):
+    # ответ по сохранённой конфигурации обязан оговаривать, что фильтры не учтены
+    chart = {
+        "params": '{"datasource": "20__table", "groupby": ["country_name"], '
+        '"metrics": ["count"]}'
+    }
+
+    def fake_get(path):
+        if path.startswith("/api/v1/dataset/"):
+            return {"result": {"columns": [{"column_name": "country_name"}]}}
+        return {"result": chart}
+
+    monkeypatch.setattr(m, "_get", fake_get)
+    monkeypatch.setattr(
+        m, "_run_query_context",
+        lambda _qc: {"result": [{"data": [{"country_name": "RU", "count": 3}]}]},
+    )
+    out = m.get_chart_data(46)
+    assert "без учёта" in out["coverage_note"].lower()
