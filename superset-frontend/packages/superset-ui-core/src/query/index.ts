@@ -46,7 +46,7 @@ export { default as makeApi } from './api/v1/makeApi';
 export { ApiLegacy, ApiV1 };
 
 // Utils
-export { externalCodesApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
+export { externalCodesApplier } from './externalCodesApplier';
 
 export { applyCustomSettings, setDefaultColor } from './applyCustomSettings';
 export { computeDynamicYAxisMin } from './customSettingsHelpers';
