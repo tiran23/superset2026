@@ -20431,3 +20431,42 @@ msgstr "Ответ не получен"
 
 msgid "Failed to get AI answer"
 msgstr "Не удалось получить ответ ИИ"
+
+msgid "AI %s/%s"
+msgstr "ИИ %s/%s"
+
+msgid "Failed to get an answer"
+msgstr "Не удалось получить ответ"
+
+msgid "Retry"
+msgstr "Повторить"
+
+msgid "Copied to clipboard"
+msgstr "Скопировано в буфер обмена"
+
+msgid "Copy answer"
+msgstr "Скопировать ответ"
+
+msgid "How I got this answer"
+msgstr "Как я получил этот ответ"
+
+msgid "Scroll to the latest message"
+msgstr "К последнему сообщению"
+
+msgid "Reading dashboard structure"
+msgstr "Читаю структуру дашборда"
+
+msgid "Reading chart data"
+msgstr "Читаю данные графика"
+
+msgid "Browsing datasets"
+msgstr "Смотрю датасеты"
+
+msgid "Reading dataset details"
+msgstr "Читаю описание датасета"
+
+msgid "Browsing dashboards"
+msgstr "Смотрю дашборды"
+
+msgid "Querying dataset"
+msgstr "Запрашиваю датасет"
