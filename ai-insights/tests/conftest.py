@@ -9,6 +9,9 @@ import pytest
 # были видны из подпапки tests/ так же, как раньше из корня.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# тестовый WS-секрет: app.py при импорте требует непустой секрет вне dev
+os.environ.setdefault("AI_INSIGHTS_WS_SECRET", "test-ws-secret")
+
 from features.chat import _chat_cache  # noqa: E402 — после sys.path
 
 

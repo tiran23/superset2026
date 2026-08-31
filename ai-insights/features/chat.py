@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Optional
 
 from mcp import ClientSession
@@ -16,6 +17,7 @@ import agent
 import core.llm as llm
 import core.retrieval as retrieval
 from core.cache import TTLCache, normalize_question
+from core.frontend_data import ChartsIndex
 from core.prompts import (
     CHAT_PLAN_PROMPT,
     CHAT_SMALLTALK_PROMPT,
@@ -53,8 +55,10 @@ async def _stream_reply(emit, reply: str) -> None:
     """Транслирует готовый ответ кусками (кешированный путь)."""
     if emit is None or not reply:
         return
-    for word in reply.split(" "):
-        await _emit(emit, {"type": "token", "text": word + " "})
+    # режем по границам слов, СОХРАНЯЯ исходные разделители в самом токене —
+    # иначе переносы строк превращались в пробелы и markdown-разметка ломалась
+    for word in re.findall(r"\S+\s*", reply):
+        await _emit(emit, {"type": "token", "text": word})
 
 
 def _history_messages(history: Optional[list]) -> list:
@@ -506,6 +510,7 @@ async def _execute_and_synthesize(
     insights_text: str = "",
     dashboard_overview: Optional[dict] = None,
     prefetched_text: str = "",
+    screen: Optional[ChartsIndex] = None,
 ) -> dict:
     """Выполняет план через MCP-инструменты и синтезирует ответ строго по данным."""
     dashboard_overview = dashboard_overview or {}
@@ -543,10 +548,21 @@ async def _execute_and_synthesize(
         "_no_cache": True,
     }
 
+    async def tool_override(name: str, arguments_json: str):
+        """Данные с экрана вместо похода в MCP: они учитывают фильтры дашборда."""
+        if name != "get_chart_data" or not screen:
+            return None
+        try:
+            args = json.loads(arguments_json or "{}")
+        except json.JSONDecodeError:
+            return None
+        payload = screen.tool_payload(args.get("chart_id"))
+        return json.dumps(payload, ensure_ascii=False) if payload else None
+
     if emit is None:
         content = await agent.run_tool_loop(
             client, llm.chat_model(), session, _fresh_messages(), openai_tools,
-            max_tokens=900,
+            max_tokens=900, tool_override=tool_override,
         )
         if content is None:
             # tool-loop иногда обрывается по застою/лимиту (повторные вызовы) — даём
@@ -554,7 +570,7 @@ async def _execute_and_synthesize(
             logger.info("Чат: пустой tool-loop, повтор перед фолбэком")
             content = await agent.run_tool_loop(
                 client, llm.chat_model(), session, _fresh_messages(), openai_tools,
-                max_tokens=900,
+                max_tokens=900, tool_override=tool_override,
             )
         if content is None:
             logger.warning("Чат: фолбэк — tool-loop без ответа после повтора")
@@ -588,6 +604,7 @@ async def _execute_and_synthesize(
         on_token=on_token,
         on_tool=on_tool,
         max_tokens=900,
+        tool_override=tool_override,
     )
     if content is None and not answer_started["value"]:
         # повтор только если в UI ещё не ушло ни одного токена (иначе склеится
@@ -602,6 +619,7 @@ async def _execute_and_synthesize(
             on_token=on_token,
             on_tool=on_tool,
             max_tokens=900,
+            tool_override=tool_override,
         )
     if content is None:
         logger.warning("Чат: фолбэк — tool-loop без ответа после повтора")
@@ -636,21 +654,54 @@ async def chat_agent(
     history: Optional[list] = None,
     emit=None,
     insights: Optional[list] = None,
+    charts_data: Optional[list] = None,
 ) -> dict:
     """Полный конвейер ответа чата.
 
     ``emit`` — необязательный async-колбэк для трансляции хода «мышления» в WS.
     ``insights`` — готовые AI-объяснения графиков дашборда (с фронта) как контекст.
+    ``charts_data`` — фактические данные графиков с экрана пользователя.
     """
+    t0 = time.monotonic()
+    stage_ms: dict = {}
+
+    def mark(stage: str) -> None:
+        stage_ms[stage] = round((time.monotonic() - t0) * 1000)
+
+    def log_telemetry(intent_value, cached_flag, reply) -> None:
+        """Одна строка метрик на запрос: без текста вопроса и ответа."""
+        logger.info(
+            "chat_telemetry %s",
+            json.dumps(
+                {
+                    "dashboard_id": dashboard_id,
+                    "intent": intent_value,
+                    "cached": cached_flag,
+                    "screen_charts": len(charts_data or []),
+                    "reply_chars": len(reply or ""),
+                    "stage_ms": stage_ms,
+                    "total_ms": round((time.monotonic() - t0) * 1000),
+                    "chat_model": llm.chat_model(),
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    # данные с экрана привязаны к текущим фильтрам, поэтому кеш вопроса мимо них:
+    # иначе на вопрос при фильтрах реплеится старый ответ без их учёта
+    screen = ChartsIndex(charts_data)
     cache_key = normalize_question(message, dashboard_id)
-    cached = _chat_cache.get(cache_key)
+    cached = None if screen else _chat_cache.get(cache_key)
     if cached is not None:
         result = {**cached, "cached": True}
         await _stream_reply(emit, result.get("reply", ""))
+        # ранний возврат до триажа: intent здесь ещё не существует
+        log_telemetry(None, True, result.get("reply", ""))
         return result
 
     client = llm.get_client()
     insights_text = _insights_summary(insights)
+    mark("triage")
     await _emit_stage(emit, "triage")
     triage = await _triage(client, message)
     intent = triage.get("intent") or "data_question"
@@ -668,7 +719,7 @@ async def chat_agent(
         intent = "dashboard_question"
 
     # с историей не кешируем (follow-up), как и при наличии insights (контекст меняется)
-    cacheable = not (history or []) and not insights_text
+    cacheable = not (history or []) and not insights_text and not screen
 
     if intent in ("smalltalk", "out_of_scope"):
         reply = await _smalltalk(
@@ -678,6 +729,7 @@ async def chat_agent(
         result["suggestions"] = await _suggest(client, message, reply, [])
         if cacheable:
             _chat_cache.set(cache_key, result)
+        log_telemetry(intent, False, reply)
         return {**result, "cached": False}
 
     top_candidates: list = []
@@ -688,25 +740,34 @@ async def chat_agent(
             tools = (await session.list_tools()).tools
             openai_tools = agent.tools_to_openai(tools)
 
+            mark("retrieve")
             await _emit_stage(emit, "retrieve")
             candidates = await _gather_candidates(session)
             # обзор текущего дашборда — чтобы «разобраться» с ним и дать ссылки-сноски
             dashboard_overview = await _dashboard_overview(session, dashboard_id)
+            mark("rerank")
             await _emit_stage(emit, "rerank")
             top_candidates = await retrieval.rerank(client, refined_query, candidates, top_k=6)
+            mark("plan")
             await _emit_stage(emit, "plan")
             plan = await _plan(client, refined_query, top_candidates)
+            mark("execute")
             await _emit_stage(emit, "execute")
             # детерминированно тянем данные релевантных графиков текущего дашборда —
             # чтобы ассистент отвечал цифрами, а не «посмотрите на дашборде»
-            prefetched = await _prefetch_chart_data(
-                session, client, refined_query, dashboard_overview.get("charts") or []
+            prefetched = (
+                screen.prompt_block()
+                if screen
+                else await _prefetch_chart_data(
+                    session, client, refined_query,
+                    dashboard_overview.get("charts") or [],
+                )
             )
             result = await _execute_and_synthesize(
                 client, session, openai_tools, message, history,
                 plan, top_candidates, dashboard_id, emit=emit,
                 insights_text=insights_text, dashboard_overview=dashboard_overview,
-                prefetched_text=prefetched,
+                prefetched_text=prefetched, screen=screen,
             )
 
     result["intent"] = intent
@@ -718,4 +779,5 @@ async def chat_agent(
         )
     if cacheable and not no_cache:
         _chat_cache.set(cache_key, result)
+    log_telemetry(intent, False, result.get("reply", ""))
     return {**result, "cached": False}

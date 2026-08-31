@@ -1,4 +1,7 @@
 """Тесты WebSocket-эндпоинта стриминга (app.ws_chat)."""
+import importlib
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -20,7 +23,9 @@ def _drain_until_final(ws):
 def test_ws_chat_streams_events(monkeypatch):
     monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 5})
 
-    async def fake_chat_agent(message, dashboard_id, history, emit=None, insights=None):
+    async def fake_chat_agent(
+        message, dashboard_id, history, emit=None, insights=None, charts_data=None
+    ):
         assert dashboard_id == 5
         await emit({"type": "stage", "stage": "triage", "label": "Анализирую запрос"})
         await emit({"type": "tool", "name": "list_datasets"})
@@ -55,3 +60,63 @@ def test_ws_chat_rejects_empty_message(monkeypatch):
         ws.send_text('{"message": "   "}')
         ev = ws.receive_json()
     assert ev["type"] == "error"
+
+
+def test_ws_explain_streams_explanations(monkeypatch):
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 7})
+
+    async def fake_run(dashboard_id, emit=None):
+        assert dashboard_id == 7
+        await emit({"type": "total", "count": 1})
+        await emit({"type": "explanation", "chart_id": 5, "text": "объяснение"})
+        return {"5": "объяснение"}
+
+    monkeypatch.setattr(app, "run_explain", fake_run)
+    client = TestClient(app.app)
+    with client.websocket_connect("/ws/explain?ticket=ok") as ws:
+        assert ws.receive_json() == {"type": "total", "count": 1}
+        assert ws.receive_json()["type"] == "explanation"
+        final = ws.receive_json()
+        assert final["type"] == "final"
+        assert final["explanations"] == {"5": "объяснение"}
+
+
+def test_ws_explain_rejects_ticket_without_dashboard(monkeypatch):
+    # тикет без did (dashboard_id) для explain бесполезен — соединение закрывается
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": None})
+    client = TestClient(app.app)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/explain?ticket=ok"):
+            pass
+
+
+def _reload_app_with(**env):
+    """Перезагружает app.py с подменённым окружением; env восстанавливается."""
+    saved = {k: os.environ.get(k) for k in env}
+    try:
+        for key, value in env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        importlib.reload(app)
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        # модуль обязан остаться рабочим для остальных тестов
+        importlib.reload(app)
+
+
+def test_app_refuses_default_ws_secret_outside_dev():
+    with pytest.raises(RuntimeError, match="AI_INSIGHTS_WS_SECRET"):
+        _reload_app_with(AI_INSIGHTS_WS_SECRET="", AI_INSIGHTS_ALLOW_DEV_SECRET=None)
+
+
+def test_app_allows_default_ws_secret_in_dev():
+    _reload_app_with(
+        AI_INSIGHTS_WS_SECRET="dev-ai-insights-ws-secret",
+        AI_INSIGHTS_ALLOW_DEV_SECRET="true",
+    )

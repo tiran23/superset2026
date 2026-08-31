@@ -275,6 +275,53 @@ def test_run_tool_loop_breaks_on_repeated_stall(monkeypatch):
     assert client.chat.completions.create.await_count == 3
 
 
+def test_run_tool_loop_override_replaces_tool_call():
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[_tool_completion(), _final_completion("ok")]
+    )
+    session = MagicMock()
+    session.call_tool = AsyncMock()
+    tools = [{"type": "function", "function": {"name": "t"}}]
+    messages = [{"role": "user", "content": "go"}]
+
+    async def override(name, arguments_json):
+        return "подменённый результат"
+
+    content = asyncio.run(
+        agent.run_tool_loop(
+            client, "m", session, messages, tools, tool_override=override
+        )
+    )
+    assert content == "ok"
+    # перехваченный вызов до MCP не доходит
+    assert session.call_tool.await_count == 0
+    assert messages[-1]["content"] == "подменённый результат"
+
+
+def test_run_tool_loop_override_none_falls_through_to_mcp():
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[_tool_completion(), _final_completion("ok")]
+    )
+    session = MagicMock()
+    session.call_tool = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(text="x")])
+    )
+    tools = [{"type": "function", "function": {"name": "t"}}]
+
+    async def override(name, arguments_json):
+        return None
+
+    asyncio.run(
+        agent.run_tool_loop(
+            client, "m", session, [{"role": "user", "content": "go"}], tools,
+            tool_override=override,
+        )
+    )
+    assert session.call_tool.await_count == 1
+
+
 def test_run_tool_loop_passes_max_tokens():
     client = MagicMock()
     client.chat.completions.create = AsyncMock(return_value=_final_completion("{}"))

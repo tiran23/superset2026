@@ -31,14 +31,18 @@ logger = logging.getLogger("ai-insights")
 # (LLM, MCP-подпроцесс, сеть). Должен быть меньше таймаута Superset-прокси (120с).
 PIPELINE_TIMEOUT = float(os.environ.get("AI_PIPELINE_TIMEOUT", "100"))
 
-# Предупреждаем, если WS-секрет пустой или дефолтный: иначе тикеты подделываемы
-# (а MCP ходит под admin → потенциальная утечка данных). В проде секрет обязателен.
+# Пустой или дефолтный WS-секрет делает тикеты подделываемыми (а MCP ходит под
+# admin → утечка данных), поэтому вне dev сервис отказывается стартовать.
 _WS_SECRET = os.environ.get("AI_INSIGHTS_WS_SECRET", "")
+_DEV_SECRET_OK = os.environ.get("AI_INSIGHTS_ALLOW_DEV_SECRET", "").lower() == "true"
 if not _WS_SECRET or _WS_SECRET == "dev-ai-insights-ws-secret":
-    logger.warning(
-        "AI_INSIGHTS_WS_SECRET пустой или дефолтный — задайте надёжный секрет в "
-        "проде, иначе WS-тикеты можно подделать."
-    )
+    if _DEV_SECRET_OK:
+        logger.warning("AI_INSIGHTS_WS_SECRET дефолтный — допустимо только в dev.")
+    else:
+        raise RuntimeError(
+            "AI_INSIGHTS_WS_SECRET не задан или дефолтный. Задайте секрет "
+            "или (только dev) AI_INSIGHTS_ALLOW_DEV_SECRET=true."
+        )
 
 app = FastAPI(title="Superset AI Insights")
 
@@ -58,6 +62,8 @@ class ChatRequest(BaseModel):
     history: list[ChatMessage] = []
     # готовые AI-объяснения графиков текущего дашборда (с фронта) как доп. контекст
     insights: Optional[list] = None
+    # фактические данные графиков открытого дашборда (канал точных цифр с экрана)
+    charts_data: Optional[list] = None
 
 
 @app.get("/health")
@@ -86,7 +92,13 @@ async def chat(req: ChatRequest) -> dict:
     history = [{"role": m.role, "content": m.content} for m in req.history]
     try:
         return await asyncio.wait_for(
-            chat_agent(req.message, req.dashboard_id, history, insights=req.insights),
+            chat_agent(
+                req.message,
+                req.dashboard_id,
+                history,
+                insights=req.insights,
+                charts_data=req.charts_data,
+            ),
             timeout=PIPELINE_TIMEOUT,
         )
     except asyncio.TimeoutError:
@@ -97,6 +109,35 @@ async def chat(req: ChatRequest) -> dict:
             "intent": "timeout",
             "cached": False,
         }
+
+
+@app.websocket("/ws/explain")
+async def ws_explain(websocket: WebSocket) -> None:
+    """Стриминг готовности per-chart объяснений: total -> explanation* -> final."""
+    ticket = websocket.query_params.get("ticket", "")
+    payload = ws_ticket.verify(ticket, os.environ.get("AI_INSIGHTS_WS_SECRET", ""))
+    if payload is None or payload.get("did") is None:
+        await websocket.close(code=WS_1008_POLICY_VIOLATION)
+        return
+    await websocket.accept()
+    try:
+
+        async def emit(event: dict) -> None:
+            await websocket.send_json(event)
+
+        explanations = await asyncio.wait_for(
+            run_explain(payload["did"], emit=emit), timeout=PIPELINE_TIMEOUT
+        )
+        await websocket.send_json({"type": "final", "explanations": explanations})
+        await websocket.close()
+    except WebSocketDisconnect:
+        return
+    except asyncio.TimeoutError:
+        try:
+            await websocket.send_json({"type": "error", "message": "Таймаут"})
+            await websocket.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.websocket("/ws/chat")
@@ -122,6 +163,7 @@ async def ws_chat(websocket: WebSocket) -> None:
         message = (data.get("message") or "").strip()
         history = data.get("history") or []
         insights = data.get("insights") or None
+        charts_data = data.get("charts_data") or None
         dashboard_id = payload.get("did")  # доверяем тикету, а не клиенту
 
         if not message:
@@ -133,7 +175,14 @@ async def ws_chat(websocket: WebSocket) -> None:
             await websocket.send_json(event)
 
         result = await asyncio.wait_for(
-            chat_agent(message, dashboard_id, history, emit=emit, insights=insights),
+            chat_agent(
+                message,
+                dashboard_id,
+                history,
+                emit=emit,
+                insights=insights,
+                charts_data=charts_data,
+            ),
             timeout=PIPELINE_TIMEOUT,
         )
         await websocket.send_json({"type": "final", **result})

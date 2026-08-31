@@ -1,5 +1,7 @@
 """Тесты чат-агента (features/chat.py): помощники, smalltalk и полный data-путь."""
 import asyncio
+import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -578,6 +580,145 @@ def test_chat_agent_data_path_fallback_is_not_cached(monkeypatch):
     assert "Не удалось" in result["reply"]
     assert "_no_cache" not in result
     assert chat._chat_cache.get(chat.normalize_question("вопрос", 1)) is None
+
+
+# --- реплей кешированного ответа ------------------------------------------
+
+
+def test_stream_reply_keeps_newlines():
+    """Реплей кеша обязан отдать ответ дословно: переносы строк — разметка."""
+    got = []
+
+    async def emit(e):
+        got.append(e["text"])
+
+    reply = "строка1\nстрока2 конец"
+    asyncio.run(chat._stream_reply(emit, reply))
+    assert "".join(got) == reply
+
+
+# --- канал А: данные графиков с экрана ------------------------------------
+
+
+_SCREEN_ITEM = {
+    "chart_id": 7,
+    "slice_name": "Итог",
+    "viz_type": "table",
+    "colnames": ["v"],
+    "rows": [{"v": 42}],
+    "total_rows": 1,
+    "truncated": False,
+    "filters_applied": True,
+}
+
+
+def _screen_env(monkeypatch, client):
+    """Моки MCP/rerank для data-пути (каталог + обзор дашборда, без pre-fetch)."""
+    monkeypatch.setattr(llm, "get_client", lambda: client)
+    session = MagicMock()
+    session.initialize = AsyncMock()
+    session.list_tools = AsyncMock(return_value=SimpleNamespace(tools=[]))
+    session.call_tool = AsyncMock(return_value=_tool_result("[]"))
+    monkeypatch.setattr(chat, "stdio_client", lambda params: AsyncCM(("r", "w")))
+    monkeypatch.setattr(chat, "ClientSession", lambda r, w: AsyncCM(session))
+
+    async def _fake_rerank(c, query, candidates, top_k=6):
+        return candidates
+
+    monkeypatch.setattr(chat.retrieval, "rerank", _fake_rerank)
+    return session
+
+
+def test_chat_uses_screen_data_for_prefetch(monkeypatch):
+    """С charts_data pre-fetch не ходит в MCP, а блок данных — с экрана."""
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _completion('{"intent": "dashboard_question", "refined_query": "итог"}'),
+            _completion('{"steps": []}'),
+            _completion('{"suggestions": []}'),
+        ]
+    )
+    _screen_env(monkeypatch, client)
+
+    captured = {}
+
+    async def fake_exec(
+        client_, session, tools, message, history, plan, candidates, dashboard_id, **kw
+    ):
+        captured["prefetched"] = kw.get("prefetched_text", "")
+        captured["screen"] = kw.get("screen")
+        return {"reply": "ok", "references": []}
+
+    monkeypatch.setattr(chat, "_execute_and_synthesize", fake_exec)
+
+    asyncio.run(
+        chat.chat_agent(
+            "сколько всего?", dashboard_id=1, charts_data=[_SCREEN_ITEM]
+        )
+    )
+
+    assert "С ЭКРАНА" in captured["prefetched"]
+    assert "42" in captured["prefetched"]
+    assert bool(captured["screen"]) is True
+
+
+def test_chat_with_screen_data_skips_cache(monkeypatch):
+    """Кеш мимо: ответ на фильтрованный экран нельзя реплеить другому запросу."""
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _completion('{"intent": "dashboard_question", "refined_query": "итог"}'),
+            _completion('{"steps": []}'),
+            _completion('{"suggestions": []}'),
+        ]
+    )
+    _screen_env(monkeypatch, client)
+
+    async def fake_exec(*args, **kw):
+        return {"reply": "ok", "references": []}
+
+    monkeypatch.setattr(chat, "_execute_and_synthesize", fake_exec)
+
+    asyncio.run(
+        chat.chat_agent("сколько всего?", dashboard_id=1, charts_data=[_SCREEN_ITEM])
+    )
+    assert chat._chat_cache.get(chat.normalize_question("сколько всего?", 1)) is None
+
+
+# --- телеметрия конвейера --------------------------------------------------
+
+
+def test_chat_logs_telemetry_line(monkeypatch, caplog):
+    """Одна строка метрик на запрос — без текста вопроса и ответа."""
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _completion('{"intent": "dashboard_question", "refined_query": "итог"}'),
+            _completion('{"steps": []}'),
+            _completion('{"suggestions": []}'),
+        ]
+    )
+    _screen_env(monkeypatch, client)
+
+    async def fake_exec(*args, **kw):
+        return {"reply": "ответ", "references": []}
+
+    monkeypatch.setattr(chat, "_execute_and_synthesize", fake_exec)
+
+    with caplog.at_level(logging.INFO, logger="ai-insights.chat"):
+        asyncio.run(
+            chat.chat_agent("сколько всего?", dashboard_id=1, charts_data=[_SCREEN_ITEM])
+        )
+
+    line = next(m for m in caplog.messages if m.startswith("chat_telemetry "))
+    payload = json.loads(line[len("chat_telemetry ") :])
+    assert payload["intent"] == "dashboard_question"
+    assert payload["screen_charts"] == 1
+    assert payload["reply_chars"] == len("ответ")
+    assert "total_ms" in payload and "triage" in payload["stage_ms"]
+    # пользовательский текст в логи не попадает
+    assert "сколько всего?" not in line and "ответ" not in payload.values()
 
 
 # --- стриминг событий «мышления» (emit) -----------------------------------
