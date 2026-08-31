@@ -74,7 +74,7 @@ describe('AiChatPanel', () => {
     expect(link).toHaveAttribute('href', '/superset/dashboard/profit/');
   });
 
-  it('renders assistant markdown: bold without raw asterisks and inline chart links', () => {
+  it('passes assistant content through the markdown renderer', () => {
     renderPanel({
       open: true,
       loading: false,
@@ -87,14 +87,15 @@ describe('AiChatPanel', () => {
         },
       ],
     });
-    // markdown отрендерен: жирный текст без сырых «**»
-    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
-    expect(screen.getByText('важно').tagName).toBe('STRONG');
-    // ссылка на график — inline, ведёт на якорь #chart-<id> (его перехватывает UI)
-    expect(screen.getByText('Vaccine per Phase')).toHaveAttribute(
-      'href',
-      '#chart-5',
-    );
+    // react-markdown глобально замокан (spec/helpers/shim.tsx) и отдаёт
+    // children как есть, поэтому проверяем не HTML-результат рендера, а что
+    // контент ассистента дошёл до markdown-рендерера нетронутым (включая
+    // inline-ссылку [name](#chart-<id>), которую перехватывает UI).
+    expect(
+      screen.getByText(
+        'Итог **важно** и [Vaccine per Phase](#chart-5) (гистограмма)',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows sender labels: "You" for the user and "AI assistant" for the AI', () => {
