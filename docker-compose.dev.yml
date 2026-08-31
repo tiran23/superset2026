@@ -125,6 +125,8 @@ services:
       SUPERSET_BASE_URL: "http://superset:8088"
       # должен совпадать с секретом Superset выше — иначе тикет не пройдёт проверку
       AI_INSIGHTS_WS_SECRET: "${AI_INSIGHTS_WS_SECRET:-dev-ai-insights-ws-secret}"
+      # разрешает дефолтный секрет: вне dev сервис с ним не стартует
+      AI_INSIGHTS_ALLOW_DEV_SECRET: "true"
     volumes:
       - ./ai-insights:/app
     ports:
