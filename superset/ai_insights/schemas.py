@@ -19,6 +19,17 @@ class ChatInsightItemSchema(Schema):
     text = fields.String(required=False, allow_none=True)
 
 
+class ChartsDataItemSchema(Schema):
+    chart_id = fields.Integer(required=True)
+    slice_name = fields.String(required=False, allow_none=True)
+    viz_type = fields.String(required=False, allow_none=True)
+    colnames = fields.List(fields.String(), required=False)
+    rows = fields.List(fields.Dict(), required=False)
+    total_rows = fields.Integer(required=False, allow_none=True)
+    truncated = fields.Boolean(required=False)
+    filters_applied = fields.Boolean(required=False)
+
+
 class ChatRequestSchema(Schema):
     message = fields.String(
         required=True, validate=validate.Length(min=1, max=4000)
@@ -28,6 +39,11 @@ class ChatRequestSchema(Schema):
     # готовые AI-объяснения графиков дашборда (доп. контекст для чата)
     insights = fields.List(
         fields.Nested(ChatInsightItemSchema), required=False, allow_none=True
+    )
+    # фактические данные графиков открытого дашборда (канал точных цифр:
+    # совпадают с экраном, учитывают фильтры)
+    charts_data = fields.List(
+        fields.Nested(ChartsDataItemSchema), required=False, allow_none=True
     )
 
 

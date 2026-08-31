@@ -14,15 +14,25 @@ MAX_TOOL_ITERATIONS = int(os.environ.get("AI_MAX_TOOL_ITERATIONS", "10"))
 STALL_LIMIT = int(os.environ.get("AI_STALL_LIMIT", "3"))
 
 
-async def _execute_tool_calls(session, calls, seen: dict, on_tool=None):
+async def _execute_tool_calls(session, calls, seen: dict, on_tool=None, override=None):
     """Выполняет список вызовов инструментов с дедупликацией.
 
     Повторный ``(name, args)`` берётся из ``seen`` без обращения к MCP.
+    ``override`` — async-перехватчик ``(name, arguments_json) -> str | None``:
+    вернул строку — она идёт вместо обращения к MCP.
     Возвращает ``(tool_messages, num_new)``: num_new == 0 — застой.
     """
     tool_messages = []
     num_new = 0
     for call_id, name, arguments_json in calls:
+        if override is not None:
+            replaced = await override(name, arguments_json)
+            if replaced is not None:
+                num_new += 1
+                tool_messages.append(
+                    {"role": "tool", "tool_call_id": call_id, "content": replaced}
+                )
+                continue
         signature = f"{name}:{arguments_json}"
         if signature in seen:
             text = seen[signature]
@@ -37,7 +47,8 @@ async def _execute_tool_calls(session, calls, seen: dict, on_tool=None):
 
 
 async def run_tool_loop(
-    client, model, session, messages, openai_tools, *, on_tool=None, max_tokens=None
+    client, model, session, messages, openai_tools, *, on_tool=None, max_tokens=None,
+    tool_override=None,
 ) -> Optional[str]:
     """JSON tool-calling цикл (для /explain и REST /chat).
 
@@ -65,7 +76,9 @@ async def run_tool_loop(
         calls = [
             (c.id, c.function.name, c.function.arguments) for c in message.tool_calls
         ]
-        tool_messages, num_new = await _execute_tool_calls(session, calls, seen, on_tool)
+        tool_messages, num_new = await _execute_tool_calls(
+            session, calls, seen, on_tool, override=tool_override
+        )
         messages.extend(tool_messages)
 
         if num_new == 0:
@@ -83,7 +96,8 @@ async def run_tool_loop(
 
 
 async def run_tool_loop_stream(
-    client, model, session, messages, openai_tools, *, on_token, on_tool=None, max_tokens=None
+    client, model, session, messages, openai_tools, *, on_token, on_tool=None,
+    max_tokens=None, tool_override=None,
 ) -> Optional[str]:
     """Стриминговый tool-calling цикл: токены ответа в реальном времени.
 
@@ -143,7 +157,9 @@ async def run_tool_loop_stream(
             }
         )
         calls = [(s["id"], s["name"], s["args"]) for s in ordered]
-        tool_messages, num_new = await _execute_tool_calls(session, calls, seen, on_tool)
+        tool_messages, num_new = await _execute_tool_calls(
+            session, calls, seen, on_tool, override=tool_override
+        )
         messages.extend(tool_messages)
 
         if num_new == 0:

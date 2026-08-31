@@ -30,6 +30,7 @@ def chat(
     dashboard_id: int | None = None,
     history: list | None = None,
     insights: list | None = None,
+    charts_data: list | None = None,
 ) -> dict:
     """Проксирует запрос чата во внешний сервис AI Insights.
 
@@ -45,6 +46,7 @@ def chat(
             "dashboard_id": dashboard_id,
             "history": history or [],
             "insights": insights or [],
+            "charts_data": charts_data or [],
         },
         timeout=120,
     )
