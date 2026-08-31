@@ -13,7 +13,7 @@ import type {
 export function buildMarketGridLayout(
   markets: string[],
   opts: MarketGridLayoutOptions = {},
-): MarketGridLayoutResult {
+): MarketGridLayoutResult & { backgroundGrid: Record<string, any> } {
   const { groupGapPct, outerLeftPct, outerRightPct, topPx, bottomPx } = {
     ...DEFAULTS,
     ...opts,
@@ -45,7 +45,18 @@ export function buildMarketGridLayout(
     return { market, gridIndex, grid, centerPct, widthPct };
   });
 
-  return { entries, grids: entries.map(e => e.grid) };
+  // бэкраунд сетку передаем здесь
+  const backgroundGrid = {
+    // TODO: пока подобранно магическое число, понять
+    left: `${outerLeftPct + 3}%`,
+    right: `${outerRightPct}%`,
+    top: topPx,
+    // offset = 30 + 34 offset (магия)
+    bottom: 64,
+    show: false,
+  };
+
+  return { entries, grids: entries.map(e => e.grid), backgroundGrid };
 }
 
 // DEPRECATED: старая версия (отказ) так как сложно центровать относительно prod'ов
@@ -142,6 +153,10 @@ export const compactMarketGroupsFormSeriesBuilder = ({
     groupGapPct,
   });
 
+  // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс
+  const allGrids = [...gridLayout.grids, gridLayout.backgroundGrid];
+  const bgGridIndex = allGrids.length - 1;
+
   // стэк режим X * 3 по маркет
   const compactStackedBounds = rawDataInfo.map((_, idx) =>
     unsortedSeries.reduce(
@@ -183,6 +198,7 @@ export const compactMarketGroupsFormSeriesBuilder = ({
   });
 
   // строим сразу две оси на каждый грид (1-ый и 2-ой уровни (маркет))
+  // UPD: нужно добавить тип, ругается axisLabel при использовании backgroundGrid
   const compactXAxis = gridLayout.entries.flatMap(({ market }, gridIndex) => [
     {
       gridIndex,
@@ -214,6 +230,17 @@ export const compactMarketGroupsFormSeriesBuilder = ({
     },
   ]);
 
+  // ДОБАВЛЯЕМ фоновую сквозную ось X
+  compactXAxis.push({
+    gridIndex: bgGridIndex,
+    type: 'category',
+    data: [],
+    show: showXaxis,
+    axisLine: { show: true },
+    axisTick: { show: false },
+    axisLabel: { show: false },
+  });
+
   // !главное используем все по максимуме при gridIndex === 0
   // TODO: возможно нужно будет по логике доделать возможность убрав gridIndex === 0
   const compactYAxis = gridLayout.entries.map((_, gridIndex) => ({
@@ -239,6 +266,19 @@ export const compactMarketGroupsFormSeriesBuilder = ({
     },
     name: gridIndex === 0 ? yAxisTitle : undefined,
   }));
+
+  // ДОБАВЛЯЕМ фоновую сквозную ось Y для единой сетки (split lines)
+  compactYAxis.push({
+    gridIndex: bgGridIndex,
+    type: 'value',
+    min: showPercent ? 0 : sharedYAxisMin,
+    max: showPercent ? 100 : sharedYAxisMax,
+    show: showYaxis,
+    splitLine: { show: true },
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: { show: false },
+  });
 
   // перенес логику показа значения в процентах
   if (showPercent) {
@@ -266,7 +306,7 @@ export const compactMarketGroupsFormSeriesBuilder = ({
       xAxis: compactXAxis,
       series: percentedPerMarketSeries,
       yAxis: compactYAxis,
-      grid: gridLayout.grids,
+      grid: allGrids,
       graphic: undefined,
       dataMap: rawDataInfo,
       othersDataMap: rawDataInfo,
@@ -278,7 +318,7 @@ export const compactMarketGroupsFormSeriesBuilder = ({
     xAxis: compactXAxis,
     series: perMarketSeries,
     yAxis: compactYAxis,
-    grid: gridLayout.grids,
+    grid: allGrids,
     graphic: undefined,
     dataMap: rawDataInfo,
     othersDataMap: rawDataInfo,
