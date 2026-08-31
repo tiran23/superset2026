@@ -16,11 +16,36 @@ from superset.ai_insights.schemas import (
     ExplainResponseSchema,
 )
 from superset.ai_insights.ws_ticket import mint as mint_ws_ticket
+from superset.commands.dashboard.exceptions import (
+    DashboardAccessDeniedError,
+    DashboardNotFoundError,
+)
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
+from superset.daos.dashboard import DashboardDAO
 from superset.extensions import event_logger
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 
 logger = logging.getLogger(__name__)
+
+DASHBOARD_ACCESS_DENIED = "Доступ к дашборду запрещён"
+
+
+def _raise_for_dashboard_access(dashboard_id):
+    """HTTP-статус отказа, если пользователю недоступен дашборд (иначе служебная
+    учётка сервиса читала бы чужие данные по любому id); None — доступ есть.
+
+    ``get_by_id_or_slug`` сам применяет DashboardAccessFilter и вызывает
+    ``raise_for_access()``, то есть закрывает и RBAC-фильтр, и базовую проверку.
+    """
+    if dashboard_id is None:
+        return None
+    try:
+        DashboardDAO.get_by_id_or_slug(str(dashboard_id))
+    except DashboardNotFoundError:
+        return HTTPStatus.NOT_FOUND
+    except DashboardAccessDeniedError:
+        return HTTPStatus.FORBIDDEN
+    return None
 
 
 class AiInsightsRestApi(BaseSupersetApi):
@@ -98,6 +123,9 @@ class AiInsightsRestApi(BaseSupersetApi):
 
         try:
             data = self.request_schema.load(request.json)
+            denied = _raise_for_dashboard_access(data["dashboard_id"])
+            if denied is not None:
+                return self.response(denied, message=DASHBOARD_ACCESS_DENIED)
             explanations = explain_dashboard(data["dashboard_id"])
             result = self.response_schema.dump({"explanations": explanations})
             return self.response(HTTPStatus.OK, result=result)
@@ -168,11 +196,15 @@ class AiInsightsRestApi(BaseSupersetApi):
 
         try:
             data = self.chat_request_schema.load(request.json)
+            denied = _raise_for_dashboard_access(data.get("dashboard_id"))
+            if denied is not None:
+                return self.response(denied, message=DASHBOARD_ACCESS_DENIED)
             answer = chat_service(
                 message=data["message"],
                 dashboard_id=data.get("dashboard_id"),
                 history=data.get("history"),
                 insights=data.get("insights"),
+                charts_data=data.get("charts_data"),
             )
             result = self.chat_response_schema.dump(answer)
             return self.response(HTTPStatus.OK, result=result)
@@ -237,6 +269,9 @@ class AiInsightsRestApi(BaseSupersetApi):
 
         try:
             data = self.ticket_request_schema.load(request.json or {})
+            denied = _raise_for_dashboard_access(data.get("dashboard_id"))
+            if denied is not None:
+                return self.response(denied, message=DASHBOARD_ACCESS_DENIED)
             secret = current_app.config.get("AI_INSIGHTS_WS_SECRET") or ""
             ticket = mint_ws_ticket(
                 secret,
