@@ -32,6 +32,7 @@ import {
 //   DEFAULT_TITLE_FORM_DATA,
 // } from '../constants';
 import { defaultXAxis } from '../defaults';
+import { MarketGridLayoutOptions } from './types';
 
 // @ts-ignore
 export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
@@ -46,8 +47,8 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   xAxisTitle: '',
   xAxisTitleMargin: 0,
   yAxisTitle: '',
-  showXaxis:true,
-  showYaxis:true,
+  showXaxis: true,
+  showYaxis: true,
   yAxisTitleMargin: 0,
   yAxisTitlePosition: 'Top',
   // Now that the weird bug workaround is over, here's the rest...
@@ -90,8 +91,18 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   sort_series_ascending: true,
   stackByDimension: false,
   compactMarketGroups: false,
+  compactMarketGroupsGapPct: 2,
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
   'When using other than adaptive formatting, labels may overlap',
 );
+
+// примерно подобранны дефолты (взял от старого поведения без компактинга)
+export const DEFAULTS: Required<MarketGridLayoutOptions> = {
+  groupGapPct: 2,
+  outerLeftPct: 3,
+  outerRightPct: 2,
+  topPx: 40,
+  bottomPx: 20,
+};

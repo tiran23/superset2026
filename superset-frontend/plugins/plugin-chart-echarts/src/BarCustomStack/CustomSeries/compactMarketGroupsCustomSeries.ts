@@ -1,10 +1,16 @@
+/**
+ * убрал в отдельный модуль (вдруг понадобится)
+ */
+
 import type { CustomSeriesOption, CustomSeriesRenderItem } from 'echarts';
+import { SeriesOption } from 'echarts/types/src/util/types';
 import type {
   IBuildAxisLabelSeriesOptions,
   IBuildCompactSeriesOptions,
   ICompactLayoutOptions,
   ICompactLayoutResult,
-  ICompactPosition,
+  ICompactLayoutPosition,
+  ICompactSeriesAdapterOptions,
   ValueLookup,
 } from './types';
 
@@ -27,7 +33,7 @@ export const buildCompactLayout = (
   const withinGap = (options.withinGap ?? DEFAULT_WITHIN_GAP) * barWidth;
   const groupGap = (options.groupGap ?? DEFAULT_GROUP_GAP) * barWidth;
 
-  const positions: ICompactPosition[] = [];
+  const positions: ICompactLayoutPosition[] = [];
   let x = 0;
 
   mkt.forEach((mkt, mktIdx) => {
@@ -35,19 +41,163 @@ export const buildCompactLayout = (
 
     prod.forEach((prod, prodIdx) => {
       if (prodIdx > 0) x += barWidth + withinGap;
-      positions.push({ mkt, prod, x, isGroupCenter: false });
+      positions.push({
+        layoutIndex: positions.length,
+        mkt,
+        prod,
+        x,
+        mktIdx,
+        prodIdx,
+        isGroupCenter: false,
+      });
     });
 
-    const groupCenterOffset = Math.floor((prod.length - 1) / 2);
-    positions[groupStartIdx + groupCenterOffset].isGroupCenter = true;
+    const groupPositions = positions.slice(groupStartIdx);
+
+    const firstX = groupPositions[0]?.x ?? x;
+    const lastX = groupPositions[groupPositions.length - 1]?.x ?? x;
+    const centerX = (firstX + lastX) / 2;
+
+    const centerPosition = groupPositions.reduce((closest, position) =>
+      Math.abs(position.x - centerX) < Math.abs(closest.x - centerX)
+        ? position
+        : closest,
+    );
+
+    centerPosition.isGroupCenter = true;
 
     if (mktIdx < mkt.length - 1) x += barWidth + groupGap;
   });
 
-  const minX = (positions[0]?.x ?? 0) - barWidth;
-  const maxX = (positions[positions.length - 1]?.x ?? 0) + barWidth;
+  return {
+    positions,
+    minX: (positions[0]?.x ?? 0) - barWidth / 2,
+    maxX: (positions[positions.length - 1]?.x ?? 0) + barWidth / 2,
+  };
+};
 
-  return { positions, minX, maxX };
+export const createCompactBarRenderItem =
+  (options: { barWidth: number }): CustomSeriesRenderItem =>
+  (params, api) => {
+    const x = api.value(0) as number;
+    const y0 = api.value(1) as number;
+    const y1 = api.value(2) as number;
+
+    if (
+      typeof x !== 'number' ||
+      typeof y0 !== 'number' ||
+      typeof y1 !== 'number'
+    )
+      return undefined as any;
+
+    const p0 = api.coord([x, y0]);
+    const p1 = api.coord([x, y1]);
+
+    const width = api.size?.([options.barWidth, 0])?.[0] ?? 0;
+
+    return {
+      type: 'rect',
+      shape: {
+        x: p0[0] - width / 2,
+        y: Math.min(p0[1], p1[1]),
+        width,
+        height: Math.abs(p1[1] - p0[1]),
+      },
+      style: api.style(),
+    };
+  };
+
+export const adaptSeriesToCompactLayout = (
+  sourceSeries: SeriesOption[],
+  layout: ICompactLayoutResult,
+): CustomSeriesOption[] => {
+  const positiveStack = new Array(layout.positions.length).fill(0);
+  const negativeStack = new Array(layout.positions.length).fill(0);
+
+  return sourceSeries.map((source, seriesIndex) => {
+    const data = (source.data ?? []).map((record: any, index) => {
+      const position = layout.positions[index];
+
+      if (!position) return null;
+
+      const value = Array.isArray(record) ? record[1] : undefined;
+
+      if (typeof value !== 'number') return null;
+
+      let y0: number;
+      let y1: number;
+
+      if (value >= 0) {
+        y0 = positiveStack[index];
+        y1 = y0 + value;
+        positiveStack[index] = y1;
+      } else {
+        y0 = negativeStack[index];
+        y1 = y0 + value;
+        negativeStack[index] = y1;
+      }
+
+      return {
+        value: [position.x, y0, y1, value],
+        layoutIndex: index,
+        tooltipValue: value,
+        xAxisPrimary: position.prod,
+        xAxisSecondary: position.mkt,
+      };
+    });
+
+    return {
+      ...source,
+      type: 'custom',
+      coordinateSystem: 'cartesian2d',
+      data,
+      encode: {
+        x: 0,
+        y: [1, 2],
+        tooltip: 3,
+      },
+      renderItem: createCompactBarRenderItem({ barWidth: 1 }),
+      z: 2,
+    } as CustomSeriesOption;
+  });
+};
+
+export const buildCompactGeometrySeries = (
+  sourceSeries: any[],
+  layout: ICompactLayoutResult,
+): any[] => {
+  const positiveStack = new Array(layout.positions.length).fill(0);
+  const negativeStack = new Array(layout.positions.length).fill(0);
+
+  return sourceSeries.map(series => ({
+    ...series,
+    data: series.data.map((record: any, index: number) => {
+      const value = record?.[1];
+      const position = layout.positions[index];
+
+      if (!position || typeof value !== 'number') return null;
+
+      let y0: number;
+      let y1: number;
+
+      if (value >= 0) {
+        y0 = positiveStack[index];
+        y1 = y0 + value;
+        positiveStack[index] = y1;
+      } else {
+        y0 = negativeStack[index];
+        y1 = y0 + value;
+        negativeStack[index] = y1;
+      }
+
+      return {
+        value: [position.x, y0, y1, value],
+        layoutIndex: index,
+        mkt: position.mkt,
+        prod: position.prod,
+      };
+    }),
+  }));
 };
 
 interface IValueLookupProps {
@@ -311,6 +461,10 @@ export const buildCompactAxisLabelSeries = (
     const x = api.value(0) as number;
     const p = api.coord([x, yBaseLine]);
 
+    const rotationRad = xAxisLabelRotation
+      ? (-xAxisLabelRotation * Math.PI) / 180
+      : 0;
+
     const children: any[] = [
       {
         type: 'text',
@@ -322,8 +476,7 @@ export const buildCompactAxisLabelSeries = (
           fill: theme.colors.grayscale.base,
           fontSize: 12,
         },
-        rotation:
-          (xAxisLabelRotation ? -xAxisLabelRotation : 0 * Math.PI) / 180,
+        rotation: rotationRad,
         originX: p[0],
         originY: p[1] + 8,
       },
@@ -351,5 +504,5 @@ export const buildCompactAxisLabelSeries = (
 export const findPositionByCompactX = (
   { positions }: ICompactLayoutResult,
   x: number,
-): ICompactPosition | undefined =>
+): ICompactLayoutPosition | undefined =>
   positions.find(position => Math.abs(position.x - x) < 1e-6);
