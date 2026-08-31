@@ -1,57 +1,84 @@
 """Объяснения цифр по графикам дашборда (эндпоинт /explain)."""
+import asyncio
 import json
 import logging
+import os
 
 from mcp import ClientSession
 from mcp.client.stdio import stdio_client
 
 import agent
 import core.llm as llm
-from core.prompts import EXPLAIN_SYSTEM_PROMPT
+from core.prompts import EXPLAIN_CHART_PROMPT
 
 logger = logging.getLogger("ai-insights.explain")
 
+CONCURRENCY = int(os.environ.get("AI_EXPLAIN_CONCURRENCY", "4"))
+PER_CHART_TIMEOUT = float(os.environ.get("AI_EXPLAIN_CHART_TIMEOUT", "35"))
 
-async def run(dashboard_id: int) -> dict:
-    """Возвращает объяснения по каждому графику дашборда ``{chart_id: текст}``."""
+
+async def run(dashboard_id: int, emit=None) -> dict:
+    """Объяснения по каждому графику: параллельно, по одному LLM-вызову на
+    график (без tool-loop — данные тянем сами через get_chart_data).
+
+    ``emit`` — необязательный async-колбэк прогресса: ``total`` в начале и
+    ``explanation`` по мере готовности каждого графика.
+    """
     client = llm.get_client()
     model = llm.explain_model()
+    explanations: dict = {}
 
     async with stdio_client(agent.server_params()) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            tools = (await session.list_tools()).tools
-            openai_tools = agent.tools_to_openai(tools)
-            if not openai_tools:
-                logger.error(
-                    "MCP-сервер не предоставил инструменты; дашборд %s не объяснить",
-                    dashboard_id,
-                )
-                return {}
-
-            messages = [
-                {
-                    "role": "system",
-                    "content": EXPLAIN_SYSTEM_PROMPT.format(dashboard_id=dashboard_id),
-                },
-                {
-                    "role": "user",
-                    "content": f"Объясни цифры на графиках дашборда {dashboard_id}.",
-                },
-            ]
-
-            content = await agent.run_tool_loop(
-                client, model, session, messages, openai_tools, max_tokens=3000
+            overview = await session.call_tool(
+                "get_dashboard", arguments={"dashboard_id": dashboard_id}
             )
+            data = json.loads(agent.tool_result_to_text(overview.content) or "{}")
+            charts = [c for c in data.get("charts") or [] if c.get("id") is not None]
+            if emit is not None:
+                await emit({"type": "total", "count": len(charts)})
+            sem = asyncio.Semaphore(CONCURRENCY)
 
-    if content is None:
-        logger.warning(
-            "Достигнут предел итераций без финального ответа для дашборда %s",
-            dashboard_id,
-        )
-        return {}
-    try:
-        return json.loads(content or "{}").get("explanations", {})
-    except json.JSONDecodeError:
-        logger.error("Модель вернула не-JSON контент: %r", content)
-        return {}
+            async def one(chart):
+                async with sem:
+                    cid = chart["id"]
+                    try:
+                        raw = await session.call_tool(
+                            "get_chart_data", arguments={"chart_id": cid}
+                        )
+                        rows_text = agent.tool_result_to_text(raw.content)
+                        resp = await asyncio.wait_for(
+                            client.chat.completions.create(
+                                model=model,
+                                messages=[
+                                    {
+                                        "role": "system",
+                                        "content": EXPLAIN_CHART_PROMPT,
+                                    },
+                                    {
+                                        "role": "user",
+                                        "content": (
+                                            f"График «{chart.get('slice_name') or cid}» "
+                                            f"(тип {chart.get('viz_type')}).\n"
+                                            f"Данные:\n{rows_text[:6000]}"
+                                        ),
+                                    },
+                                ],
+                                max_tokens=350,
+                            ),
+                            timeout=PER_CHART_TIMEOUT,
+                        )
+                        text = (resp.choices[0].message.content or "").strip()
+                    except Exception as ex:  # noqa: BLE001
+                        logger.warning("Объяснение графика %s не удалось: %s", cid, ex)
+                        return
+                    if text:
+                        explanations[str(cid)] = text
+                        if emit is not None:
+                            await emit(
+                                {"type": "explanation", "chart_id": cid, "text": text}
+                            )
+
+            await asyncio.gather(*(one(c) for c in charts))
+    return explanations

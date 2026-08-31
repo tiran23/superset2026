@@ -5,9 +5,20 @@ import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 export const SET_AI_INSIGHTS_LOADING = 'SET_AI_INSIGHTS_LOADING';
 export const SET_AI_EXPLANATIONS = 'SET_AI_EXPLANATIONS';
 export const CLEAR_AI_EXPLANATIONS = 'CLEAR_AI_EXPLANATIONS';
+// прогресс потоковой генерации: сколько графиков всего и что уже готово
+export const SET_AI_EXPLANATIONS_TOTAL = 'SET_AI_EXPLANATIONS_TOTAL';
+export const ADD_AI_EXPLANATION = 'ADD_AI_EXPLANATION';
 
 export function setAiInsightsLoading(loading) {
   return { type: SET_AI_INSIGHTS_LOADING, loading };
+}
+
+export function setAiExplanationsTotal(total) {
+  return { type: SET_AI_EXPLANATIONS_TOTAL, total };
+}
+
+export function addAiExplanation(chartId, text) {
+  return { type: ADD_AI_EXPLANATION, chartId, text };
 }
 
 export function setAiExplanations(byChartId) {
@@ -18,25 +29,103 @@ export function clearAiExplanations() {
   return { type: CLEAR_AI_EXPLANATIONS };
 }
 
+// REST-путь: одним ответом, без прогресса. Фолбэк, когда WS недоступен.
+function fetchExplanationsRest(dispatch, dashboardId) {
+  return SupersetClient.post({
+    endpoint: '/api/v1/ai_insights/explain',
+    jsonPayload: { dashboard_id: dashboardId },
+  })
+    .then(({ json }) => {
+      dispatch(setAiExplanations(json?.result?.explanations || {}));
+    })
+    .catch(() => {
+      dispatch(setAiInsightsLoading(false));
+      dispatch(addDangerToast(t('Failed to get AI explanation')));
+    });
+}
+
+// открывает WebSocket к сервису и наполняет объяснения по мере готовности;
+// resolve — на final, reject — если соединение упало раньше (тогда REST-фолбэк)
+function streamExplanationsOverWs(dispatch, { ticket, ws_url: wsUrl }) {
+  return new Promise((resolve, reject) => {
+    let socket;
+    let finished = false;
+    try {
+      socket = new WebSocket(
+        `${wsUrl.replace('/ws/chat', '/ws/explain')}?ticket=${encodeURIComponent(
+          ticket,
+        )}`,
+      );
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    socket.onmessage = event => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch (err) {
+        return;
+      }
+      switch (data.type) {
+        case 'total':
+          dispatch(setAiExplanationsTotal(data.count));
+          break;
+        case 'explanation':
+          dispatch(addAiExplanation(data.chart_id, data.text));
+          break;
+        case 'final':
+          finished = true;
+          dispatch(setAiExplanations(data.explanations || {}));
+          socket.close();
+          resolve();
+          break;
+        case 'error':
+          finished = true;
+          socket.close();
+          reject(new Error('explain stream error'));
+          break;
+        default:
+          break;
+      }
+    };
+    socket.onerror = () => {
+      if (!finished) {
+        socket.close();
+        reject(new Error('ws error'));
+      }
+    };
+    socket.onclose = () => {
+      if (!finished) {
+        reject(new Error('ws closed'));
+      }
+    };
+  });
+}
+
 /**
  * Запрашивает объяснения по каждому графику у бэкенда (MCP + LLM) и сохраняет их
  * по id графика. Общий хелпер для ручного toggle и автозагрузки на открытии.
+ * Основной путь — WebSocket с прогрессом; при его недоступности — REST.
  */
 function fetchExplanations() {
   return (dispatch, getState) => {
     const { dashboardInfo } = getState();
     dispatch(setAiInsightsLoading(true));
+    const restFallback = () => fetchExplanationsRest(dispatch, dashboardInfo.id);
+
     return SupersetClient.post({
-      endpoint: '/api/v1/ai_insights/explain',
+      endpoint: '/api/v1/ai_insights/chat/ticket',
       jsonPayload: { dashboard_id: dashboardInfo.id },
     })
       .then(({ json }) => {
-        dispatch(setAiExplanations(json?.result?.explanations || {}));
+        const result = json?.result || {};
+        if (!result.ticket || !result.ws_url || typeof WebSocket === 'undefined') {
+          return restFallback();
+        }
+        return streamExplanationsOverWs(dispatch, result).catch(restFallback);
       })
-      .catch(() => {
-        dispatch(setAiInsightsLoading(false));
-        dispatch(addDangerToast(t('Failed to get AI explanation')));
-      });
+      .catch(restFallback);
   };
 }
 
