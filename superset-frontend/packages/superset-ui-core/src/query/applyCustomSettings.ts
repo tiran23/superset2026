@@ -15,7 +15,12 @@ import {
 } from './customSettingsHelpers';
 import { getEchartLabelColor } from './getEchartLabelColor';
 
-const DEFAULT_COLOR = '#262626';
+// Цвет подписей по умолчанию; переопределяется палитрой заказа
+// (DashboardPage -> setDefaultColor), поэтому это live-binding, а не const.
+export let DEFAULT_COLOR = '#262626';
+export const setDefaultColor = (color: string) => {
+  DEFAULT_COLOR = color;
+};
 
 export const applyCustomSettings = (
   options: any = {},
