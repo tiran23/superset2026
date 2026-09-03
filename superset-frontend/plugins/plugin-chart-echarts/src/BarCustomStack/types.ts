@@ -8,6 +8,8 @@ export interface MarketGridLayoutOptions {
   topPx?: number;
   // отступ снизу под 2 уровня подписей оси X, px
   bottomPx?: number;
+  // отступ по X с юзер настроек
+  xAxisMargin?: number;
 }
 
 export interface MarketGridEntry {
@@ -72,4 +74,5 @@ export interface CompactMarketGroupsBuilderConfig {
   defaultFormatter: any;
   yAxisFormat?: string;
   yAxisTitle?: string;
+  xAxisMargin?: number;
 }

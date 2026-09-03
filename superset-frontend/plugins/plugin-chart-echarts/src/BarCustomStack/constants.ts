@@ -103,6 +103,7 @@ export const DEFAULTS: Required<MarketGridLayoutOptions> = {
   groupGapPct: 2,
   outerLeftPct: 3,
   outerRightPct: 2,
-  topPx: 40,
+  topPx: 25,
   bottomPx: 20,
+  xAxisMargin: 10,
 };

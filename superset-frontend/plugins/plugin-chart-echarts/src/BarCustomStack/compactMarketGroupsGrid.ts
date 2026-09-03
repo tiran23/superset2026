@@ -6,6 +6,7 @@ import type {
   MarketGridLayoutResult,
   SeriesLike,
 } from './types';
+import { getNiceMax } from './utils';
 
 // считает раскладку grid'ов
 // для каждого market (как и раньше — это cross join mkt x prod),
@@ -13,8 +14,15 @@ import type {
 export function buildMarketGridLayout(
   markets: string[],
   opts: MarketGridLayoutOptions = {},
-): MarketGridLayoutResult & { backgroundGrid: Record<string, any> } {
-  const { groupGapPct, outerLeftPct, outerRightPct, topPx, bottomPx } = {
+): MarketGridLayoutResult & { backgroundGrid?: Record<string, any> } {
+  const {
+    groupGapPct,
+    outerLeftPct,
+    outerRightPct,
+    topPx,
+    bottomPx,
+    xAxisMargin,
+  } = {
     ...DEFAULTS,
     ...opts,
   };
@@ -47,13 +55,12 @@ export function buildMarketGridLayout(
 
   // бэкраунд сетку передаем здесь
   const backgroundGrid = {
-    // TODO: пока подобранно магическое число, понять
-    left: `${outerLeftPct + 3}%`,
+    left: `${outerLeftPct + xAxisMargin}%`,
     right: `${outerRightPct}%`,
     top: topPx,
-    // offset = 30 + 34 offset (магия)
-    bottom: 64,
+    bottom: bottomPx + xAxisMargin + 34,
     show: false,
+    containLabel: true,
   };
 
   return { entries, grids: entries.map(e => e.grid), backgroundGrid };
@@ -108,15 +115,13 @@ export const getCompactGridIndex = (
 export const getCompactTooltipContext = (
   param: any,
   useCompactMarketGroups: boolean,
-  newSeriesDim?: string[],
-  newSeries?: SeriesLike[],
 ) => {
-  if (!useCompactMarketGroups || !newSeriesDim) return param;
-  const gridIdx = getCompactGridIndex(param, newSeries);
+  if (!useCompactMarketGroups) return param;
+
   return {
     ...param,
-    market: newSeriesDim[gridIdx],
-    product: param.name, // название mkt на этой оси это и есть уже сам prod
+    market: param.data?.market,
+    product: param.data?.product ?? param.name, // название mkt на этой оси это и есть уже сам prod
   };
 };
 
@@ -148,9 +153,11 @@ export const compactMarketGroupsFormSeriesBuilder = ({
   defaultFormatter,
   yAxisFormat,
   yAxisTitle,
+  xAxisMargin,
 }: CompactMarketGroupsBuilderConfig) => {
   const gridLayout = buildMarketGridLayout(newSeriesDim, {
     groupGapPct,
+    xAxisMargin,
   });
 
   // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс
@@ -170,9 +177,11 @@ export const compactMarketGroupsFormSeriesBuilder = ({
       { positive: 0, negative: 0 },
     ),
   );
-  const sharedYAxisMax =
+  // теперь пропускаем Y max через ютиль функцию получения красиво числа
+  const rawYAxisMax =
     yAxisMax ??
     Math.max(0, ...compactStackedBounds.map(({ positive }) => positive));
+  const sharedYAxisMax = getNiceMax({ rawMax: rawYAxisMax }).max;
   const sharedYAxisMin =
     yAxisMin ??
     Math.min(0, ...compactStackedBounds.map(({ negative }) => negative));

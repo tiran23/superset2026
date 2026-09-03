@@ -205,6 +205,7 @@ export default function transformProps(
     truncateXAxis,
     truncateYAxis,
     xAxis: xAxisOrigOld,
+    xAxisMargin,
     xAxisBounds,
     xAxisForceCategorical,
     xAxisLabelRotation,
@@ -1233,6 +1234,7 @@ export default function transformProps(
           defaultFormatter,
           yAxisFormat,
           yAxisTitle,
+          xAxisMargin,
         });
 
       const newSeries = unsortedSeries
