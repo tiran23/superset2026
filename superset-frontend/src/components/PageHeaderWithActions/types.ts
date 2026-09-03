@@ -1,4 +1,10 @@
+import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 import { Slice } from 'src/dashboard/types';
+
+export type DashboardBiFactRow = Omit<
+  ExternalCode,
+  'ext_code' | 'id' | 'calc_rule_sql_parsed' | 'calc_rule_ecode'
+>;
 
 export type StringRecord = Record<string, unknown>;
 export type SlicesById = Record<string | number, Slice>;

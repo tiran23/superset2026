@@ -22,6 +22,16 @@ const splitProtocol = (need: boolean) => {
 };
 export const PROTOCOL = splitProtocol(true);
 
+export function isDefaultDescription(currentText: string | undefined) {
+  if (!currentText) return false;
+  const clean = str =>
+    String(str || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+  return clean(currentText) === clean(DEFAULT_HELP_TEMPLATE_TEXT);
+}
+
 // максимально допустимая длина текста для формата help text
 export const MAX_MARKDOWN_LENGTH = 5000;
 
