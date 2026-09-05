@@ -25,10 +25,11 @@ const MIN_WIDTH = 320;
 const MAX_WIDTH = 720;
 const WIDTH_STORAGE_KEY = 'superset_ai_chat_width';
 
-// Ширина/ресайз/персист панели в одном месте. Возвращает обработчик mousedown для
-// ручки ресайза. Ширину держит grid-колонка (Redux aiChat.width), поэтому панель
-// реально меняет размер. Тянем влево — шире, вправо — уже.
-export function useChatPanelResize(): (e: React.MouseEvent) => void {
+// Ширина/ресайз/персист панели в одном месте. Возвращает обработчик pointerdown
+// для ручки ресайза — pointer-события покрывают и мышь, и палец, и стилус одним
+// кодом. Ширину держит grid-колонка (Redux aiChat.width), поэтому панель реально
+// меняет размер. Тянем влево — шире, вправо — уже.
+export function useChatPanelResize(): (e: React.PointerEvent) => void {
   const dispatch = useDispatch();
   const width = useSelector<RootState, number>(state => state.aiChat.width);
 
@@ -45,7 +46,7 @@ export function useChatPanelResize(): (e: React.MouseEvent) => void {
   latestWidthRef.current = width;
 
   const handleResizeMove = useCallback(
-    (e: MouseEvent) => {
+    (e: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag) return;
       const next = Math.min(
@@ -62,8 +63,9 @@ export function useChatPanelResize(): (e: React.MouseEvent) => void {
     dragRef.current = null;
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
-    window.removeEventListener('mousemove', handleResizeMove);
-    window.removeEventListener('mouseup', handleResizeEnd);
+    window.removeEventListener('pointermove', handleResizeMove);
+    window.removeEventListener('pointerup', handleResizeEnd);
+    window.removeEventListener('pointercancel', handleResizeEnd);
     try {
       localStorage.setItem(WIDTH_STORAGE_KEY, String(latestWidthRef.current));
     } catch (e) {
@@ -72,13 +74,17 @@ export function useChatPanelResize(): (e: React.MouseEvent) => void {
   }, [handleResizeMove]);
 
   const handleResizeStart = useCallback(
-    (e: React.MouseEvent) => {
+    (e: React.PointerEvent) => {
       e.preventDefault();
+      // захват указателя: движение и отпускание доезжают до нас, даже когда
+      // палец/курсор ушёл с узкой ручки (в jsdom метода нет — оттого `?.`)
+      e.currentTarget.setPointerCapture?.(e.pointerId);
       dragRef.current = { startX: e.clientX, startWidth: width };
       document.body.style.userSelect = 'none';
       document.body.style.cursor = 'col-resize';
-      window.addEventListener('mousemove', handleResizeMove);
-      window.addEventListener('mouseup', handleResizeEnd);
+      window.addEventListener('pointermove', handleResizeMove);
+      window.addEventListener('pointerup', handleResizeEnd);
+      window.addEventListener('pointercancel', handleResizeEnd);
     },
     [width, handleResizeMove, handleResizeEnd],
   );
@@ -86,8 +92,9 @@ export function useChatPanelResize(): (e: React.MouseEvent) => void {
   // снять слушатели, если панель размонтировали посреди ресайза
   useEffect(
     () => () => {
-      window.removeEventListener('mousemove', handleResizeMove);
-      window.removeEventListener('mouseup', handleResizeEnd);
+      window.removeEventListener('pointermove', handleResizeMove);
+      window.removeEventListener('pointerup', handleResizeEnd);
+      window.removeEventListener('pointercancel', handleResizeEnd);
     },
     [handleResizeMove, handleResizeEnd],
   );

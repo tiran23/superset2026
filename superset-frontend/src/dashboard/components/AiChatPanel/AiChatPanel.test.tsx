@@ -17,7 +17,12 @@
  * under the License.
  */
 import React from 'react';
-import { fireEvent, render, screen } from 'spec/helpers/testing-library';
+import {
+  createStore,
+  fireEvent,
+  render,
+  screen,
+} from 'spec/helpers/testing-library';
 import AiChatPanel from 'src/dashboard/components/AiChatPanel';
 import aiChat from 'src/dashboard/reducers/aiChat';
 
@@ -26,6 +31,13 @@ const renderPanel = (aiChatState: object) =>
     useRedux: true,
     reducers: { aiChat },
     initialState: { aiChat: aiChatState },
+  });
+
+// jsdom не реализует конструктор PointerEvent, а fireEvent.pointerDown молча
+// откатывается на голый Event и теряет clientX — собираем событие вручную
+const pointerEvent = (type: string, clientX: number) =>
+  Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+    clientX,
   });
 
 describe('AiChatPanel', () => {
@@ -152,6 +164,24 @@ describe('AiChatPanel', () => {
       messages: [{ role: 'assistant', content: 'ещё пишу', streaming: true }],
     });
     expect(screen.getAllByTestId('ai-chat-copy')).toHaveLength(1);
+  });
+
+  it('resizes the panel through pointer events, so touch drags work too', () => {
+    const store = createStore(
+      { aiChat: { open: true, loading: false, messages: [], width: 400 } },
+      { aiChat },
+    );
+    render(<AiChatPanel />, { store });
+
+    fireEvent(screen.getByRole('separator'), pointerEvent('pointerdown', 600));
+    fireEvent(window, pointerEvent('pointermove', 540));
+    // ручку тянут влево на 60px — панель на столько же шире
+    expect(store.getState().aiChat.width).toBe(460);
+
+    fireEvent(window, pointerEvent('pointerup', 540));
+    fireEvent(window, pointerEvent('pointermove', 400));
+    // после отпускания панель за указателем не тянется
+    expect(store.getState().aiChat.width).toBe(460);
   });
 
   it('collapses the thinking trace on a finished answer and expands it on click', () => {
