@@ -97,17 +97,14 @@ const PanelWrap = styled.div`
     @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
       position: fixed;
       top: ${MAIN_HEADER_HEIGHT}px;
-      /* растягиваем по низу вьюпорта, а не через vh/dvh: страница идёт без
-         <meta name="viewport">, поэтому на телефоне vh считаются от исходного
-         980-пиксельного блока и панель не достаёт до низа экрана (замер: vh
-         давал 2120 при вьюпорте 2396) */
-      bottom: 0;
-      height: auto;
-      /* align-self:start из режима колонки сжал бы fixed-панель до высоты
-         содержимого вместо растяжения между top и bottom */
-      align-self: stretch;
       left: 0;
-      right: 0;
+      /* ширина от экрана (vw), а НЕ 100% и не right:0: дашборд переполняет
+         страницу по горизонтали, и мобильный Chrome ради этого раздвигает
+         layout viewport, к которому привязаны fixed-элементы — панель уезжала
+         за край экрана вместе с полем ввода (замер на устройстве 390x844:
+         экран 390x844, раздвинутый layout 811x1756). Высоту даёт vh/dvh выше:
+         они тоже считаются от экрана. */
+      width: 100vw;
       z-index: 102;
       box-shadow: 0 0 ${theme.gridUnit * 3}px ${theme.colors.grayscale.light1};
     }
