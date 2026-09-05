@@ -320,6 +320,66 @@ def test_builder_time_range_and_simple_filters_pass_through():
     assert q["filters"] == [{"col": "state", "op": "==", "val": "CA"}]
 
 
+# --- временные колонки: epoch-миллисекунды -> ISO-дата ---------------------
+
+
+def test_iso_time_columns_converts_named_time_column():
+    # 1704067200000 = 2024-01-01 UTC
+    data = m._isoformat_time_columns(
+        {"result": [{"data": [{"__timestamp": 1704067200000, "sum__profit": 10}]}]}
+    )
+    row = data["result"][0]["data"][0]
+    assert row["__timestamp"] == "2024-01-01"
+    assert row["sum__profit"] == 10  # метрика того же типа не тронута
+
+
+def test_iso_time_columns_converts_time_axis_label():
+    # колонка оси времени называется как угодно — узнаём её по BASE_AXIS
+    data = m._isoformat_time_columns(
+        {"result": [{"data": [{"period": 1709251200000}]}]}, {"period"}
+    )
+    assert data["result"][0]["data"][0]["period"] == "2024-03-01"
+
+
+def test_iso_time_columns_leaves_non_epoch_values():
+    data = m._isoformat_time_columns(
+        {"result": [{"data": [{"date": "2024-01-01", "ds": None, "dttm": 42}]}]}
+    )
+    row = data["result"][0]["data"][0]
+    assert row["date"] == "2024-01-01"  # уже строка
+    assert row["ds"] is None
+    assert row["dttm"] == 42  # слишком мало для epoch-ms — не дата
+
+
+def test_time_axis_labels_from_query_context():
+    qc = {
+        "queries": [
+            {
+                "columns": [
+                    {"columnType": "BASE_AXIS", "label": "period",
+                     "sqlExpression": "period"},
+                    "market",
+                ]
+            }
+        ]
+    }
+    assert m._time_axis_labels(qc) == {"period"}
+
+
+def test_run_query_context_isoformats_time_axis(monkeypatch):
+    monkeypatch.setattr(
+        m, "_post",
+        lambda path, body: {"result": [{"data": [{"date": 1704067200000, "v": 1}]}]},
+    )
+    qc = {
+        "datasource": {"id": 1},
+        "queries": [{"columns": [{"columnType": "BASE_AXIS", "label": "date",
+                                  "sqlExpression": "date"}]}],
+    }
+    out = m._run_query_context(qc)
+    assert out["result"][0]["data"][0]["date"] == "2024-01-01"
+
+
 def test_get_chart_data_marks_saved_coverage(monkeypatch):
     # ответ по сохранённой конфигурации обязан оговаривать, что фильтры не учтены
     chart = {
