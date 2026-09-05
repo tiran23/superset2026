@@ -29,7 +29,10 @@ import {
   addWarningToast,
 } from 'src/components/MessageToasts/actions';
 import copyTextToClipboard from 'src/utils/copy';
-import { MAIN_HEADER_HEIGHT } from 'src/dashboard/constants';
+import {
+  AI_CHAT_OVERLAY_BREAKPOINT,
+  MAIN_HEADER_HEIGHT,
+} from 'src/dashboard/constants';
 import { RootState, AiChatMessage } from 'src/dashboard/types';
 import {
   sendChatMessageStream,
@@ -65,12 +68,14 @@ function toPlainText(content: string): string {
   return (content || '').replace(/\[([^\]]+)\]\(#chart-[^)]*\)/g, '$1');
 }
 
-// Панель встроена в сетку дашборда (3-я колонка DashboardWrapper) и раздвигает
-// контент, а не перекрывает его. Ширину колонки задаёт Redux (aiChat.width),
-// поэтому панель заполняет колонку на 100% и реально меняет размер при ресайзе.
-// Прилипает к верху и держит высоту вьюпорта, чтобы поле ввода было видно.
+// На широком экране панель встроена в сетку дашборда (3-я колонка
+// DashboardWrapper) и раздвигает контент, а не перекрывает его. Ширину колонки
+// задаёт Redux (aiChat.width), поэтому панель заполняет колонку на 100% и реально
+// меняет размер при ресайзе. Прилипает к верху и держит высоту вьюпорта, чтобы
+// поле ввода было видно. На узком экране (медиазапрос ниже) — overlay поверх
+// дашборда: колонка там сжала бы дашборд до нечитаемого.
 const PanelWrap = styled.div`
-  ${() => css`
+  ${({ theme }) => css`
     grid-column: 3;
     grid-row: 1 / span 2;
     position: sticky;
@@ -79,8 +84,33 @@ const PanelWrap = styled.div`
     /* минус высота верхнего меню — иначе панель выше экрана и поле ввода уходит
        под нижний край (приходилось прокручивать, чтобы увидеть подсказку Enter) */
     height: calc(100vh - ${MAIN_HEADER_HEIGHT}px);
+    /* dvh считает высоту с учётом свёрнутой адресной строки и открытой
+       экранной клавиатуры (иначе поле ввода уезжает под неё); строка выше —
+       фолбэк для браузеров без dvh */
+    height: calc(100dvh - ${MAIN_HEADER_HEIGHT}px);
     width: 100%;
     z-index: 100;
+
+    /* Узкий экран: панель ложится поверх дашборда на всю ширину, а не отбирает
+       у него колонку (DashboardWrapper третью колонку здесь не заводит).
+       z-index выше панели фильтров (101) — иначе она проступает сквозь overlay. */
+    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+      position: fixed;
+      top: ${MAIN_HEADER_HEIGHT}px;
+      /* растягиваем по низу вьюпорта, а не через vh/dvh: страница идёт без
+         <meta name="viewport">, поэтому на телефоне vh считаются от исходного
+         980-пиксельного блока и панель не достаёт до низа экрана (замер: vh
+         давал 2120 при вьюпорте 2396) */
+      bottom: 0;
+      height: auto;
+      /* align-self:start из режима колонки сжал бы fixed-панель до высоты
+         содержимого вместо растяжения между top и bottom */
+      align-self: stretch;
+      left: 0;
+      right: 0;
+      z-index: 102;
+      box-shadow: 0 0 ${theme.gridUnit * 3}px ${theme.colors.grayscale.light1};
+    }
   `}
 `;
 
@@ -95,6 +125,11 @@ const ResizeHandle = styled.div`
     cursor: col-resize;
     z-index: 2;
     touch-action: none;
+
+    /* в overlay-режиме панель и так во всю ширину — тянуть нечего */
+    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+      display: none;
+    }
 
     &::after {
       display: block;
@@ -147,9 +182,22 @@ const Title = styled.div`
 `;
 
 const HeaderActions = styled.div`
-  display: flex;
-  align-items: center;
-  gap: ${({ theme }) => theme.gridUnit}px;
+  ${({ theme }) => css`
+    display: flex;
+    align-items: center;
+    gap: ${theme.gridUnit}px;
+
+    /* палец крупнее курсора: на узких экранах «Очистить» и «Закрыть» добираем
+       до 44px и разводим их, чтобы не промахиваться */
+    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+      gap: ${theme.gridUnit * 2}px;
+
+      button {
+        min-width: 44px;
+        min-height: 44px;
+      }
+    }
+  `}
 `;
 
 // Обёртка ленты: даёт точку отсчёта для плавающей кнопки «вниз» (сама лента
@@ -447,6 +495,12 @@ const ComposerActions = styled.div`
     align-items: center;
     justify-content: space-between;
     gap: ${theme.gridUnit * 2}px;
+
+    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+      button {
+        min-height: 44px;
+      }
+    }
   `}
 `;
 
@@ -629,7 +683,7 @@ export default function AiChatPanel() {
         role="separator"
         aria-orientation="vertical"
         aria-label={t('Resize chat panel')}
-        onMouseDown={handleResizeStart}
+        onPointerDown={handleResizeStart}
       />
       <Chrome data-test="ai-chat-panel">
           <Header>

@@ -19,6 +19,7 @@
 import React, { useEffect } from 'react';
 import { FAST_DEBOUNCE, css, styled } from '@superset-ui/core';
 import { RootState } from 'src/dashboard/types';
+import { AI_CHAT_OVERLAY_BREAKPOINT } from 'src/dashboard/constants';
 import { useSelector } from 'react-redux';
 import { useDragDropManager } from 'react-dnd';
 import classNames from 'classnames';
@@ -35,6 +36,11 @@ const StyledDiv = styled.div<{ aiChatOpen?: boolean; aiChatWidth?: number }>`
     grid-template-columns: ${aiChatOpen
       ? `auto minmax(0, 1fr) ${aiChatWidth}px`
       : 'auto 1fr'};
+    /* На узком экране чат идёт overlay-ом поверх дашборда (см. AiChatPanel),
+       поэтому колонку под него не отводим — иначе дашборда не остаётся. */
+    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+      grid-template-columns: auto 1fr;
+    }
     grid-template-rows: auto 1fr;
     flex: 1;
     /* Special cases */
