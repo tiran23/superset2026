@@ -30,8 +30,8 @@ import {
 } from 'src/components/MessageToasts/actions';
 import copyTextToClipboard from 'src/utils/copy';
 import {
-  AI_CHAT_OVERLAY_BREAKPOINT,
   MAIN_HEADER_HEIGHT,
+  NARROW_SCREEN_BREAKPOINT,
 } from 'src/dashboard/constants';
 import { RootState, AiChatMessage } from 'src/dashboard/types';
 import {
@@ -94,7 +94,7 @@ const PanelWrap = styled.div`
     /* Узкий экран: панель ложится поверх дашборда на всю ширину, а не отбирает
        у него колонку (DashboardWrapper третью колонку здесь не заводит).
        z-index выше панели фильтров (101) — иначе она проступает сквозь overlay. */
-    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       position: fixed;
       top: ${MAIN_HEADER_HEIGHT}px;
       left: 0;
@@ -124,7 +124,7 @@ const ResizeHandle = styled.div`
     touch-action: none;
 
     /* в overlay-режиме панель и так во всю ширину — тянуть нечего */
-    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       display: none;
     }
 
@@ -186,7 +186,7 @@ const HeaderActions = styled.div`
 
     /* палец крупнее курсора: на узких экранах «Очистить» и «Закрыть» добираем
        до 44px и разводим их, чтобы не промахиваться */
-    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       gap: ${theme.gridUnit * 2}px;
 
       button {
@@ -493,7 +493,7 @@ const ComposerActions = styled.div`
     justify-content: space-between;
     gap: ${theme.gridUnit * 2}px;
 
-    @media (max-width: ${AI_CHAT_OVERLAY_BREAKPOINT}px) {
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       button {
         min-height: 44px;
       }

@@ -44,12 +44,12 @@ export const FILTER_BAR_TABS_HEIGHT = 46;
 export const BUILDER_SIDEPANEL_WIDTH = 374;
 export const OVERWRITE_INSPECT_FIELDS = ['css', 'json_metadata.filter_scopes'];
 export const EMPTY_CONTAINER_Z_INDEX = 10;
-// До этой ширины AI-чат идёт поверх дашборда (overlay), а не отдельной колонкой
-// грида: колонка на узком экране сжимает дашборд до нечитаемого.
-// 1024, а не привычные 768: страница отдаётся без <meta name="viewport">, поэтому
-// телефон верстает её в дефолтном layout viewport 980px (замер на устройстве
-// 390x844: window.innerWidth = 980) — порог ниже 980 на телефоне не сработал бы.
-export const AI_CHAT_OVERLAY_BREAKPOINT = 1024;
+// Экран считается узким до этой ширины. До неё дашборду нужен весь экран:
+// AI-чат идёт поверх него (overlay вместо колонки грида), а панель селекторов
+// стартует свёрнутой — её 260px иначе не оставляют места самому дашборду.
+// 1024, а не привычные 768: порог должен переживать и вариант без
+// <meta name="viewport">, когда телефон верстает страницу в дефолтные 980px.
+export const NARROW_SCREEN_BREAKPOINT = 1024;
 
 export const DEFAULT_CROSS_FILTER_SCOPING: NativeFilterScope = {
   rootPath: [DASHBOARD_ROOT_ID],

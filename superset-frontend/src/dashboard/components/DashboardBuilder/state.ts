@@ -21,6 +21,7 @@ import { useSelector } from 'react-redux';
 import { URL_PARAMS } from 'src/constants';
 import { RootState } from 'src/dashboard/types';
 import { getUrlParam } from 'src/utils/urlUtils';
+import isNarrowScreen from 'src/dashboard/util/isNarrowScreen';
 import {
   useFilters,
   useNativeFiltersDataMask,
@@ -40,18 +41,29 @@ export const useNativeFilters = () => {
   const filterValues = Object.values(filters);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
 
+  // На узком экране боковая панель шириной 260px закрывает собой дашборд, ради
+  // которого пользователь и пришёл, поэтому стартуем свёрнутыми и не
+  // разворачиваем автоматически. Кнопка разворота на месте — выбор пользователя
+  // после этого не трогаем. Замеряется один раз на маунт: это стартовое
+  // состояние, а не слежение за ресайзом.
+  const [narrowScreen] = useState(isNarrowScreen);
+
   const [dashboardSelectorsOpen, setDashboardSelectorsOpen] = useState(
-    defaultDashboardTab === 'selectors',
+    defaultDashboardTab === 'selectors' && !narrowScreen,
   );
   const [dashboardCustomizerOpen, setDashboardCustomizerOpen] = useState(false);
   const [dashboardSelectorsSetOpen, setDashboardSelectorsSetOpen] =
     useState(false);
   const [dashboardFiltersOpen, setDashboardFiltersOpen] = useState(
-    defaultDashboardTab === 'filters' ||
-      ((expandFilters && !dashboardSelectorsOpen) ?? !!filterValues.length),
+    !narrowScreen &&
+      (defaultDashboardTab === 'filters' ||
+        ((expandFilters && !dashboardSelectorsOpen) ?? !!filterValues.length)),
   );
 
   useEffect(() => {
+    if (narrowScreen) {
+      return;
+    }
     if (defaultDashboardTab === 'filters') {
       setDashboardSelectorsOpen(false);
       setDashboardCustomizerOpen(false);
@@ -64,7 +76,7 @@ export const useNativeFilters = () => {
       setDashboardSelectorsSetOpen(false);
       setDashboardFiltersOpen(false);
     }
-  }, [defaultDashboardTab]);
+  }, [defaultDashboardTab, narrowScreen]);
 
   const nativeFiltersEnabled =
     canEdit || (!canEdit && filterValues.length !== 0);
@@ -111,6 +123,10 @@ export const useNativeFilters = () => {
   useEffect(() => {
     // если проставлена опция открытия вкладки с фильтрами по умолчанию
     if (defaultDashboardTab === 'filters') {
+      return;
+    }
+    // на узком экране панель не разворачиваем сами, даже когда фильтры подъехали
+    if (narrowScreen) {
       return;
     }
 
