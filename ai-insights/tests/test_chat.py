@@ -255,6 +255,45 @@ def test_match_references_falls_back_to_id_url():
     assert refs[0]["url"] == "/superset/dashboard/42/"
 
 
+def test_match_references_skips_current_dashboard():
+    candidates = [{"type": "dashboard", "id": 10, "title": "COVID Vaccine Dashboard"}]
+    refs = chat._match_references("см. COVID Vaccine Dashboard", candidates, 10)
+    assert refs == []
+
+
+def test_match_references_skips_current_dashboard_when_id_is_string():
+    candidates = [{"type": "dashboard", "id": 10, "title": "COVID Vaccine Dashboard"}]
+    assert chat._match_references("см. COVID Vaccine Dashboard", candidates, "10") == []
+
+
+def test_match_references_keeps_other_dashboard():
+    candidates = [{"type": "dashboard", "id": 7, "title": "Прибыль"}]
+    refs = chat._match_references("см. дашборд Прибыль", candidates, 10)
+    assert refs[0]["url"] == "/superset/dashboard/7/"
+
+
+def test_execute_and_synthesize_drops_reference_to_current_dashboard():
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        return_value=_completion('{"reply": "смотрите дашборд Прибыль", "references": []}')
+    )
+    candidates = [
+        {
+            "type": "dashboard",
+            "id": 7,
+            "title": "Прибыль",
+            "slug": "profit",
+            "url": "/superset/dashboard/profit/",
+        }
+    ]
+    out = asyncio.run(
+        chat._execute_and_synthesize(
+            client, MagicMock(), [], "где прибыль", [], {"steps": []}, candidates, 7
+        )
+    )
+    assert out["references"] == []
+
+
 def test_match_chart_references_by_name():
     charts = [{"id": 189, "name": "Popular Boy Names", "viz_type": "table"}]
     refs = chat._match_chart_references("Топ: см. Popular Boy Names", charts)

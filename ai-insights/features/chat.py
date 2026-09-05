@@ -206,17 +206,25 @@ def _dashboard_url(c: dict) -> Optional[str]:
     return f"/superset/dashboard/{cid}/" if cid is not None else None
 
 
-def _match_references(reply: str, candidates: list) -> list:
+def _match_references(reply: str, candidates: list, dashboard_id=None) -> list:
     """Сопоставляет упомянутые в ответе дашборды → references для UI.
 
     Берёт ссылки ТОЛЬКО из реальных кандидатов (живой каталог), а не из текста
     модели — модель может выдумать slug, и сноска ведёт на 404.
+
+    Дашборд, на котором пользователь сейчас находится, из сносок исключается —
+    ссылка «перейти туда, где ты уже есть» бесполезна. Сравнение по id строками:
+    из запроса он приходит и числом, и строкой.
     """
     references: list = []
     seen = set()
     low = (reply or "").lower()
+    current = None if dashboard_id is None else str(dashboard_id)
     for c in candidates:
         if c.get("type") != "dashboard":
+            continue
+        cid = c.get("id")
+        if current is not None and cid is not None and str(cid) == current:
             continue
         title = c.get("title") or c.get("name") or ""
         slug = c.get("slug")
@@ -376,9 +384,11 @@ def _match_chart_references(reply: str, charts: list) -> list:
     return refs
 
 
-def _build_references(reply: str, candidates: list, dash_charts: list) -> list:
+def _build_references(
+    reply: str, candidates: list, dash_charts: list, dashboard_id=None
+) -> list:
     """Сноски ответа: дашборды-кандидаты + графики дашборда, упомянутые в ответе."""
-    return _match_references(reply, candidates) + _match_chart_references(
+    return _match_references(reply, candidates, dashboard_id) + _match_chart_references(
         reply, dash_charts
     )
 
@@ -579,7 +589,7 @@ async def _execute_and_synthesize(
         reply = parsed["reply"]
         # ссылки строим по реальным кандидатам и графикам, а не по slug из ответа
         # модели (модель может выдумать slug → сноска вела на 404)
-        references = _build_references(reply, candidates, dash_charts)
+        references = _build_references(reply, candidates, dash_charts, dashboard_id)
         # графики делаем кликабельными ПО МЕСТУ в тексте (а не сноской в конце)
         reply = _linkify_chart_mentions(reply, dash_charts)
         return {"reply": reply, "references": references}
@@ -625,7 +635,7 @@ async def _execute_and_synthesize(
         logger.warning("Чат: фолбэк — tool-loop без ответа после повтора")
         return fallback
     reply = content.strip()
-    references = _build_references(reply, candidates, dash_charts)
+    references = _build_references(reply, candidates, dash_charts, dashboard_id)
     # графики делаем кликабельными ПО МЕСТУ в тексте (а не сноской в конце)
     reply = _linkify_chart_mentions(reply, dash_charts)
     return {"reply": reply, "references": references}
