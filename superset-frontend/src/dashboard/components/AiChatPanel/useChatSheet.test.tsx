@@ -21,6 +21,7 @@ import { Provider } from 'react-redux';
 import { act, renderHook } from '@testing-library/react-hooks';
 import { fireEvent, createStore } from 'spec/helpers/testing-library';
 import aiChat from 'src/dashboard/reducers/aiChat';
+import { toggleAiChat } from 'src/dashboard/actions/aiChat';
 import { useChatSheet } from './useChatSheet';
 
 const VISUAL_HEIGHT = 800;
@@ -63,6 +64,18 @@ const pointerEvent = (type: string, clientY: number, pointerId = 1) =>
     pointerId,
   });
 
+// хук перерисовывается не чаще кадра, поэтому кадры прогоняем вручную:
+// без этого состояние после pointermove или resize ещё старое
+const frames = new Map<number, FrameRequestCallback>();
+let lastFrameId = 0;
+const flushFrames = () => {
+  const pending = Array.from(frames.values());
+  frames.clear();
+  act(() => {
+    pending.forEach(frame => frame(0));
+  });
+};
+
 const sheetHeightVar = () =>
   document.documentElement.style.getPropertyValue('--ai-chat-sheet-height');
 
@@ -80,25 +93,48 @@ const renderSheet = (open = true) => {
 const dragHandle = (
   result: { current: ReturnType<typeof useChatSheet> },
   from: number,
+  pointerId = 1,
 ) =>
   act(() => {
     result.current.onHandlePointerDown({
       preventDefault: jest.fn(),
       currentTarget: {},
       clientY: from,
-      pointerId: 1,
+      pointerId,
     } as unknown as React.PointerEvent);
+  });
+
+const movePointer = (clientY: number, pointerId = 1) => {
+  act(() => {
+    fireEvent(window, pointerEvent('pointermove', clientY, pointerId));
+  });
+  flushFrames();
+};
+
+const releasePointer = (clientY: number, pointerId = 1) =>
+  act(() => {
+    fireEvent(window, pointerEvent('pointerup', clientY, pointerId));
   });
 
 describe('useChatSheet', () => {
   beforeEach(() => {
     localStorage.clear();
+    frames.clear();
+    jest.spyOn(window, 'requestAnimationFrame').mockImplementation(frame => {
+      lastFrameId += 1;
+      frames.set(lastFrameId, frame);
+      return lastFrameId;
+    });
+    jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+      frames.delete(id);
+    });
     mockScreen(true);
     mockVisualViewport();
   });
 
   afterEach(() => {
     window.matchMedia = realMatchMedia;
+    jest.restoreAllMocks();
   });
 
   it('opens as a bottom sheet over 55% of the visible height', () => {
@@ -114,59 +150,124 @@ describe('useChatSheet', () => {
   it('grows when the handle is dragged up', () => {
     const { result } = renderSheet();
     dragHandle(result, 500);
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 400));
-    });
+    movePointer(400);
     // 100px вверх при видимой высоте 800 — это +12.5% высоты шторки
     expect(result.current.style).toMatchObject({ height: 540, top: 260 });
+  });
+
+  it('repaints the dragged sheet once per frame', () => {
+    const { result } = renderSheet();
+    dragHandle(result, 500);
+    act(() => {
+      fireEvent(window, pointerEvent('pointermove', 450));
+      fireEvent(window, pointerEvent('pointermove', 400));
+    });
+    expect(frames.size).toBe(1);
+    // кадр отрисовывает последнюю позицию указателя, а не первую
+    flushFrames();
+    expect(result.current.style).toMatchObject({ height: 540 });
   });
 
   it('remembers the chosen height', () => {
     const { result } = renderSheet();
     dragHandle(result, 500);
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 400));
-      fireEvent(window, pointerEvent('pointerup', 400));
-    });
+    movePointer(400);
+    releasePointer(400);
     expect(Number(localStorage.getItem('superset_ai_chat_sheet_ratio'))).toBe(
       0.675,
     );
     // после отпускания шторка за указателем не тянется
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 200));
-    });
+    movePointer(200);
     expect(result.current.style).toMatchObject({ height: 540 });
+    // и при следующем открытии высота берётся из localStorage
+    const reopened = renderSheet();
+    expect(reopened.result.current.style).toMatchObject({ height: 540 });
   });
+
+  it.each(['0.05', '5', 'garbage'])(
+    'falls back to the default height when the stored ratio is %p',
+    stored => {
+      localStorage.setItem('superset_ai_chat_sheet_ratio', stored);
+      const { result } = renderSheet();
+      expect(result.current.style).toMatchObject({ height: 440 });
+    },
+  );
 
   // слушатели висят на window, поэтому события второго пальца (пинч-зум на
   // ужатой странице — штатный жест) доезжают до обработчиков драга
   it('keeps the drag with the pointer that started it', () => {
     const { result, store } = renderSheet();
     dragHandle(result, 500);
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 820, 2));
-      fireEvent(window, pointerEvent('pointerup', 820, 2));
-    });
+    movePointer(820, 2);
+    releasePointer(820, 2);
     expect(store.getState()).toMatchObject({ aiChat: { open: true } });
     expect(result.current.style).toMatchObject({ height: 440 });
     // жест первого пальца не оборван
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 400));
-    });
+    movePointer(400);
+    expect(result.current.style).toMatchObject({ height: 540 });
+  });
+
+  it('ignores a second pointer landing on the handle mid-drag', () => {
+    const { result } = renderSheet();
+    dragHandle(result, 500);
+    dragHandle(result, 700, 2);
+    movePointer(400);
     expect(result.current.style).toMatchObject({ height: 540 });
   });
 
   it('closes the chat when the handle is dragged below the threshold', () => {
     const { result, store } = renderSheet();
     dragHandle(result, 500);
-    act(() => {
-      fireEvent(window, pointerEvent('pointermove', 820));
-      fireEvent(window, pointerEvent('pointerup', 820));
-    });
+    movePointer(820);
+    releasePointer(820);
     expect(store.getState()).toMatchObject({ aiChat: { open: false } });
     // высота свайпа не запоминается, иначе чат откроется схлопнутым
     expect(localStorage.getItem('superset_ai_chat_sheet_ratio')).toBeNull();
     expect(result.current.style).toMatchObject({ height: 440 });
+  });
+
+  it('stops the sheet below the top menu', () => {
+    const { result } = renderSheet();
+    dragHandle(result, 500);
+    movePointer(0);
+    // 800 минус полоска меню в 53px
+    expect(result.current.style).toMatchObject({ height: 747, top: 53 });
+  });
+
+  it('reserves more room for the top menu when the page is zoomed out', () => {
+    mockVisualViewport({ scale: 0.4 });
+    const { result } = renderSheet();
+    dragHandle(result, 500);
+    movePointer(0);
+    // резерв 53px в масштабе 0.4 — это 132.5px видимой высоты, при масштабе 1
+    // шторка доходит до 747
+    expect(result.current.style).toMatchObject({ height: 668 });
+  });
+
+  it('scales the sheet controls by how far the browser zoomed the page out', () => {
+    mockVisualViewport({ scale: 0.4 });
+    const { result } = renderSheet();
+    expect(result.current.style).toMatchObject({
+      '--ai-chat-zoom-out': '2.50',
+    });
+  });
+
+  it('clamps the scale factor on a near-zero zoom', () => {
+    mockVisualViewport({ scale: 0.0001 });
+    const { result } = renderSheet();
+    expect(result.current.style).toMatchObject({
+      '--ai-chat-zoom-out': '4.00',
+    });
+  });
+
+  it('keeps the height a number when the visible area collapses', () => {
+    mockVisualViewport({ height: 0 });
+    const { result } = renderSheet();
+    dragHandle(result, 500);
+    // на нулевой высоте дельта того же указателя — это 0/0, и без раннего
+    // выхода в стиль уезжает NaN
+    movePointer(500);
+    expect(result.current.style).toMatchObject({ height: 0, top: 0 });
   });
 
   it('follows the visible area when it shrinks', () => {
@@ -175,6 +276,35 @@ describe('useChatSheet', () => {
     act(() => {
       Object.assign(viewport, { height: 400, offsetTop: 120 });
       viewport.dispatchEvent(new Event('resize'));
+    });
+    flushFrames();
+    expect(result.current.style).toMatchObject({ height: 220, top: 300 });
+  });
+
+  it('recomputes the geometry only once per frame', () => {
+    const viewport = mockVisualViewport();
+    renderSheet();
+    act(() => {
+      Object.assign(viewport, { height: 400, offsetTop: 120 });
+      viewport.dispatchEvent(new Event('resize'));
+      viewport.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(frames.size).toBe(1);
+  });
+
+  it('ignores the visible area while the chat is closed and catches up when it opens', () => {
+    const viewport = mockVisualViewport();
+    const { result, store } = renderSheet(false);
+    act(() => {
+      Object.assign(viewport, { height: 400, offsetTop: 120 });
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    flushFrames();
+    expect(result.current.style).toMatchObject({ height: 440, top: 360 });
+
+    act(() => {
+      store.dispatch(toggleAiChat(true));
     });
     expect(result.current.style).toMatchObject({ height: 220, top: 300 });
   });

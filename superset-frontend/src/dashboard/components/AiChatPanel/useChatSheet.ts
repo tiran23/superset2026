@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
 import { toggleAiChat } from 'src/dashboard/actions/aiChat';
@@ -83,10 +89,20 @@ function readStoredRatio(): number {
   }
 }
 
+// во сколько раз браузер ужал страницу: в этом же масштабе нарисованы её
+// элементы, поэтому на него домножаются и тап-цели, и резерв под меню
+function zoomOutFor(scale: number): number {
+  return Math.min(Math.max(1 / scale, 1), MAX_ZOOM_OUT);
+}
+
 // во всю видимую высоту минус полоска верхнего меню — чтобы шторка не
-// перекрывала выход с дашборда
-function maxRatioFor(visualHeight: number): number {
-  return Math.max(MIN_RATIO, 1 - MAIN_HEADER_HEIGHT / visualHeight);
+// перекрывала выход с дашборда; на ужатой странице полоска занимает во столько
+// же раз больше видимой высоты
+function maxRatioFor(visualHeight: number, scale: number): number {
+  return Math.max(
+    MIN_RATIO,
+    1 - (MAIN_HEADER_HEIGHT * zoomOutFor(scale)) / visualHeight,
+  );
 }
 
 /**
@@ -104,9 +120,15 @@ export function useChatSheet(): ChatSheet {
   const [ratio, setRatio] = useState(readStoredRatio);
 
   // видимая область меняется от зума, поворота экрана и открытия клавиатуры;
-  // scroll — это панорамирование увеличенной страницы (меняются offset'ы)
-  useEffect(() => {
+  // scroll — это панорамирование увеличенной страницы (меняются offset'ы).
+  // Пока чат закрыт, следить не за чем: геометрию берём заново при открытии
+  // layout-эффект: геометрия считается до отрисовки, иначе при повторном
+  // открытии после поворота/зума первый кадр рисуется по устаревшим размерам
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    let frame: number | null = null;
     const sync = () => {
+      frame = null;
       setNarrow(isNarrowScreen());
       setBox(prev => {
         const next = readVisualBox();
@@ -119,18 +141,25 @@ export function useChatSheet(): ChatSheet {
           : next;
       });
     };
-    const vv = window.visualViewport;
-    vv?.addEventListener('resize', sync);
-    vv?.addEventListener('scroll', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      vv?.removeEventListener('resize', sync);
-      vv?.removeEventListener('scroll', sync);
-      window.removeEventListener('resize', sync);
+    // события зума и панорамирования сыплются чаще кадра, а перерисовка шторки
+    // чаще кадра всё равно не видна
+    const schedule = () => {
+      if (frame === null) frame = requestAnimationFrame(sync);
     };
-  }, []);
+    sync();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', schedule);
+    vv?.addEventListener('scroll', schedule);
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      vv?.removeEventListener('resize', schedule);
+      vv?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [open]);
 
-  const sheetRatio = Math.min(ratio, maxRatioFor(box.height));
+  const sheetRatio = Math.min(ratio, maxRatioFor(box.height, box.scale));
   const sheetHeight = Math.round(box.height * sheetRatio);
 
   const dragRef = useRef<{
@@ -140,8 +169,15 @@ export function useChatSheet(): ChatSheet {
   } | null>(null);
   const latestRatioRef = useRef(sheetRatio);
   latestRatioRef.current = sheetRatio;
-  const visualHeightRef = useRef(box.height);
-  visualHeightRef.current = box.height;
+  const visualBoxRef = useRef(box);
+  visualBoxRef.current = box;
+  const moveFrameRef = useRef<number | null>(null);
+
+  const cancelMoveFrame = useCallback(() => {
+    if (moveFrameRef.current === null) return;
+    cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+  }, []);
 
   // подсветку графика из ответа скроллит штатный AnchorLink; переменную читает
   // scroll-margin-bottom, иначе график уезжает под шторку
@@ -163,17 +199,25 @@ export function useChatSheet(): ChatSheet {
     // пальца (страница в масштабе 0.4 — пинч-зум тут норма): тянет только тот
     // указатель, которым жест начали
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const visualHeight = visualHeightRef.current;
+    const { height: visualHeight, scale } = visualBoxRef.current;
+    // свёрнутая вкладка и клавиатура умеют отдать нулевую высоту, а деление на
+    // неё даёт NaN вместо доли
+    if (!visualHeight) return;
     // тянем вверх — шторка выше
     const next = Math.min(
       Math.max(
         drag.startRatio + (drag.startY - e.clientY) / visualHeight,
         DRAG_MIN_RATIO,
       ),
-      maxRatioFor(visualHeight),
+      maxRatioFor(visualHeight, scale),
     );
     latestRatioRef.current = next;
-    setRatio(next);
+    // pointermove приходит чаще кадра — перерисовываемся не чаще
+    if (moveFrameRef.current !== null) return;
+    moveFrameRef.current = requestAnimationFrame(() => {
+      moveFrameRef.current = null;
+      setRatio(latestRatioRef.current);
+    });
   }, []);
 
   const handleDragEnd = useCallback(
@@ -182,6 +226,7 @@ export function useChatSheet(): ChatSheet {
       // чужой палец не должен обрывать жест и тем более закрывать чат
       if (!drag || e.pointerId !== drag.pointerId) return;
       dragRef.current = null;
+      cancelMoveFrame();
       window.removeEventListener('pointermove', handleDragMove);
       window.removeEventListener('pointerup', handleDragEnd);
       window.removeEventListener('pointercancel', handleDragEnd);
@@ -203,7 +248,7 @@ export function useChatSheet(): ChatSheet {
         // localStorage может быть недоступен — не критично
       }
     },
-    [dispatch, handleDragMove],
+    [cancelMoveFrame, dispatch, handleDragMove],
   );
 
   const handleDragStart = useCallback(
@@ -227,14 +272,16 @@ export function useChatSheet(): ChatSheet {
     [handleDragMove, handleDragEnd],
   );
 
-  // снять слушатели, если панель размонтировали посреди перетаскивания
+  // снять слушатели и запланированный кадр, если панель размонтировали посреди
+  // перетаскивания
   useEffect(
     () => () => {
+      cancelMoveFrame();
       window.removeEventListener('pointermove', handleDragMove);
       window.removeEventListener('pointerup', handleDragEnd);
       window.removeEventListener('pointercancel', handleDragEnd);
     },
-    [handleDragMove, handleDragEnd],
+    [cancelMoveFrame, handleDragMove, handleDragEnd],
   );
 
   return {
@@ -244,12 +291,9 @@ export function useChatSheet(): ChatSheet {
           left: box.offsetLeft,
           width: box.width,
           height: sheetHeight,
-          // во сколько раз браузер ужал страницу: тап-цели и поле ввода
-          // добирают до физических 44px и 16px в масштабе устройства
-          [ZOOM_OUT_VAR]: Math.min(
-            Math.max(1 / box.scale, 1),
-            MAX_ZOOM_OUT,
-          ).toFixed(2),
+          // тап-цели и поле ввода добирают до физических 44px и 16px
+          // в масштабе устройства
+          [ZOOM_OUT_VAR]: zoomOutFor(box.scale).toFixed(2),
         } as React.CSSProperties)
       : undefined,
     onHandlePointerDown: handleDragStart,
