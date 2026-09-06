@@ -45,10 +45,11 @@ export const BUILDER_SIDEPANEL_WIDTH = 374;
 export const OVERWRITE_INSPECT_FIELDS = ['css', 'json_metadata.filter_scopes'];
 export const EMPTY_CONTAINER_Z_INDEX = 10;
 // Экран считается узким до этой ширины. До неё дашборду нужен весь экран:
-// AI-чат идёт поверх него (overlay вместо колонки грида), а панель селекторов
+// AI-чат ложится шторкой снизу вместо колонки грида, а панель селекторов
 // стартует свёрнутой — её 260px иначе не оставляют места самому дашборду.
-// 1024, а не привычные 768: порог должен переживать и вариант без
-// <meta name="viewport">, когда телефон верстает страницу в дефолтные 980px.
+// 1024, а не привычные 768: без <meta name="viewport"> телефон верстает
+// страницу в дефолтные 980px (замер: экран 390×844 отдаёт innerWidth 980).
+// Побочный эффект: узкий режим получает и окно десктопа шириной до 1024px.
 export const NARROW_SCREEN_BREAKPOINT = 1024;
 
 export const DEFAULT_CROSS_FILTER_SCOPING: NativeFilterScope = {

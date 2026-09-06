@@ -36,8 +36,8 @@ const StyledDiv = styled.div<{ aiChatOpen?: boolean; aiChatWidth?: number }>`
     grid-template-columns: ${aiChatOpen
       ? `auto minmax(0, 1fr) ${aiChatWidth}px`
       : 'auto 1fr'};
-    /* На узком экране чат идёт overlay-ом поверх дашборда (см. AiChatPanel),
-       поэтому колонку под него не отводим — иначе дашборда не остаётся. */
+    /* На узком экране чат ложится шторкой снизу (см. AiChatPanel), поэтому
+       колонку под него не отводим — иначе дашборда не остаётся. */
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       grid-template-columns: auto 1fr;
     }
