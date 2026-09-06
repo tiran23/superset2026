@@ -798,7 +798,9 @@ def test_chat_agent_data_path_streams_stages_tool_and_tokens(monkeypatch):
             _completion('{"intent": "data_question", "refined_query": "прибыль"}'),
             _completion('{"steps": []}'),
             AsyncStream([delta(None, [tc])]),
-            AsyncStream([delta("смотрите "), delta("дашборд Прибыль")]),
+            AsyncStream(
+                [delta("смотрите "), delta("дашборд Прибыль"), delta(" и Продажи")]
+            ),
             _completion('{"suggestions": ["Разбить по регионам"]}'),
         ]
     )
@@ -810,7 +812,10 @@ def test_chat_agent_data_path_streams_stages_tool_and_tokens(monkeypatch):
     session.call_tool = AsyncMock(
         side_effect=[
             _tool_result("[]"),
-            _tool_result('[{"id": 7, "title": "Прибыль", "slug": "profit"}]'),
+            _tool_result(
+                '[{"id": 7, "title": "Прибыль", "slug": "profit"},'
+                ' {"id": 1, "title": "Продажи", "slug": "sales"}]'
+            ),
             _tool_result("{}"),
         ]
     )
@@ -834,5 +839,7 @@ def test_chat_agent_data_path_streams_stages_tool_and_tokens(monkeypatch):
     assert any(e["type"] == "tool" and e["name"] == "get_dataset" for e in events)
     tokens = "".join(e["text"] for e in events if e["type"] == "token")
     assert "Прибыль" in tokens
-    assert result["reply"] == "смотрите дашборд Прибыль"
+    assert result["reply"] == "смотрите дашборд Прибыль и Продажи"
     assert result["references"] and result["references"][0]["slug"] == "profit"
+    # «Продажи» (id=1) — это открытый дашборд: сноски на него быть не должно
+    assert all(r["slug"] != "sales" for r in result["references"])
