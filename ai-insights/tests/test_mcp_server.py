@@ -138,6 +138,29 @@ def test_get_chart_data_skips_query_when_columns_missing(monkeypatch):
     assert "НЕ придумывай" in out["note"]
 
 
+def test_get_chart_data_runs_query_with_sql_expression_axis(monkeypatch):
+    # ось времени приходит adhoc-словарём с SQL-выражением: это не имя колонки
+    # датасета, сверять его со списком колонок нельзя — запрос обязан уйти
+    chart = {
+        "params": '{"datasource": "20__table", "viz_type": "line", '
+        '"x_axis": "DATE_TRUNC(\'month\', ts)", "metrics": ["count"]}'
+    }
+
+    def fake_get(path):
+        if path.startswith("/api/v1/dataset/"):
+            return {"result": {"columns": [{"column_name": "ts"}]}}
+        return {"result": chart}
+
+    monkeypatch.setattr(mcp_server, "_get", fake_get)
+    monkeypatch.setattr(
+        mcp_server,
+        "_run_query_context",
+        lambda _qc: {"result": [{"data": [{"count": 7}]}]},
+    )
+    out = mcp_server.get_chart_data(46)
+    assert out["result"][0]["data"][0]["count"] == 7
+
+
 def test_get_chart_data_runs_query_when_columns_present(monkeypatch):
     # колонка есть в датасете → запрос уходит и возвращает строки
     chart = {
@@ -426,6 +449,28 @@ def test_query_dataset_isoformats_only_dttm_columns(monkeypatch):
     row = m.query_dataset(3)["result"][0]["data"][0]
     assert row["date"] == 1704067200000  # не время по схеме — большое целое как есть
     assert row["started_at"] == "2024-01-01"
+
+
+def test_query_dataset_waits_for_async_result(monkeypatch):
+    # GLOBAL_ASYNC_QUERIES: первый POST отдаёт 202 без result — без опроса датасет
+    # со строками выглядел бы пустым (no_data)
+    monkeypatch.setattr(m, "ASYNC_POLL_DELAY", 0)
+    monkeypatch.setattr(
+        m, "_get",
+        lambda path: {"result": {"columns": [{"column_name": "amount"}]}},
+    )
+    calls = {"n": 0}
+
+    def fake_post(path, body):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"status": "running", "channel_id": "c", "job_id": "j"}
+        return {"result": [{"data": [{"amount": 5}]}]}
+
+    monkeypatch.setattr(m, "_post", fake_post)
+    out = m.query_dataset(32, 5)
+    assert out["result"][0]["data"] == [{"amount": 5}]
+    assert "no_data" not in out
 
 
 def test_get_chart_data_marks_saved_coverage(monkeypatch):

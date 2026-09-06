@@ -53,8 +53,17 @@ def _login(client: httpx.Client) -> str:
     return resp.json()["access_token"]
 
 
+# единый клиент на процесс: Superset ставит cookie async-token, и с новым клиентом
+# на каждый запрос она теряется — тогда каждый POST /chart/data получал 401 и тянул
+# за собой повторный логин
+_http_client: httpx.Client | None = None
+
+
 def _client() -> httpx.Client:
-    return httpx.Client(base_url=BASE_URL, timeout=60)
+    global _http_client  # noqa: PLW0603
+    if _http_client is None:
+        _http_client = httpx.Client(base_url=BASE_URL, timeout=60)
+    return _http_client
 
 
 def _auth_headers(client: httpx.Client) -> dict[str, str]:
@@ -65,15 +74,15 @@ def _auth_headers(client: httpx.Client) -> dict[str, str]:
 
 def _request(method: str, path: str, **kwargs) -> dict:
     """Аутентифицированный запрос с автоматическим обновлением токена при 401."""
-    with _client() as client:
-        headers = _auth_headers(client)
+    client = _client()
+    headers = _auth_headers(client)
+    resp = client.request(method, path, headers=headers, **kwargs)
+    if resp.status_code == HTTPStatus.UNAUTHORIZED:
+        _token["value"] = _login(client)
+        headers = {"Authorization": f"Bearer {_token['value']}"}
         resp = client.request(method, path, headers=headers, **kwargs)
-        if resp.status_code == HTTPStatus.UNAUTHORIZED:
-            _token["value"] = _login(client)
-            headers = {"Authorization": f"Bearer {_token['value']}"}
-            resp = client.request(method, path, headers=headers, **kwargs)
-        resp.raise_for_status()
-        return resp.json()
+    resp.raise_for_status()
+    return resp.json()
 
 
 def _get(path: str) -> dict:
@@ -372,14 +381,17 @@ def _dataset_column_names(dataset_id) -> set:
         return set()
 
 
-def _run_query_context(query_context: dict) -> dict:
+def _run_query_context(query_context: dict, time_columns: set | None = None) -> dict:
     """Прогоняет query_context через /chart/data с ограничением числа строк.
 
     GLOBAL_ASYNC_QUERIES=True: на некэшированный запрос /chart/data отдаёт 202 (задача в
     очереди) без поля ``result``, причём ``result_url`` приходит пустым (результат — через
     события/кэш). Celery считает и КЭШИРУЕТ результат, поэтому мы просто ПОВТОРЯЕМ тот же
     POST: как только результат в кэше, Superset вернёт его синхронно (200 + ``result``).
-    Если не дождались — деградируем в исходный ответ (→ no_data выше)."""
+    Если не дождались — деградируем в исходный ответ (→ no_data выше).
+
+    ``time_columns`` — колонки, значения которых переводим в ISO; по умолчанию
+    известные имена времени плюс ось времени самого запроса."""
     query_context["result_format"] = "json"
     query_context["result_type"] = "full"
     for query in query_context.get("queries", []) or []:
@@ -404,9 +416,10 @@ def _run_query_context(query_context: dict) -> dict:
         logger.warning(
             "chart/data: данные не готовы за %d повторов (async)", ASYNC_POLL_ATTEMPTS
         )
+    if time_columns is None:
+        time_columns = TIME_COLUMN_NAMES | time_axis_labels(query_context)
     return isoformat_time_columns(
-        _truncate_rows(data if isinstance(data, dict) else {}),
-        TIME_COLUMN_NAMES | time_axis_labels(query_context),
+        _truncate_rows(data if isinstance(data, dict) else {}), time_columns
     )
 
 
@@ -442,8 +455,13 @@ def get_chart_data(
         for c in built["queries"][0].get("columns") or []:
             if isinstance(c, str):
                 cols.append(c)
-            elif isinstance(c, dict) and isinstance(c.get("sqlExpression"), str):
-                cols.append(c["sqlExpression"])
+            elif isinstance(c, dict):
+                # sqlExpression adhoc-колонки — произвольный SQL (CASE, функции,
+                # арифметика), а не имя колонки датасета: сверять его со списком
+                # колонок нельзя, иначе график с выражением получает «нет данных»
+                expr = c.get("sqlExpression")
+                if isinstance(expr, str) and expr.isidentifier():
+                    cols.append(expr)
         real = _dataset_column_names(built["datasource"]["id"])
         # разрезы графика, не зарегистрированные как колонки датасета: Superset отклонит
         # запрос ("Columns missing"), да ещё уронит async-задачу — не стреляем впустую
@@ -612,10 +630,7 @@ def query_dataset(
         "result_format": "json",
         "result_type": "full",
     }
-    data = _post("/api/v1/chart/data", query_context)
-    return _annotate_if_empty(
-        isoformat_time_columns(_truncate_rows(data), time_columns)
-    )
+    return _annotate_if_empty(_run_query_context(query_context, time_columns))
 
 
 if __name__ == "__main__":
