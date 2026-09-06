@@ -17,16 +17,18 @@ CONCURRENCY = int(os.environ.get("AI_EXPLAIN_CONCURRENCY", "4"))
 PER_CHART_TIMEOUT = float(os.environ.get("AI_EXPLAIN_CHART_TIMEOUT", "35"))
 
 
-async def run(dashboard_id: int, emit=None) -> dict:
+async def run(dashboard_id: int, emit=None, out: dict | None = None) -> dict:
     """Объяснения по каждому графику: параллельно, по одному LLM-вызову на
     график (без tool-loop — данные тянем сами через get_chart_data).
 
     ``emit`` — необязательный async-колбэк прогресса: ``total`` в начале и
     ``explanation`` по мере готовности каждого графика.
+    ``out`` — накопитель вызывающего: заполняется по мере готовности графиков,
+    поэтому при обрыве по таймауту готовая часть остаётся у вызывающего.
     """
     client = llm.get_client()
     model = llm.explain_model()
-    explanations: dict = {}
+    explanations: dict = {} if out is None else out
 
     async with stdio_client(agent.server_params()) as (read, write):
         async with ClientSession(read, write) as session:
@@ -70,15 +72,16 @@ async def run(dashboard_id: int, emit=None) -> dict:
                             timeout=PER_CHART_TIMEOUT,
                         )
                         text = (resp.choices[0].message.content or "").strip()
+                        if text:
+                            explanations[str(cid)] = text
+                            # отправка внутри try: оборванный WS не должен ронять
+                            # gather и обнулять объяснения остальных графиков
+                            if emit is not None:
+                                await emit(
+                                    {"type": "explanation", "chart_id": cid, "text": text}
+                                )
                     except Exception as ex:  # noqa: BLE001
                         logger.warning("Объяснение графика %s не удалось: %s", cid, ex)
-                        return
-                    if text:
-                        explanations[str(cid)] = text
-                        if emit is not None:
-                            await emit(
-                                {"type": "explanation", "chart_id": cid, "text": text}
-                            )
 
             await asyncio.gather(*(one(c) for c in charts))
     return explanations

@@ -32,6 +32,10 @@ logger = logging.getLogger("ai-insights")
 # (LLM, MCP-подпроцесс, сеть). Должен быть меньше таймаута Superset-прокси (120с).
 PIPELINE_TIMEOUT = float(os.environ.get("AI_PIPELINE_TIMEOUT", "100"))
 
+# Порт открыт в локальную сеть: молчащий после accept клиент не должен держать
+# соединение и воркер бесконечно — вопрос обязан прийти сразу за рукопожатием.
+WS_FIRST_MESSAGE_TIMEOUT = 30.0
+
 # Пустой или дефолтный WS-секрет делает тикеты подделываемыми (а MCP ходит под
 # admin → утечка данных), поэтому вне dev сервис отказывается стартовать.
 _WS_SECRET = os.environ.get("AI_INSIGHTS_WS_SECRET", "")
@@ -90,13 +94,19 @@ async def explain(x_ai_ticket: str = Header("")) -> dict:
         raise HTTPException(
             status_code=HTTP_401_UNAUTHORIZED, detail="В тикете нет дашборда"
         )
+    partial: dict = {}
     try:
         explanations = await asyncio.wait_for(
-            run_explain(dashboard_id), timeout=PIPELINE_TIMEOUT
+            run_explain(dashboard_id, out=partial), timeout=PIPELINE_TIMEOUT
         )
     except asyncio.TimeoutError:
-        logger.warning("Таймаут конвейера объяснений (dashboard=%s)", dashboard_id)
-        explanations = {}
+        # готовые объяснения ценнее пустого ответа: отдаём то, что успело посчитаться
+        logger.warning(
+            "Таймаут конвейера объяснений (dashboard=%s), готово объяснений: %d",
+            dashboard_id,
+            len(partial),
+        )
+        explanations = partial
     return {"explanations": explanations}
 
 
@@ -152,6 +162,15 @@ async def ws_explain(websocket: WebSocket) -> None:
             await websocket.close()
         except Exception:  # noqa: BLE001
             pass
+    except Exception as ex:  # noqa: BLE001
+        logger.error("Ошибка WS-объяснений: %s", ex, exc_info=True)
+        try:
+            await websocket.send_json(
+                {"type": "error", "message": "Ошибка обработки запроса"}
+            )
+            await websocket.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 @app.websocket("/ws/chat")
@@ -172,7 +191,9 @@ async def ws_chat(websocket: WebSocket) -> None:
 
     await websocket.accept()
     try:
-        raw = await websocket.receive_text()
+        raw = await asyncio.wait_for(
+            websocket.receive_text(), timeout=WS_FIRST_MESSAGE_TIMEOUT
+        )
         data = json.loads(raw or "{}")
         message = (data.get("message") or "").strip()
         history = data.get("history") or []

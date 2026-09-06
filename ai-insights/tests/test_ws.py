@@ -1,4 +1,5 @@
 """Тесты эндпоинтов сервиса: REST (/chat, /explain) и WebSocket-стриминг."""
+import asyncio
 import importlib
 import os
 
@@ -57,7 +58,7 @@ def test_explain_takes_dashboard_id_from_ticket(monkeypatch):
     monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 7})
     seen = {}
 
-    async def fake_run(dashboard_id, emit=None):
+    async def fake_run(dashboard_id, emit=None, out=None):
         seen["dashboard_id"] = dashboard_id
         return {"5": "объяснение"}
 
@@ -79,6 +80,35 @@ def test_explain_rejects_ticket_without_dashboard(monkeypatch):
         client.post("/explain", json={}, headers={"X-AI-Ticket": "ok"}).status_code
         == 401
     )
+
+
+def test_explain_returns_partial_explanations_on_timeout(monkeypatch):
+    # успевшее посчитаться объяснение ценнее пустого ответа
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 7})
+    monkeypatch.setattr(app, "PIPELINE_TIMEOUT", 0.05)
+
+    async def fake_run(dashboard_id, emit=None, out=None):
+        out["11"] = "готовое объяснение"
+        await asyncio.sleep(1)
+        out["12"] = "не успело"
+        return out
+
+    monkeypatch.setattr(app, "run_explain", fake_run)
+    client = TestClient(app.app)
+    resp = client.post("/explain", json={}, headers={"X-AI-Ticket": "ok"})
+
+    assert resp.status_code == 200
+    assert resp.json()["explanations"] == {"11": "готовое объяснение"}
+
+
+def test_ws_chat_closes_when_first_message_never_arrives(monkeypatch):
+    # порт открыт в локальную сеть: молчащий клиент не должен держать соединение
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 5})
+    monkeypatch.setattr(app, "WS_FIRST_MESSAGE_TIMEOUT", 0.05)
+    client = TestClient(app.app)
+    with client.websocket_connect("/ws/chat?ticket=ok") as ws:
+        ev = ws.receive_json()
+    assert ev["type"] == "error"
 
 
 def test_ws_chat_streams_events(monkeypatch):
