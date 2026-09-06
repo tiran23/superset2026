@@ -22,8 +22,10 @@ import { act, renderHook } from '@testing-library/react-hooks';
 import { createStore } from 'spec/helpers/testing-library';
 import { useNativeFilters } from './state';
 
+let mockFilters: Record<string, object> = {};
+
 jest.mock('../nativeFilters/FilterBar/state', () => ({
-  useFilters: () => ({}),
+  useFilters: () => mockFilters,
   useNativeFiltersDataMask: () => ({}),
 }));
 
@@ -51,6 +53,10 @@ const renderNativeFilters = () => {
 };
 
 describe('useNativeFilters', () => {
+  beforeEach(() => {
+    mockFilters = {};
+  });
+
   it('opens the selectors panel by default on a wide screen', () => {
     mockScreen(false);
     const { result } = renderNativeFilters();
@@ -66,8 +72,24 @@ describe('useNativeFilters', () => {
 
   it('lets the user open the panel manually on a narrow screen', () => {
     mockScreen(true);
-    const { result } = renderNativeFilters();
+    const { result, rerender } = renderNativeFilters();
     act(() => result.current.toggleDashboardSelectorsOpen(true));
     expect(result.current.dashboardSelectorsOpen).toBe(true);
+
+    // подъехавшие фильтры перезапускают эффект раскладки: выбор пользователя
+    // он не отменяет
+    mockFilters = { region: { id: 'region', name: 'Region' } };
+    rerender();
+    expect(result.current.dashboardSelectorsOpen).toBe(true);
+  });
+
+  it('keeps the panels collapsed when filters arrive on a narrow screen', () => {
+    mockScreen(true);
+    const { result, rerender } = renderNativeFilters();
+
+    mockFilters = { region: { id: 'region', name: 'Region' } };
+    rerender();
+    expect(result.current.dashboardFiltersOpen).toBe(false);
+    expect(result.current.dashboardSelectorsOpen).toBe(false);
   });
 });
