@@ -35,9 +35,14 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
 
   // восстановить ширину из localStorage один раз
   useEffect(() => {
-    const stored = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
-    if (stored && stored >= MIN_WIDTH && stored <= MAX_WIDTH) {
-      dispatch(setAiChatWidth(stored));
+    try {
+      const stored = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
+      if (stored && stored >= MIN_WIDTH && stored <= MAX_WIDTH) {
+        dispatch(setAiChatWidth(stored));
+      }
+    } catch (e) {
+      // во встроенном дашборде сторонним хранилищем распоряжается родительский
+      // сайт: чтение бросает — остаётся ширина по умолчанию
     }
   }, [dispatch]);
 
@@ -48,6 +53,13 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
   } | null>(null);
   const latestWidthRef = useRef(width);
   latestWidthRef.current = width;
+  const moveFrameRef = useRef<number | null>(null);
+
+  const cancelMoveFrame = useCallback(() => {
+    if (moveFrameRef.current === null) return;
+    cancelAnimationFrame(moveFrameRef.current);
+    moveFrameRef.current = null;
+  }, []);
 
   const handleResizeMove = useCallback(
     (e: PointerEvent) => {
@@ -60,7 +72,13 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
         MAX_WIDTH,
       );
       latestWidthRef.current = next;
-      dispatch(setAiChatWidth(next));
+      // pointermove приходит чаще кадра, а каждая ширина в сторе пересчитывает
+      // mapStateToProps всех графиков дашборда
+      if (moveFrameRef.current !== null) return;
+      moveFrameRef.current = requestAnimationFrame(() => {
+        moveFrameRef.current = null;
+        dispatch(setAiChatWidth(latestWidthRef.current));
+      });
     },
     [dispatch],
   );
@@ -71,6 +89,12 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
       // чужой указатель не должен обрывать жест
       if (!drag || e.pointerId !== drag.pointerId) return;
       dragRef.current = null;
+      // отпустить успели раньше запланированного кадра — применяем последнюю
+      // ширину сами, иначе в localStorage уедет ширина, которой панель не приняла
+      if (moveFrameRef.current !== null) {
+        cancelMoveFrame();
+        dispatch(setAiChatWidth(latestWidthRef.current));
+      }
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
       window.removeEventListener('pointermove', handleResizeMove);
@@ -82,7 +106,7 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
         // localStorage может быть недоступен — не критично
       }
     },
-    [handleResizeMove],
+    [cancelMoveFrame, dispatch, handleResizeMove],
   );
 
   const handleResizeStart = useCallback(
@@ -107,17 +131,18 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
     [width, handleResizeMove, handleResizeEnd],
   );
 
-  // снять слушатели и следы жеста на body, если панель размонтировали посреди
-  // ресайза: pointerup до неё уже не доедет
+  // снять слушатели, запланированный кадр и следы жеста на body, если панель
+  // размонтировали посреди ресайза: pointerup до неё уже не доедет
   useEffect(
     () => () => {
+      cancelMoveFrame();
       document.body.style.userSelect = '';
       document.body.style.cursor = '';
       window.removeEventListener('pointermove', handleResizeMove);
       window.removeEventListener('pointerup', handleResizeEnd);
       window.removeEventListener('pointercancel', handleResizeEnd);
     },
-    [handleResizeMove, handleResizeEnd],
+    [cancelMoveFrame, handleResizeMove, handleResizeEnd],
   );
 
   return handleResizeStart;

@@ -29,6 +29,12 @@ export function clearAiExplanations() {
   return { type: CLEAR_AI_EXPLANATIONS };
 }
 
+// общий отказ: гасим прогресс и сообщаем пользователю
+function failExplanations(dispatch) {
+  dispatch(setAiInsightsLoading(false));
+  dispatch(addDangerToast(t('Failed to get AI explanation')));
+}
+
 // REST-путь: одним ответом, без прогресса. Фолбэк, когда WS недоступен.
 function fetchExplanationsRest(dispatch, dashboardId) {
   return SupersetClient.post({
@@ -39,13 +45,13 @@ function fetchExplanationsRest(dispatch, dashboardId) {
       dispatch(setAiExplanations(json?.result?.explanations || {}));
     })
     .catch(() => {
-      dispatch(setAiInsightsLoading(false));
-      dispatch(addDangerToast(t('Failed to get AI explanation')));
+      failExplanations(dispatch);
     });
 }
 
 // открывает WebSocket к сервису и наполняет объяснения по мере готовности;
-// resolve — на final, reject — если соединение упало раньше (тогда REST-фолбэк)
+// resolve — на final или отказе сервера, reject — если соединение упало раньше
+// (только это и имеет смысл повторять по REST)
 function streamExplanationsOverWs(dispatch, { ticket, ws_url: wsUrl }) {
   return new Promise((resolve, reject) => {
     let socket;
@@ -81,9 +87,12 @@ function streamExplanationsOverWs(dispatch, { ticket, ws_url: wsUrl }) {
           resolve();
           break;
         case 'error':
+          // сервер отработал пайплайн и вернул отказ; повтор по REST — это
+          // второй прогон LLM и второе ожидание ради того же ответа
           finished = true;
+          failExplanations(dispatch);
           socket.close();
-          reject(new Error('explain stream error'));
+          resolve();
           break;
         default:
           break;

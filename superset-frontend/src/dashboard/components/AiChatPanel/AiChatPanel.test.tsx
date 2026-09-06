@@ -19,6 +19,7 @@
 import React from 'react';
 import { t } from '@superset-ui/core';
 import {
+  act,
   createStore,
   fireEvent,
   render,
@@ -50,6 +51,23 @@ const widthHandle = () =>
     hidden: true,
   });
 
+// ширина уходит в стор не чаще кадра, поэтому кадры прогоняем вручную:
+// без этого стор после pointermove ещё со старой шириной
+const frames = new Map<number, FrameRequestCallback>();
+let lastFrameId = 0;
+const flushFrames = () => {
+  const pending = Array.from(frames.values());
+  frames.clear();
+  act(() => {
+    pending.forEach(frame => frame(0));
+  });
+};
+
+const movePointer = (clientX: number, pointerId = 1) => {
+  fireEvent(window, pointerEvent('pointermove', clientX, pointerId));
+  flushFrames();
+};
+
 const realMatchMedia = window.matchMedia;
 
 const mockNarrowScreen = () => {
@@ -62,9 +80,22 @@ const mockNarrowScreen = () => {
 };
 
 describe('AiChatPanel', () => {
+  beforeEach(() => {
+    frames.clear();
+    jest.spyOn(window, 'requestAnimationFrame').mockImplementation(frame => {
+      lastFrameId += 1;
+      frames.set(lastFrameId, frame);
+      return lastFrameId;
+    });
+    jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+      frames.delete(id);
+    });
+  });
+
   afterEach(() => {
     window.matchMedia = realMatchMedia;
     localStorage.clear();
+    jest.restoreAllMocks();
   });
 
   it('renders nothing when closed', () => {
@@ -200,13 +231,33 @@ describe('AiChatPanel', () => {
     render(<AiChatPanel />, { store });
 
     fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
-    fireEvent(window, pointerEvent('pointermove', 540));
+    movePointer(540);
     // ручку тянут влево на 60px — панель на столько же шире
     expect(store.getState().aiChat.width).toBe(460);
 
     fireEvent(window, pointerEvent('pointerup', 540));
-    fireEvent(window, pointerEvent('pointermove', 400));
+    movePointer(400);
     // после отпускания панель за указателем не тянется
+    expect(store.getState().aiChat.width).toBe(460);
+  });
+
+  // ширина в сторе пересчитывает mapStateToProps всех графиков дашборда,
+  // поэтому за кадр она меняется один раз
+  it('resizes the panel once per frame', () => {
+    const store = createStore(
+      { aiChat: { open: true, loading: false, messages: [], width: 400 } },
+      { aiChat },
+    );
+    render(<AiChatPanel />, { store });
+
+    fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
+    fireEvent(window, pointerEvent('pointermove', 580));
+    fireEvent(window, pointerEvent('pointermove', 540));
+    // промежуточные позиции указателя в стор не уходят
+    expect(store.getState().aiChat.width).toBe(400);
+
+    flushFrames();
+    // кадр применяет последнюю позицию, а не первую
     expect(store.getState().aiChat.width).toBe(460);
   });
 
@@ -221,12 +272,12 @@ describe('AiChatPanel', () => {
 
     fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
     fireEvent(widthHandle(), pointerEvent('pointerdown', 300, 2));
-    fireEvent(window, pointerEvent('pointermove', 500, 2));
+    movePointer(500, 2);
     fireEvent(window, pointerEvent('pointerup', 500, 2));
     expect(store.getState().aiChat.width).toBe(400);
 
     // жест первого указателя не оборван
-    fireEvent(window, pointerEvent('pointermove', 540));
+    movePointer(540);
     expect(store.getState().aiChat.width).toBe(460);
   });
 

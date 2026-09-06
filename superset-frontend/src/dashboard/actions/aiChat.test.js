@@ -20,8 +20,11 @@ import sinon from 'sinon';
 import { SupersetClient } from '@superset-ui/core';
 import {
   sendChatMessage,
+  sendChatMessageStream,
+  stopAiChatStream,
   ADD_AI_CHAT_MESSAGE,
   SET_AI_CHAT_LOADING,
+  START_AI_CHAT_STREAM,
 } from 'src/dashboard/actions/aiChat';
 
 describe('aiChat async actions', () => {
@@ -94,6 +97,76 @@ describe('aiChat async actions', () => {
       expect(assistant.references).toEqual([
         { type: 'dashboard', slug: 'profit' },
       ]);
+    });
+  });
+
+  describe('streaming over WebSocket', () => {
+    let sockets = [];
+
+    // минимальный двойник: действия только вешают обработчики, шлют вопрос и
+    // закрывают сокет — события за сервер подаёт сам тест
+    class FakeWebSocket {
+      constructor(url) {
+        this.url = url;
+        this.closed = false;
+        sockets.push(this);
+      }
+
+      send(payload) {
+        this.sent = payload;
+      }
+
+      close() {
+        this.closed = true;
+      }
+    }
+
+    const realWebSocket = global.WebSocket;
+
+    // тикет приходит промисом — даём отработать его обработчику
+    const flushTicket = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      sockets = [];
+      global.WebSocket = FakeWebSocket;
+      postStub = sinon.stub(SupersetClient, 'post').resolves({
+        json: { result: { ticket: 'tkt', ws_url: 'ws://ai/ws/chat' } },
+      });
+    });
+
+    afterEach(() => {
+      global.WebSocket = realWebSocket;
+    });
+
+    it('opens no socket when Stop lands while the ticket is in flight', async () => {
+      const { getState, dispatch } = setup();
+
+      const sent = sendChatMessageStream('где прибыль')(dispatch, getState);
+      stopAiChatStream()(dispatch, getState);
+      await sent;
+      await flushTicket();
+
+      expect(sockets).toHaveLength(0);
+      const types = dispatch.getCalls().map(c => c.args[0].type);
+      expect(types).not.toContain(START_AI_CHAT_STREAM);
+    });
+
+    it('keeps the live socket when a stopped one reports its close', async () => {
+      const { getState, dispatch } = setup();
+
+      sendChatMessageStream('первый вопрос')(dispatch, getState);
+      await flushTicket();
+      stopAiChatStream()(dispatch, getState);
+
+      sendChatMessageStream('второй вопрос')(dispatch, getState);
+      await flushTicket();
+      const [first, second] = sockets;
+      expect(second).toBeDefined();
+
+      // закрытие первого сокета приезжает уже после отправки второго вопроса
+      first.onclose();
+      stopAiChatStream()(dispatch, getState);
+      expect(second.closed).toBe(true);
     });
   });
 });

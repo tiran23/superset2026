@@ -199,6 +199,7 @@ function streamOverWs(
   dispatch,
   { ticket, ws_url: wsUrl },
   { message, history, insights, chartsData },
+  gen,
 ) {
   return new Promise((resolve, reject) => {
     let socket;
@@ -209,6 +210,14 @@ function streamOverWs(
       reject(err);
       return;
     }
+    // забываем сокет, только пока он ещё наш: закрытие приходит асинхронно и
+    // после Stop успевает наступить, когда активен уже сокет следующего
+    // вопроса — обнулив ссылку на него, Stop на нём не закрыл бы ничего
+    const releaseSocket = () => {
+      if (activeSocket === socket) {
+        activeSocket = null;
+      }
+    };
     activeSocket = socket;
     dispatch(startAiChatStream());
 
@@ -217,6 +226,12 @@ function streamOverWs(
         JSON.stringify({ message, history, insights, charts_data: chartsData }),
       );
     socket.onmessage = event => {
+      // поколение сменилось (Stop или новая отправка) — токены этого сокета
+      // дописались бы в чужое сообщение
+      if (gen !== requestGeneration) {
+        socket.close();
+        return;
+      }
       let data;
       try {
         data = JSON.parse(event.data);
@@ -235,14 +250,14 @@ function streamOverWs(
           break;
         case 'final':
           finished = true;
-          activeSocket = null;
+          releaseSocket();
           dispatch(finishAiChatStream(data));
           socket.close();
           resolve();
           break;
         case 'error':
           finished = true;
-          activeSocket = null;
+          releaseSocket();
           dispatch(failAiChat(message));
           socket.close();
           resolve();
@@ -253,13 +268,13 @@ function streamOverWs(
     };
     socket.onerror = () => {
       if (!finished) {
-        activeSocket = null;
+        releaseSocket();
         socket.close();
         reject(new Error('ws error'));
       }
     };
     socket.onclose = () => {
-      activeSocket = null;
+      releaseSocket();
       if (!finished) {
         reject(new Error('ws closed'));
       }
@@ -315,16 +330,26 @@ export function sendChatMessageStream(text) {
       jsonPayload: { dashboard_id: dashboardInfo.id },
     })
       .then(({ json }) => {
+        // Stop успел сработать, пока летел запрос тикета: сокета ещё нет, и
+        // закрывать ему было нечего — открывать его теперь тем более не нужно
+        if (gen !== requestGeneration) {
+          return Promise.resolve();
+        }
         const result = json?.result || {};
         if (!result.ticket || !result.ws_url || typeof WebSocket === 'undefined') {
           return restFallback();
         }
-        return streamOverWs(dispatch, result, {
-          message: trimmed,
-          history,
-          insights,
-          chartsData,
-        }).catch(restFallback);
+        return streamOverWs(
+          dispatch,
+          result,
+          {
+            message: trimmed,
+            history,
+            insights,
+            chartsData,
+          },
+          gen,
+        ).catch(restFallback);
       })
       .catch(restFallback);
   };
