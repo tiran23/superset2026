@@ -20411,6 +20411,9 @@ msgstr "Не удалось сохранить настройку AI Insights"
 msgid "Resize chat panel"
 msgstr "Изменить ширину панели"
 
+msgid "Resize chat height"
+msgstr "Изменить высоту чата"
+
 msgid "Try asking"
 msgstr "Попробуйте спросить"
 

@@ -18,6 +18,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { Global } from '@emotion/react';
 import { css, keyframes, SafeMarkdown, styled, t } from '@superset-ui/core';
 import Button from 'src/components/Button';
 import { AntdButton } from 'src/components';
@@ -43,6 +44,7 @@ import {
 import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
 import getLayoutComponentFromChartId from 'src/dashboard/util/getLayoutComponentFromChartId';
 import { useChatPanelResize } from './useChatPanelResize';
+import { useChatSheet } from './useChatSheet';
 
 // стартовые подсказки (пустое состояние) — что можно спросить у ассистента
 const STARTER_PROMPTS = [
@@ -72,8 +74,8 @@ function toPlainText(content: string): string {
 // DashboardWrapper) и раздвигает контент, а не перекрывает его. Ширину колонки
 // задаёт Redux (aiChat.width), поэтому панель заполняет колонку на 100% и реально
 // меняет размер при ресайзе. Прилипает к верху и держит высоту вьюпорта, чтобы
-// поле ввода было видно. На узком экране (медиазапрос ниже) — overlay поверх
-// дашборда: колонка там сжала бы дашборд до нечитаемого.
+// поле ввода было видно. На узком экране (медиазапрос ниже) — шторка снизу:
+// колонка там сжала бы дашборд до нечитаемого.
 const PanelWrap = styled.div`
   ${({ theme }) => css`
     grid-column: 3;
@@ -91,20 +93,18 @@ const PanelWrap = styled.div`
     width: 100%;
     z-index: 100;
 
-    /* Узкий экран: панель ложится поверх дашборда на всю ширину, а не отбирает
-       у него колонку (DashboardWrapper третью колонку здесь не заводит).
-       z-index выше панели фильтров (101) — иначе она проступает сквозь overlay. */
+    /* Узкий экран: панель ложится шторкой снизу, дашборд остаётся виден и
+       работает сверху (DashboardWrapper третью колонку здесь не заводит).
+       left/top/width/height приходят инлайном из useChatSheet и считаются от
+       visualViewport: vw/vh/dvh считаются от layout viewport, а он на телефоне
+       больше экрана (без viewport-меты страница верстается в 980px и
+       показывается в масштабе ~0.4), и при зуме шторка уезжала бы за видимую
+       область вместе с полем ввода.
+       z-index выше панели фильтров (101) — иначе она проступает сквозь шторку. */
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       position: fixed;
-      top: ${MAIN_HEADER_HEIGHT}px;
-      left: 0;
-      /* ширина от экрана (vw), а НЕ 100% и не right:0: дашборд переполняет
-         страницу по горизонтали, и мобильный Chrome ради этого раздвигает
-         layout viewport, к которому привязаны fixed-элементы — панель уезжала
-         за край экрана вместе с полем ввода (замер на устройстве 390x844:
-         экран 390x844, раздвинутый layout 811x1756). Высоту даёт vh/dvh выше:
-         они тоже считаются от экрана. */
-      width: 100vw;
+      border-radius: ${theme.gridUnit * 3}px ${theme.gridUnit * 3}px 0 0;
+      overflow: hidden;
       z-index: 102;
       box-shadow: 0 0 ${theme.gridUnit * 3}px ${theme.colors.grayscale.light1};
     }
@@ -123,7 +123,7 @@ const ResizeHandle = styled.div`
     z-index: 2;
     touch-action: none;
 
-    /* в overlay-режиме панель и так во всю ширину — тянуть нечего */
+    /* в режиме шторки ширина равна видимой области — тянут высоту, не ширину */
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       display: none;
     }
@@ -141,6 +141,36 @@ const ResizeHandle = styled.div`
     &:active::after {
       width: 2px;
       background-color: ${theme.colors.primary.base};
+    }
+  `}
+`;
+
+// Ручка шторки: тянем вверх — выше, вниз — ниже, ниже порога — закрывается.
+// Только для узкого экрана: на широком высоту держит грид дашборда.
+// Полоска-«pill» внутри тап-цели в 44px: сама полоска тонкая, промахнуться по
+// ней пальцем нельзя. Размеры домножены на масштаб страницы (--ai-chat-zoom-out
+// из useChatSheet), иначе на ужатой странице 44px превращаются в 17 физических.
+const SheetHandle = styled.div`
+  ${({ theme }) => css`
+    display: none;
+
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: calc(44px * var(--ai-chat-zoom-out, 1));
+      cursor: row-resize;
+      touch-action: none;
+
+      &::after {
+        display: block;
+        content: '';
+        width: calc(36px * var(--ai-chat-zoom-out, 1));
+        height: calc(5px * var(--ai-chat-zoom-out, 1));
+        border-radius: calc(3px * var(--ai-chat-zoom-out, 1));
+        background-color: ${theme.colors.grayscale.light1};
+      }
     }
   `}
 `;
@@ -190,8 +220,8 @@ const HeaderActions = styled.div`
       gap: ${theme.gridUnit * 2}px;
 
       button {
-        min-width: 44px;
-        min-height: 44px;
+        min-width: calc(44px * var(--ai-chat-zoom-out, 1));
+        min-height: calc(44px * var(--ai-chat-zoom-out, 1));
       }
     }
   `}
@@ -483,6 +513,22 @@ const Composer = styled.div`
     display: flex;
     flex-direction: column;
     gap: ${theme.gridUnit * 2}px;
+
+    /* Браузер телефона зумит страницу при тапе в поле мельче 16px. Страница
+       уже показана в масштабе ~0.4, поэтому 16px берём в масштабе устройства
+       (--ai-chat-zoom-out из useChatSheet) — иначе поле «весит» 5 физических
+       пикселей и тап по нему уводит вёрстку за экран. */
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      textarea {
+        font-size: calc(16px * var(--ai-chat-zoom-out, 1));
+        /* autoSize меряет высоту по плейсхолдеру: на узкой шторке (сильный
+           зум) он не помещается в строку, поле раздувается до максимума строк
+           и уходит за нижний край. Потолок нужен с !important — свой autoSize
+           проставляет инлайном. */
+        max-height: calc(96px * var(--ai-chat-zoom-out, 1)) !important;
+        overflow-y: auto;
+      }
+    }
   `}
 `;
 
@@ -495,7 +541,8 @@ const ComposerActions = styled.div`
 
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
       button {
-        min-height: 44px;
+        min-width: calc(44px * var(--ai-chat-zoom-out, 1));
+        min-height: calc(44px * var(--ai-chat-zoom-out, 1));
       }
     }
   `}
@@ -562,6 +609,7 @@ export default function AiChatPanel() {
   const [openTraces, setOpenTraces] = useState<Record<number, boolean>>({});
   const messagesRef = useRef<HTMLDivElement>(null);
   const handleResizeStart = useChatPanelResize();
+  const sheet = useChatSheet();
   // «прилипание» к низу: пока пользователь у последнего сообщения, новые токены
   // догоняют его сами; стоит уйти вверх по истории — прокрутка его не дёргает
   const stickToBottom = useRef(true);
@@ -675,7 +723,16 @@ export default function AiChatPanel() {
     messages.length > 0 && !!messages[messages.length - 1].streaming;
 
   return (
-    <PanelWrap>
+    <PanelWrap style={sheet.style}>
+      {/* штатный фокус на графике (AnchorLink -> scrollIntoView) не знает про
+          шторку и оставлял бы график под ней */}
+      <Global
+        styles={css`
+          .anchor-link-container {
+            scroll-margin-bottom: var(--ai-chat-sheet-height, 0px);
+          }
+        `}
+      />
       <ResizeHandle
         role="separator"
         aria-orientation="vertical"
@@ -683,6 +740,13 @@ export default function AiChatPanel() {
         onPointerDown={handleResizeStart}
       />
       <Chrome data-test="ai-chat-panel">
+          <SheetHandle
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t('Resize chat height')}
+            onPointerDown={sheet.onHandlePointerDown}
+            data-test="ai-chat-sheet-handle"
+          />
           <Header>
             <Title>
               <Icons.Bolt iconSize="m" />
