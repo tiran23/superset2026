@@ -92,6 +92,7 @@ EXPLAIN_CHART_PROMPT = (
     "как гипотезу); (5) короткий вывод. Опирайся ТОЛЬКО на присланные данные; "
     "если строк нет (no_data) — одной фразой скажи, что цифры недоступны. "
     + SAFETY_DATA_NOT_INSTRUCTIONS + " " + COMPARISON_NORMALIZATION_RULE + " "
+    + TIME_VALUES_WITH_YEAR_RULE + " "
     "Верни ПРОСТО ТЕКСТ объяснения, без JSON и markdown."
 )
 

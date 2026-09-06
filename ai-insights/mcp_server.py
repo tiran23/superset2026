@@ -8,13 +8,18 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import Annotated
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
+
+from core.time_values import (
+    TIME_COLUMN_NAMES,
+    isoformat_time_columns,
+    time_axis_labels,
+)
 
 logger = logging.getLogger("ai-insights.mcp")
 
@@ -85,52 +90,6 @@ def _truncate_rows(data: dict) -> dict:
         if isinstance(rows, list) and len(rows) > MAX_DATA_ROWS:
             query["data"] = rows[:MAX_DATA_ROWS]
             query["data_truncated"] = True
-    return data
-
-
-# Имена колонок, которыми Superset отдаёт время без явной оси (legacy-виз).
-_TIME_COLUMN_NAMES = frozenset({"__timestamp", "ds", "date", "dttm"})
-# Порог отделяет метку времени от обычной целой метрики: 1e11 мс = 1973 год.
-_EPOCH_MS_MIN = 10**11
-
-
-def _epoch_ms_to_iso(value):
-    """epoch-миллисекунды -> ``YYYY-MM-DD``; всё остальное возвращается как есть."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return value
-    if abs(value) < _EPOCH_MS_MIN:
-        return value
-    try:
-        return datetime.fromtimestamp(value / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
-    except (OverflowError, OSError, ValueError):
-        return value
-
-
-def _time_axis_labels(query_context: dict) -> set:
-    """Метки колонок, построенных как ось времени (BASE_AXIS из x_axis/granularity_sqla)."""
-    labels = set()
-    for query in query_context.get("queries", []) or []:
-        for col in query.get("columns", []) or []:
-            if isinstance(col, dict) and col.get("columnType") == "BASE_AXIS":
-                label = col.get("label") or col.get("sqlExpression")
-                if isinstance(label, str):
-                    labels.add(label)
-    return labels
-
-
-def _isoformat_time_columns(data: dict, time_columns: set | None = None) -> dict:
-    """Значения временных колонок в строках результата -> ISO-дата ``YYYY-MM-DD``.
-
-    Иначе модель видит epoch-миллисекунды и называет месяцы без года («Январь …
-    Декабрь, Январь следующего года»). Временная колонка — либо построенная как
-    ось времени (``time_columns``), либо с типичным для Superset именем."""
-    names = _TIME_COLUMN_NAMES | (time_columns or set())
-    for query in data.get("result", []) or []:
-        for row in query.get("data") or []:
-            if not isinstance(row, dict):
-                continue
-            for col in names & row.keys():
-                row[col] = _epoch_ms_to_iso(row[col])
     return data
 
 
@@ -271,23 +230,25 @@ def _collect_keys(fd: dict, keys: tuple) -> list:
 def _time_axis_column(fd: dict):
     """Колонка оси времени: x_axis (echarts) или granularity_sqla (legacy).
 
-    Возвращает BASE_AXIS-колонку с timeGrain (тот же формат, что строит
-    buildQuery плагинов), adhoc-словарь как есть, либо None."""
+    Возвращает BASE_AXIS-колонку (тот же формат, что строит buildQuery плагинов:
+    без time_grain_sqla он тоже помечает ось BASE_AXIS, просто без timeGrain),
+    adhoc-словарь как есть, либо None. Пометка нужна и на выходе: по ней ось
+    узнаётся в строках ответа и переводится в ISO."""
     col = fd.get("x_axis") or fd.get("granularity_sqla")
     if not col:
         return None
     if isinstance(col, dict):
         return col
     grain = fd.get("time_grain_sqla")
+    axis = {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": col,
+        "label": col,
+        "expressionType": "SQL",
+    }
     if grain:
-        return {
-            "columnType": "BASE_AXIS",
-            "sqlExpression": col,
-            "label": col,
-            "expressionType": "SQL",
-            "timeGrain": grain,
-        }
-    return col
+        axis["timeGrain"] = grain
+    return axis
 
 
 def _simple_filters(fd: dict) -> list:
@@ -443,9 +404,9 @@ def _run_query_context(query_context: dict) -> dict:
         logger.warning(
             "chart/data: данные не готовы за %d повторов (async)", ASYNC_POLL_ATTEMPTS
         )
-    return _isoformat_time_columns(
+    return isoformat_time_columns(
         _truncate_rows(data if isinstance(data, dict) else {}),
-        _time_axis_labels(query_context),
+        TIME_COLUMN_NAMES | time_axis_labels(query_context),
     )
 
 
@@ -639,6 +600,11 @@ def query_dataset(
     detail = _get(f"/api/v1/dataset/{dataset_id}").get("result", {})
     # ограничиваем число колонок, чтобы широкие таблицы не раздували payload/контекст
     columns = [c.get("column_name") for c in detail.get("columns", [])][:50]
+    # схема датасета известна: время берём по is_dttm, а не по имени колонки —
+    # иначе большое целое в колонке «date» превратится в дату
+    time_columns = {
+        c.get("column_name") for c in detail.get("columns", []) if c.get("is_dttm")
+    }
     row_limit = min(int(limit or MAX_DATA_ROWS), MAX_DATA_ROWS)
     query_context = {
         "datasource": {"id": dataset_id, "type": "table"},
@@ -647,7 +613,9 @@ def query_dataset(
         "result_type": "full",
     }
     data = _post("/api/v1/chart/data", query_context)
-    return _annotate_if_empty(_isoformat_time_columns(_truncate_rows(data)))
+    return _annotate_if_empty(
+        isoformat_time_columns(_truncate_rows(data), time_columns)
+    )
 
 
 if __name__ == "__main__":

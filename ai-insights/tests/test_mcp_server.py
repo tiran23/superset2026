@@ -231,6 +231,8 @@ import json  # noqa: E402 — блок фикстур viz-типов ниже
 
 import mcp_server as m  # noqa: E402
 
+from core import time_values  # noqa: E402
+
 
 def _fd(**kw):
     base = {"datasource": "20__table", "viz_type": "table"}
@@ -320,13 +322,14 @@ def test_builder_time_range_and_simple_filters_pass_through():
     assert q["filters"] == [{"col": "state", "op": "==", "val": "CA"}]
 
 
-# --- временные колонки: epoch-миллисекунды -> ISO-дата ---------------------
+# --- временные колонки: epoch-миллисекунды -> ISO-строка -------------------
 
 
 def test_iso_time_columns_converts_named_time_column():
     # 1704067200000 = 2024-01-01 UTC
-    data = m._isoformat_time_columns(
-        {"result": [{"data": [{"__timestamp": 1704067200000, "sum__profit": 10}]}]}
+    data = time_values.isoformat_time_columns(
+        {"result": [{"data": [{"__timestamp": 1704067200000, "sum__profit": 10}]}]},
+        time_values.TIME_COLUMN_NAMES,
     )
     row = data["result"][0]["data"][0]
     assert row["__timestamp"] == "2024-01-01"
@@ -335,20 +338,34 @@ def test_iso_time_columns_converts_named_time_column():
 
 def test_iso_time_columns_converts_time_axis_label():
     # колонка оси времени называется как угодно — узнаём её по BASE_AXIS
-    data = m._isoformat_time_columns(
+    data = time_values.isoformat_time_columns(
         {"result": [{"data": [{"period": 1709251200000}]}]}, {"period"}
     )
     assert data["result"][0]["data"][0]["period"] == "2024-03-01"
 
 
 def test_iso_time_columns_leaves_non_epoch_values():
-    data = m._isoformat_time_columns(
-        {"result": [{"data": [{"date": "2024-01-01", "ds": None, "dttm": 42}]}]}
+    data = time_values.isoformat_time_columns(
+        {"result": [{"data": [{"date": "2024-01-01", "ds": None, "dttm": 42}]}]},
+        time_values.TIME_COLUMN_NAMES,
     )
     row = data["result"][0]["data"][0]
     assert row["date"] == "2024-01-01"  # уже строка
     assert row["ds"] is None
     assert row["dttm"] == 42  # слишком мало для epoch-ms — не дата
+
+
+def test_iso_time_columns_keeps_time_of_day():
+    # ряд PT1H: сутки из 24 значений обязаны остаться различимыми
+    day_start = 1704067200000
+    rows = [{"__timestamp": day_start + hour * 3600_000} for hour in range(24)]
+    data = time_values.isoformat_time_columns(
+        {"result": [{"data": rows}]}, time_values.TIME_COLUMN_NAMES
+    )
+    stamps = [row["__timestamp"] for row in data["result"][0]["data"]]
+    assert len(set(stamps)) == 24
+    assert stamps[0] == "2024-01-01"  # полночь — дата без времени
+    assert stamps[13] == "2024-01-01 13:00"
 
 
 def test_time_axis_labels_from_query_context():
@@ -363,7 +380,7 @@ def test_time_axis_labels_from_query_context():
             }
         ]
     }
-    assert m._time_axis_labels(qc) == {"period"}
+    assert time_values.time_axis_labels(qc) == {"period"}
 
 
 def test_run_query_context_isoformats_time_axis(monkeypatch):
@@ -378,6 +395,37 @@ def test_run_query_context_isoformats_time_axis(monkeypatch):
     }
     out = m._run_query_context(qc)
     assert out["result"][0]["data"][0]["date"] == "2024-01-01"
+
+
+def test_builder_time_axis_without_grain_stays_recognizable():
+    # без time_grain_sqla ось всё равно помечается BASE_AXIS — иначе её значения
+    # не опознаются как время в строках ответа
+    fd = _fd(viz_type="line", granularity_sqla="period", metrics=["count"])
+    qc = m._query_context_from_form_data(_chart(fd))
+    assert time_values.time_axis_labels(qc) == {"period"}
+
+
+def test_query_dataset_isoformats_only_dttm_columns(monkeypatch):
+    monkeypatch.setattr(
+        m, "_get",
+        lambda path: {
+            "result": {
+                "columns": [
+                    {"column_name": "date", "is_dttm": False},
+                    {"column_name": "started_at", "is_dttm": True},
+                ]
+            }
+        },
+    )
+    monkeypatch.setattr(
+        m, "_post",
+        lambda path, body: {
+            "result": [{"data": [{"date": 1704067200000, "started_at": 1704067200000}]}]
+        },
+    )
+    row = m.query_dataset(3)["result"][0]["data"][0]
+    assert row["date"] == 1704067200000  # не время по схеме — большое целое как есть
+    assert row["started_at"] == "2024-01-01"
 
 
 def test_get_chart_data_marks_saved_coverage(monkeypatch):

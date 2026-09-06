@@ -8,12 +8,17 @@
 import json
 from typing import Optional
 
+from core import time_values
+
 
 class ChartsIndex:
     def __init__(self, items: Optional[list]) -> None:
         self._by_id: dict = {}
         for item in items or []:
             if isinstance(item, dict) and item.get("chart_id") is not None:
+                # время с экрана приходит epoch-миллисекундами, как и из MCP:
+                # нормализуем на входе, чтобы обе ветки промпта видели даты
+                time_values.isoformat_rows(item.get("rows"))
                 self._by_id[int(item["chart_id"])] = item
 
     def __bool__(self) -> bool:

@@ -31,6 +31,16 @@ def test_index_misses():
     assert ChartsIndex(None).tool_payload(5) is None
 
 
+def test_index_isoformats_epoch_time_column():
+    # 1704067200000 = 2024-01-01 UTC: иначе модель диктует голые миллисекунды
+    idx = ChartsIndex(
+        [_item(colnames=["__timestamp", "cnt"],
+               rows=[{"__timestamp": 1704067200000, "cnt": 3}])]
+    )
+    assert idx.tool_payload(5)["result"][0]["data"][0]["__timestamp"] == "2024-01-01"
+    assert "2024-01-01" in idx.prompt_block()
+
+
 def test_prompt_block_lists_charts():
     idx = ChartsIndex([_item(), _item(cid=6, slice_name="Второй", truncated=True)])
     block = idx.prompt_block(max_rows=10)
