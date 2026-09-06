@@ -1,4 +1,4 @@
-"""Тесты WebSocket-эндпоинта стриминга (app.ws_chat)."""
+"""Тесты эндпоинтов сервиса: REST (/chat, /explain) и WebSocket-стриминг."""
 import importlib
 import os
 
@@ -18,6 +18,67 @@ def _drain_until_final(ws):
         if ev.get("type") == "final":
             break
     return events
+
+
+def test_chat_rejects_request_without_ticket():
+    client = TestClient(app.app)
+    assert client.post("/chat", json={"message": "привет"}).status_code == 401
+
+
+def test_explain_rejects_request_without_ticket():
+    client = TestClient(app.app)
+    assert client.post("/explain", json={"dashboard_id": 5}).status_code == 401
+
+
+def test_chat_takes_dashboard_id_from_ticket_not_body(monkeypatch):
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 5})
+    seen = {}
+
+    async def fake_chat_agent(
+        message, dashboard_id, history, emit=None, insights=None, charts_data=None
+    ):
+        seen["dashboard_id"] = dashboard_id
+        return {"reply": "ok", "references": [], "intent": "smalltalk", "cached": False}
+
+    monkeypatch.setattr(app, "chat_agent", fake_chat_agent)
+    client = TestClient(app.app)
+    resp = client.post(
+        "/chat",
+        json={"message": "привет", "dashboard_id": 999},
+        headers={"X-AI-Ticket": "ok"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["reply"] == "ok"
+    assert seen["dashboard_id"] == 5  # из тикета, а не из тела запроса
+
+
+def test_explain_takes_dashboard_id_from_ticket(monkeypatch):
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": 7})
+    seen = {}
+
+    async def fake_run(dashboard_id, emit=None):
+        seen["dashboard_id"] = dashboard_id
+        return {"5": "объяснение"}
+
+    monkeypatch.setattr(app, "run_explain", fake_run)
+    client = TestClient(app.app)
+    resp = client.post(
+        "/explain", json={"dashboard_id": 999}, headers={"X-AI-Ticket": "ok"}
+    )
+
+    assert resp.status_code == 200
+    assert seen["dashboard_id"] == 7
+    assert resp.json()["explanations"] == {"5": "объяснение"}
+
+
+def test_explain_rejects_ticket_without_dashboard(monkeypatch):
+    monkeypatch.setattr(ws_ticket, "verify", lambda t, s: {"uid": 1, "did": None})
+    client = TestClient(app.app)
+    assert (
+        client.post("/explain", json={}, headers={"X-AI-Ticket": "ok"}).status_code
+        == 401
+    )
 
 
 def test_ws_chat_streams_events(monkeypatch):

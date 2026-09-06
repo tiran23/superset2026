@@ -24,6 +24,7 @@ from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.ai_insights import llm
+from tests.unit_tests.ai_insights.ws_ticket_test import _decode
 
 
 def _mock_response(payload: dict) -> MagicMock:
@@ -77,6 +78,48 @@ def test_chat_defaults_history_to_empty_list(mocker: MockerFixture) -> None:
     _, kwargs = post.call_args
     assert kwargs["json"]["dashboard_id"] is None
     assert kwargs["json"]["history"] == []
+
+
+def test_chat_sends_ticket_the_service_can_verify(mocker: MockerFixture) -> None:
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
+    )
+    mocker.patch("superset.ai_insights.llm.get_user_id", return_value=42)
+    post = mocker.patch(
+        "superset.ai_insights.llm.requests.post",
+        return_value=_mock_response({"reply": "ok"}),
+    )
+
+    llm.chat(message="hi", dashboard_id=7)
+
+    _, kwargs = post.call_args
+    payload = _decode(kwargs["headers"]["X-AI-Ticket"], "unit-secret")
+    assert payload["uid"] == 42
+    assert payload["did"] == 7  # сервис берёт дашборд отсюда, а не из тела
+
+
+def test_explain_sends_ticket_with_dashboard(mocker: MockerFixture) -> None:
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
+    )
+    mocker.patch("superset.ai_insights.llm.get_user_id", return_value=1)
+    post = mocker.patch(
+        "superset.ai_insights.llm.requests.post",
+        return_value=_mock_response({"explanations": {}}),
+    )
+
+    llm.explain_dashboard(5)
+
+    _, kwargs = post.call_args
+    assert _decode(kwargs["headers"]["X-AI-Ticket"], "unit-secret")["did"] == 5
 
 
 def test_chat_raises_on_http_error(mocker: MockerFixture) -> None:

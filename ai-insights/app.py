@@ -1,8 +1,9 @@
 """Сервис AI Insights (Python 3.11) — HTTP-слой.
 
-Эндпоинты:
-- ``POST /explain {dashboard_id}`` — объяснения по каждому графику ``{chart_id: text}``;
-- ``POST /chat {message, dashboard_id?, history?}`` — чат-агент по данным БД
+Эндпоинты (REST и WS одинаково требуют подписанный тикет Superset, dashboard_id
+берётся из него):
+- ``POST /explain`` — объяснения по каждому графику ``{chart_id: text}``;
+- ``POST /chat {message, history?}`` — чат-агент по данным БД
   (plan-and-execute + reranking + триаж + кеш, строгий grounding).
 
 Бизнес-логика: features/chat.py, features/explain.py
@@ -16,9 +17,9 @@ import logging
 import os
 from typing import Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
-from starlette.status import WS_1008_POLICY_VIOLATION
+from starlette.status import HTTP_401_UNAUTHORIZED, WS_1008_POLICY_VIOLATION
 
 from auth import ws_ticket
 from features.chat import chat_agent
@@ -47,10 +48,6 @@ if not _WS_SECRET or _WS_SECRET == "dev-ai-insights-ws-secret":
 app = FastAPI(title="Superset AI Insights")
 
 
-class ExplainRequest(BaseModel):
-    dashboard_id: int
-
-
 class ChatMessage(BaseModel):
     role: str
     content: str
@@ -58,12 +55,26 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str
-    dashboard_id: Optional[int] = None
     history: list[ChatMessage] = []
     # готовые AI-объяснения графиков текущего дашборда (с фронта) как доп. контекст
     insights: Optional[list] = None
     # фактические данные графиков открытого дашборда (канал точных цифр с экрана)
     charts_data: Optional[list] = None
+
+
+def _ticket_payload(ticket: str) -> dict:
+    """Payload подписанного тикета Superset; невалидный или отсутствующий → 401.
+
+    Порт сервиса открыт в локальную сеть, а MCP ходит под admin: доверяя
+    dashboard_id из тела, сервис отдал бы данные любого дашборда любому соседу
+    по сети. Тикет — тот же, что у WS: подтверждает и пользователя, и дашборд.
+    """
+    payload = ws_ticket.verify(ticket, os.environ.get("AI_INSIGHTS_WS_SECRET", ""))
+    if payload is None:
+        raise HTTPException(
+            status_code=HTTP_401_UNAUTHORIZED, detail="Невалидный тикет"
+        )
+    return payload
 
 
 @app.get("/health")
@@ -72,29 +83,32 @@ def health() -> dict:
 
 
 @app.post("/explain")
-async def explain(req: ExplainRequest) -> dict:
+async def explain(x_ai_ticket: str = Header("")) -> dict:
+    payload = _ticket_payload(x_ai_ticket)
+    dashboard_id = payload.get("did")
+    if dashboard_id is None:
+        raise HTTPException(
+            status_code=HTTP_401_UNAUTHORIZED, detail="В тикете нет дашборда"
+        )
     try:
         explanations = await asyncio.wait_for(
-            run_explain(req.dashboard_id), timeout=PIPELINE_TIMEOUT
+            run_explain(dashboard_id), timeout=PIPELINE_TIMEOUT
         )
     except asyncio.TimeoutError:
-        logger.warning("Таймаут конвейера объяснений (dashboard=%s)", req.dashboard_id)
+        logger.warning("Таймаут конвейера объяснений (dashboard=%s)", dashboard_id)
         explanations = {}
     return {"explanations": explanations}
 
 
 @app.post("/chat")
-async def chat(req: ChatRequest) -> dict:
-    # ВНИМАНИЕ: REST-путь доверяет dashboard_id из запроса (в отличие от WS, где он
-    # берётся из подписанного тикета). Эндпоинт рассчитан ТОЛЬКО на внутреннюю сеть
-    # (Superset-прокси). Не выставлять наружу без проверки тикета — иначе можно
-    # запросить чужой дашборд (MCP ходит под admin). См. техдолг RBAC (Q9).
+async def chat(req: ChatRequest, x_ai_ticket: str = Header("")) -> dict:
+    payload = _ticket_payload(x_ai_ticket)
     history = [{"role": m.role, "content": m.content} for m in req.history]
     try:
         return await asyncio.wait_for(
             chat_agent(
                 req.message,
-                req.dashboard_id,
+                payload.get("did"),
                 history,
                 insights=req.insights,
                 charts_data=req.charts_data,

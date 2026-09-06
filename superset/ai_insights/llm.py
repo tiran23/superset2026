@@ -5,7 +5,22 @@ import logging
 import requests
 from flask import current_app
 
+from superset.ai_insights.ws_ticket import mint
+from superset.utils.core import get_user_id
+
 logger = logging.getLogger(__name__)
+
+
+def _ticket_headers(dashboard_id: int | None) -> dict[str, str]:
+    """Заголовок с подписанным тикетом для сервиса AI Insights.
+
+    Порт сервиса открыт в локальную сеть (WS с телефона), поэтому телу запроса
+    он не доверяет: и пользователя, и dashboard_id берёт из подписи — так же,
+    как на WS-пути. Доступ к дашборду проверяет вызывающий API до выпуска тикета.
+    """
+    secret = current_app.config.get("AI_INSIGHTS_WS_SECRET") or ""
+    ticket = mint(secret, user_id=get_user_id(), dashboard_id=dashboard_id)
+    return {"X-AI-Ticket": ticket}
 
 
 def explain_dashboard(dashboard_id: int) -> dict:
@@ -19,6 +34,7 @@ def explain_dashboard(dashboard_id: int) -> dict:
     resp = requests.post(
         f"{base}/explain",
         json={"dashboard_id": dashboard_id},
+        headers=_ticket_headers(dashboard_id),
         timeout=120,
     )
     resp.raise_for_status()
@@ -48,6 +64,7 @@ def chat(
             "insights": insights or [],
             "charts_data": charts_data or [],
         },
+        headers=_ticket_headers(dashboard_id),
         timeout=120,
     )
     resp.raise_for_status()
