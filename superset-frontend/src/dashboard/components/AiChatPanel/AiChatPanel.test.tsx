@@ -40,7 +40,22 @@ const pointerEvent = (type: string, clientX: number) =>
     clientX,
   });
 
+const realMatchMedia = window.matchMedia;
+
+const mockNarrowScreen = () => {
+  window.matchMedia = jest.fn().mockImplementation(query => ({
+    matches: true,
+    media: query,
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+  }));
+};
+
 describe('AiChatPanel', () => {
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
   it('renders nothing when closed', () => {
     const { container } = renderPanel({
       open: false,
@@ -182,6 +197,46 @@ describe('AiChatPanel', () => {
     fireEvent(window, pointerEvent('pointermove', 400));
     // после отпускания панель за указателем не тянется
     expect(store.getState().aiChat.width).toBe(460);
+  });
+
+  it('offers a width handle for the column layout and a height handle for the sheet', () => {
+    renderPanel({ open: true, loading: false, messages: [], width: 400 });
+    // hidden: true — ручку шторки скрывает базовое правило `display: none`,
+    // показывает её медиазапрос, а его jsdom не считает
+    expect(
+      screen
+        .getAllByRole('separator', { hidden: true })
+        .map(handle => handle.getAttribute('aria-orientation')),
+    ).toEqual(['vertical', 'horizontal']);
+    expect(screen.getByTestId('ai-chat-sheet-handle')).toHaveAttribute(
+      'aria-label',
+    );
+  });
+
+  it('sizes the panel from the visible area only on a narrow screen', () => {
+    // раскладку переключает медиазапрос, который jsdom не считает; в JS от
+    // ширины экрана зависит геометрия шторки — её и проверяем
+    const panelWrap = (rendered: { container: HTMLElement }) =>
+      rendered.container.querySelector('[data-test="ai-chat-panel"]')
+        ?.parentElement as HTMLElement;
+
+    const wide = renderPanel({
+      open: true,
+      loading: false,
+      messages: [],
+      width: 400,
+    });
+    // 55% от высоты видимой области (в jsdom это window.innerHeight = 768)
+    expect(panelWrap(wide)).not.toHaveStyle({ height: '422px' });
+
+    mockNarrowScreen();
+    const narrow = renderPanel({
+      open: true,
+      loading: false,
+      messages: [],
+      width: 400,
+    });
+    expect(panelWrap(narrow)).toHaveStyle({ height: '422px', top: '346px' });
   });
 
   it('collapses the thinking trace on a finished answer and expands it on click', () => {
