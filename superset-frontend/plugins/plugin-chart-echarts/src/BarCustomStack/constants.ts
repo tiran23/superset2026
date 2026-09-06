@@ -41,8 +41,6 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   legendMargin: null,
   legendOrientation: LegendOrientation.Top,
   legendType: LegendType.Scroll,
-  // LegendFormData.showLegend — boolean; enum LegendMode в ../types не существует,
-  // обращение к нему роняло весь бандл на старте (TypeError при вычислении модуля)
   showLegend: true,
   // ...DEFAULT_TITLE_FORM_DATA, // TODO: figure out why these break things for stories (e.g. Bubble Chart)
   // here are the contents of DEFAULT_TITLE_FORM_DATA:
@@ -105,6 +103,7 @@ export const DEFAULTS: Required<MarketGridLayoutOptions> = {
   groupGapPct: 2,
   outerLeftPct: 3,
   outerRightPct: 2,
-  topPx: 40,
+  topPx: 25,
   bottomPx: 20,
+  xAxisMargin: 10,
 };

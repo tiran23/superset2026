@@ -15,9 +15,9 @@ import {
 } from './customSettingsHelpers';
 import { getEchartLabelColor } from './getEchartLabelColor';
 
-// Цвет подписей по умолчанию; переопределяется палитрой заказа
-// (DashboardPage -> setDefaultColor), поэтому это live-binding, а не const.
-export let DEFAULT_COLOR = '#262626';
+// Цвет подписей по умолчанию; палитра заказа переопределяет его через
+// setDefaultColor (DashboardPage), поэтому переменная изменяемая.
+let DEFAULT_COLOR = '#262626';
 export const setDefaultColor = (color: string) => {
   DEFAULT_COLOR = color;
 };
@@ -469,13 +469,7 @@ export const applyCustomSettings = (
       totalValueFormatter,
     );
   }
-  // Хелпер объявлен в импорте, но в кодовой базе не определён: без защиты
-  // падает transformProps всех echarts-чартов. Вызов пропускается, пока
-  // реализация не появится; проводка при этом остаётся рабочей.
-  const resultOptions =
-    typeof applyFactLimitsToOptions === 'function'
-      ? applyFactLimitsToOptions(newOptions, formData)
-      : newOptions;
+  const resultOptions = applyFactLimitsToOptions(newOptions, formData);
 
   // Dynamic axis bounds are resolved last
   const { __dynamicAxisBounds: dynamicAxisBounds, ...finalOptions } =

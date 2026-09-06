@@ -34,6 +34,7 @@ export const HelpModalWrapper = ({
       editableTitleProps={editableTitleProps}
       onSaveDescriptionExtraText={onSaveDescriptionExtraText}
       dashboardDescriptionExtra={dashboardDescription}
+      canWriteDashboard={canWriteDashboard}
     />
   );
 };
