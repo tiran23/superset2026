@@ -41,14 +41,20 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
     }
   }, [dispatch]);
 
-  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
   const latestWidthRef = useRef(width);
   latestWidthRef.current = width;
 
   const handleResizeMove = useCallback(
     (e: PointerEvent) => {
       const drag = dragRef.current;
-      if (!drag) return;
+      // слушатели висят на window, поэтому сюда доезжают и события второго
+      // указателя: тянет только тот, которым жест начали
+      if (!drag || e.pointerId !== drag.pointerId) return;
       const next = Math.min(
         Math.max(drag.startWidth + (drag.startX - e.clientX), MIN_WIDTH),
         MAX_WIDTH,
@@ -59,27 +65,39 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
     [dispatch],
   );
 
-  const handleResizeEnd = useCallback(() => {
-    dragRef.current = null;
-    document.body.style.userSelect = '';
-    document.body.style.cursor = '';
-    window.removeEventListener('pointermove', handleResizeMove);
-    window.removeEventListener('pointerup', handleResizeEnd);
-    window.removeEventListener('pointercancel', handleResizeEnd);
-    try {
-      localStorage.setItem(WIDTH_STORAGE_KEY, String(latestWidthRef.current));
-    } catch (e) {
-      // localStorage может быть недоступен — не критично
-    }
-  }, [handleResizeMove]);
+  const handleResizeEnd = useCallback(
+    (e: PointerEvent) => {
+      const drag = dragRef.current;
+      // чужой указатель не должен обрывать жест
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      dragRef.current = null;
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('pointermove', handleResizeMove);
+      window.removeEventListener('pointerup', handleResizeEnd);
+      window.removeEventListener('pointercancel', handleResizeEnd);
+      try {
+        localStorage.setItem(WIDTH_STORAGE_KEY, String(latestWidthRef.current));
+      } catch (err) {
+        // localStorage может быть недоступен — не критично
+      }
+    },
+    [handleResizeMove],
+  );
 
   const handleResizeStart = useCallback(
     (e: React.PointerEvent) => {
+      // второй указатель на ручке не перехватывает уже начатый жест
+      if (dragRef.current) return;
       e.preventDefault();
       // захват указателя: движение и отпускание доезжают до нас, даже когда
       // палец/курсор ушёл с узкой ручки (в jsdom метода нет — оттого `?.`)
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      dragRef.current = { startX: e.clientX, startWidth: width };
+      dragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: width,
+      };
       document.body.style.userSelect = 'none';
       document.body.style.cursor = 'col-resize';
       window.addEventListener('pointermove', handleResizeMove);
@@ -89,9 +107,12 @@ export function useChatPanelResize(): (e: React.PointerEvent) => void {
     [width, handleResizeMove, handleResizeEnd],
   );
 
-  // снять слушатели, если панель размонтировали посреди ресайза
+  // снять слушатели и следы жеста на body, если панель размонтировали посреди
+  // ресайза: pointerup до неё уже не доедет
   useEffect(
     () => () => {
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
       window.removeEventListener('pointermove', handleResizeMove);
       window.removeEventListener('pointerup', handleResizeEnd);
       window.removeEventListener('pointercancel', handleResizeEnd);

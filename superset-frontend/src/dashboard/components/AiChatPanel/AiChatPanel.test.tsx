@@ -17,6 +17,7 @@
  * under the License.
  */
 import React from 'react';
+import { t } from '@superset-ui/core';
 import {
   createStore,
   fireEvent,
@@ -35,9 +36,18 @@ const renderPanel = (aiChatState: object) =>
 
 // jsdom не реализует конструктор PointerEvent, а fireEvent.pointerDown молча
 // откатывается на голый Event и теряет clientX — собираем событие вручную
-const pointerEvent = (type: string, clientX: number) =>
+const pointerEvent = (type: string, clientX: number, pointerId = 1) =>
   Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
     clientX,
+    pointerId,
+  });
+
+// hidden: true — вторую ручку (шторки) скрывает базовое правило `display: none`,
+// показывает её медиазапрос, а его jsdom не считает
+const widthHandle = () =>
+  screen.getByRole('separator', {
+    name: t('Resize chat panel'),
+    hidden: true,
   });
 
 const realMatchMedia = window.matchMedia;
@@ -54,6 +64,7 @@ const mockNarrowScreen = () => {
 describe('AiChatPanel', () => {
   afterEach(() => {
     window.matchMedia = realMatchMedia;
+    localStorage.clear();
   });
 
   it('renders nothing when closed', () => {
@@ -188,7 +199,7 @@ describe('AiChatPanel', () => {
     );
     render(<AiChatPanel />, { store });
 
-    fireEvent(screen.getByRole('separator'), pointerEvent('pointerdown', 600));
+    fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
     fireEvent(window, pointerEvent('pointermove', 540));
     // ручку тянут влево на 60px — панель на столько же шире
     expect(store.getState().aiChat.width).toBe(460);
@@ -199,18 +210,50 @@ describe('AiChatPanel', () => {
     expect(store.getState().aiChat.width).toBe(460);
   });
 
+  // слушатели висят на window, поэтому события второго указателя доезжают до
+  // обработчиков ресайза
+  it('keeps the resize with the pointer that started it', () => {
+    const store = createStore(
+      { aiChat: { open: true, loading: false, messages: [], width: 400 } },
+      { aiChat },
+    );
+    render(<AiChatPanel />, { store });
+
+    fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
+    fireEvent(widthHandle(), pointerEvent('pointerdown', 300, 2));
+    fireEvent(window, pointerEvent('pointermove', 500, 2));
+    fireEvent(window, pointerEvent('pointerup', 500, 2));
+    expect(store.getState().aiChat.width).toBe(400);
+
+    // жест первого указателя не оборван
+    fireEvent(window, pointerEvent('pointermove', 540));
+    expect(store.getState().aiChat.width).toBe(460);
+  });
+
+  it('clears the body styles when the panel unmounts mid-resize', () => {
+    const { unmount } = renderPanel({
+      open: true,
+      loading: false,
+      messages: [],
+      width: 400,
+    });
+    fireEvent(widthHandle(), pointerEvent('pointerdown', 600));
+    expect(document.body).toHaveStyle({
+      cursor: 'col-resize',
+      userSelect: 'none',
+    });
+
+    unmount();
+    expect(document.body).not.toHaveStyle({ cursor: 'col-resize' });
+    expect(document.body).not.toHaveStyle({ userSelect: 'none' });
+  });
+
   it('offers a width handle for the column layout and a height handle for the sheet', () => {
     renderPanel({ open: true, loading: false, messages: [], width: 400 });
-    // hidden: true — ручку шторки скрывает базовое правило `display: none`,
-    // показывает её медиазапрос, а его jsdom не считает
-    expect(
-      screen
-        .getAllByRole('separator', { hidden: true })
-        .map(handle => handle.getAttribute('aria-orientation')),
-    ).toEqual(['vertical', 'horizontal']);
-    expect(screen.getByTestId('ai-chat-sheet-handle')).toHaveAttribute(
-      'aria-label',
-    );
+    expect(widthHandle()).toHaveAttribute('aria-orientation', 'vertical');
+    const sheetHandle = screen.getByTestId('ai-chat-sheet-handle');
+    expect(sheetHandle).toHaveAttribute('aria-orientation', 'horizontal');
+    expect(sheetHandle).toHaveAttribute('aria-label', t('Resize chat height'));
   });
 
   it('sizes the panel from the visible area only on a narrow screen', () => {
