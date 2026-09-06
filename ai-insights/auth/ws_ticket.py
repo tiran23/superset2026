@@ -30,8 +30,12 @@ def verify(ticket: str, secret: str) -> Optional[dict]:
         if not hmac.compare_digest(_b64decode(sig_b64), expected):
             return None
         payload = json.loads(_b64decode(body_b64))
-    except (ValueError, json.JSONDecodeError):
-        return None
-    if float(payload.get("exp", 0)) < time.time():
+        # подписать можно любой JSON, а не только объект: список/строка ниже
+        # уронили бы .get(), нечисловой exp — float()
+        if not isinstance(payload, dict):
+            return None
+        if float(payload.get("exp", 0)) < time.time():
+            return None
+    except (TypeError, ValueError, json.JSONDecodeError):
         return None
     return payload

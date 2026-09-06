@@ -3,7 +3,7 @@ import logging
 import os
 from typing import Optional
 
-from agent.mcp import dispatch_tool
+from agent.mcp import MAX_TOOL_RESULT_CHARS, dispatch_tool
 
 logger = logging.getLogger("ai-insights.agent")
 
@@ -17,7 +17,7 @@ STALL_LIMIT = int(os.environ.get("AI_STALL_LIMIT", "3"))
 async def _execute_tool_calls(session, calls, seen: dict, on_tool=None, override=None):
     """Выполняет список вызовов инструментов с дедупликацией.
 
-    Повторный ``(name, args)`` берётся из ``seen`` без обращения к MCP.
+    Повторный ``(name, args)`` берётся из ``seen`` без обращения к MCP и ``override``.
     ``override`` — async-перехватчик ``(name, arguments_json) -> str | None``:
     вернул строку — она идёт вместо обращения к MCP.
     Возвращает ``(tool_messages, num_new)``: num_new == 0 — застой.
@@ -25,20 +25,19 @@ async def _execute_tool_calls(session, calls, seen: dict, on_tool=None, override
     tool_messages = []
     num_new = 0
     for call_id, name, arguments_json in calls:
-        if override is not None:
-            replaced = await override(name, arguments_json)
-            if replaced is not None:
-                num_new += 1
-                tool_messages.append(
-                    {"role": "tool", "tool_call_id": call_id, "content": replaced}
-                )
-                continue
         signature = f"{name}:{arguments_json}"
         if signature in seen:
             text = seen[signature]
         else:
             num_new += 1
-            text = await dispatch_tool(session, name, arguments_json, on_tool)
+            replaced = (
+                await override(name, arguments_json) if override is not None else None
+            )
+            text = (
+                replaced[:MAX_TOOL_RESULT_CHARS]
+                if replaced is not None
+                else await dispatch_tool(session, name, arguments_json, on_tool)
+            )
             seen[signature] = text
         tool_messages.append(
             {"role": "tool", "tool_call_id": call_id, "content": text}

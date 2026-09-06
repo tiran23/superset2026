@@ -40,6 +40,15 @@ def test_verify_rejects_tampered_body():
     assert ws_ticket.verify(tampered, "s3cret") is None
 
 
+def test_verify_rejects_signed_non_object_payload():
+    # подписать можно любой JSON: список вместо объекта не должен ронять проверку
+    assert ws_ticket.verify(_mint("s3cret", [1, 2]), "s3cret") is None
+
+
+def test_verify_rejects_non_numeric_exp():
+    assert ws_ticket.verify(_mint("s3cret", {"uid": 1, "exp": "скоро"}), "s3cret") is None
+
+
 def test_verify_handles_garbage_and_empty():
     assert ws_ticket.verify("garbage", "s3cret") is None
     assert ws_ticket.verify("", "s3cret") is None

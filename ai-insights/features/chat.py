@@ -698,11 +698,14 @@ async def chat_agent(
             ),
         )
 
-    # данные с экрана привязаны к текущим фильтрам, поэтому кеш вопроса мимо них:
-    # иначе на вопрос при фильтрах реплеится старый ответ без их учёта
     screen = ChartsIndex(charts_data)
+    insights_text = _insights_summary(insights)
+    # Условие одно и на чтение, и на запись кеша: с историей не кешируем (follow-up),
+    # как и при наличии insights (контекст меняется) или данных с экрана (они привязаны
+    # к текущим фильтрам) — иначе такому запросу реплеится ответ на голый вопрос.
+    cacheable = not (history or []) and not insights_text and not screen
     cache_key = normalize_question(message, dashboard_id)
-    cached = None if screen else _chat_cache.get(cache_key)
+    cached = _chat_cache.get(cache_key) if cacheable else None
     if cached is not None:
         result = {**cached, "cached": True}
         await _stream_reply(emit, result.get("reply", ""))
@@ -711,7 +714,6 @@ async def chat_agent(
         return result
 
     client = llm.get_client()
-    insights_text = _insights_summary(insights)
     mark("triage")
     await _emit_stage(emit, "triage")
     triage = await _triage(client, message)
@@ -728,9 +730,6 @@ async def chat_agent(
     ):
         logger.info("Триаж '%s' переопределён на dashboard_question (открыт дашборд)", intent)
         intent = "dashboard_question"
-
-    # с историей не кешируем (follow-up), как и при наличии insights (контекст меняется)
-    cacheable = not (history or []) and not insights_text and not screen
 
     if intent in ("smalltalk", "out_of_scope"):
         reply = await _smalltalk(

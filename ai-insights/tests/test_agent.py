@@ -299,6 +299,54 @@ def test_run_tool_loop_override_replaces_tool_call():
     assert messages[-1]["content"] == "подменённый результат"
 
 
+def test_run_tool_loop_override_repeat_counts_as_stall(monkeypatch):
+    # подменённый результат тоже кладётся в seen: иначе повторный вызов каждый раз
+    # считался «новым» и цикл крутился до предела итераций вместо остановки по застою
+    monkeypatch.setattr(agent.loop, "MAX_TOOL_ITERATIONS", 10)
+    monkeypatch.setattr(agent.loop, "STALL_LIMIT", 2)
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(return_value=_tool_completion())
+    session = MagicMock()
+    session.call_tool = AsyncMock()
+    calls = {"n": 0}
+
+    async def override(name, arguments_json):
+        calls["n"] += 1
+        return "подменённый результат"
+
+    content = asyncio.run(
+        agent.run_tool_loop(
+            client, "m", session, [{"role": "user", "content": "go"}],
+            [{"type": "function", "function": {"name": "t"}}],
+            tool_override=override,
+        )
+    )
+    assert content is None  # остановка по застою, а не по пределу итераций
+    assert calls["n"] == 1
+    assert client.chat.completions.create.await_count == 3
+
+
+def test_run_tool_loop_override_result_is_capped():
+    # подменённый результат обрезается тем же потолком, что и ответ MCP-инструмента
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[_tool_completion(), _final_completion("ok")]
+    )
+    messages = [{"role": "user", "content": "go"}]
+
+    async def override(name, arguments_json):
+        return "x" * (agent.MAX_TOOL_RESULT_CHARS + 100)
+
+    asyncio.run(
+        agent.run_tool_loop(
+            client, "m", MagicMock(), messages,
+            [{"type": "function", "function": {"name": "t"}}],
+            tool_override=override,
+        )
+    )
+    assert len(messages[-1]["content"]) == agent.MAX_TOOL_RESULT_CHARS
+
+
 def test_run_tool_loop_override_none_falls_through_to_mcp():
     client = MagicMock()
     client.chat.completions.create = AsyncMock(

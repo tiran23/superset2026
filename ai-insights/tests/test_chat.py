@@ -178,6 +178,31 @@ def test_chat_agent_does_not_cache_when_history_present(monkeypatch):
     assert chat._chat_cache.get(chat.normalize_question("и что", 1)) is None
 
 
+def test_chat_agent_does_not_read_cache_when_history_present(monkeypatch):
+    """Follow-up не должен получать закешированный ответ на тот же вопрос без истории."""
+    chat._chat_cache.set(
+        chat.normalize_question("привет", 1),
+        {"reply": "ответ без истории", "references": [], "intent": "smalltalk"},
+    )
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(
+        side_effect=[
+            _completion('{"intent": "smalltalk", "refined_query": ""}'),
+            _completion("ответ с учётом истории"),
+            _completion('{"suggestions": []}'),
+        ]
+    )
+    monkeypatch.setattr(llm, "get_client", lambda: client)
+
+    result = asyncio.run(
+        chat.chat_agent(
+            "привет", dashboard_id=1, history=[{"role": "user", "content": "раньше"}]
+        )
+    )
+    assert result["cached"] is False
+    assert result["reply"] == "ответ с учётом истории"
+
+
 # --- data-path: компоненты конвейера --------------------------------------
 
 
