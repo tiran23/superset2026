@@ -5,10 +5,8 @@ import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { factsDataApplier } from 'src/components/Chart/factsUtils';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
-import {
-  factsApplier,
-  externalCodesApplier,
-} from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector/utils';
+import { factsApplier } from 'src/dashboard/features/facts/applyFactSwaps';
+import { externalCodesApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector/utils';
 import extractSelectorValues from './extractSelectorValues';
 
 interface ChartClientDataPayload {
