@@ -36,7 +36,11 @@ def _mock_response(payload: dict) -> MagicMock:
 
 def test_chat_posts_to_service_and_returns_json(mocker: MockerFixture) -> None:
     mocker.patch.dict(
-        current_app.config, {"AI_INSIGHTS_SERVICE_URL": "http://svc:9000/"}
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000/",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
     )
     answer = {
         "reply": "Прибыль на дашборде «Прибыль»",
@@ -66,7 +70,11 @@ def test_chat_posts_to_service_and_returns_json(mocker: MockerFixture) -> None:
 
 def test_chat_defaults_history_to_empty_list(mocker: MockerFixture) -> None:
     mocker.patch.dict(
-        current_app.config, {"AI_INSIGHTS_SERVICE_URL": "http://svc:9000"}
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
     )
     post = mocker.patch(
         "superset.ai_insights.llm.requests.post",
@@ -124,7 +132,11 @@ def test_explain_sends_ticket_with_dashboard(mocker: MockerFixture) -> None:
 
 def test_chat_raises_on_http_error(mocker: MockerFixture) -> None:
     mocker.patch.dict(
-        current_app.config, {"AI_INSIGHTS_SERVICE_URL": "http://svc:9000"}
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
     )
     resp = MagicMock()
     resp.raise_for_status.side_effect = RuntimeError("boom")
@@ -140,7 +152,11 @@ def test_chat_raises_on_http_error(mocker: MockerFixture) -> None:
 
 def test_explain_dashboard_returns_explanations(mocker: MockerFixture) -> None:
     mocker.patch.dict(
-        current_app.config, {"AI_INSIGHTS_SERVICE_URL": "http://svc:9000"}
+        current_app.config,
+        {
+            "AI_INSIGHTS_SERVICE_URL": "http://svc:9000",
+            "AI_INSIGHTS_WS_SECRET": "unit-secret",
+        },
     )
     post = mocker.patch(
         "superset.ai_insights.llm.requests.post",

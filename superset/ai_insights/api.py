@@ -1,6 +1,7 @@
 import logging
 from http import HTTPStatus
 
+import requests
 from flask import current_app, g, request, Response
 from flask_appbuilder.api import expose, protect, safe
 from marshmallow import ValidationError
@@ -15,7 +16,12 @@ from superset.ai_insights.schemas import (
     ExplainRequestSchema,
     ExplainResponseSchema,
 )
-from superset.ai_insights.ws_ticket import mint as mint_ws_ticket
+from superset.ai_insights.ws_ticket import (
+    mint as mint_ws_ticket,
+    ws_secret,
+    WS_SECRET_MISSING,
+    WsSecretMissingError,
+)
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,
     DashboardNotFoundError,
@@ -136,6 +142,22 @@ class AiInsightsRestApi(BaseSupersetApi):
                 HTTPStatus.UNPROCESSABLE_ENTITY, message=ex.normalized_messages()
             )
 
+        except WsSecretMissingError:
+            logger.error(WS_SECRET_MISSING)
+            return self.response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, message=WS_SECRET_MISSING
+            )
+
+        except requests.ConnectionError as ex:
+            logger.error("Сервис AI Insights недоступен: %s", ex)
+            return self.response(HTTPStatus.BAD_GATEWAY, message="Сервис ИИ недоступен")
+
+        except requests.Timeout as ex:
+            logger.error("Сервис AI Insights не ответил вовремя: %s", ex)
+            return self.response(
+                HTTPStatus.GATEWAY_TIMEOUT, message="Сервис ИИ не ответил вовремя"
+            )
+
         except Exception as ex:  # noqa: BLE001
             logger.error("Ошибка генерации объяснения ИИ: %s", ex, exc_info=True)
             return self.response(
@@ -215,6 +237,22 @@ class AiInsightsRestApi(BaseSupersetApi):
                 HTTPStatus.UNPROCESSABLE_ENTITY, message=ex.normalized_messages()
             )
 
+        except WsSecretMissingError:
+            logger.error(WS_SECRET_MISSING)
+            return self.response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, message=WS_SECRET_MISSING
+            )
+
+        except requests.ConnectionError as ex:
+            logger.error("Сервис AI Insights недоступен: %s", ex)
+            return self.response(HTTPStatus.BAD_GATEWAY, message="Сервис ИИ недоступен")
+
+        except requests.Timeout as ex:
+            logger.error("Сервис AI Insights не ответил вовремя: %s", ex)
+            return self.response(
+                HTTPStatus.GATEWAY_TIMEOUT, message="Сервис ИИ не ответил вовремя"
+            )
+
         except Exception as ex:  # noqa: BLE001
             logger.error("Ошибка чата ИИ: %s", ex, exc_info=True)
             return self.response(
@@ -268,13 +306,13 @@ class AiInsightsRestApi(BaseSupersetApi):
             )
 
         try:
-            data = self.ticket_request_schema.load(request.json or {})
+            # тело необязательное: request.json на пустом теле бросает BadRequest
+            data = self.ticket_request_schema.load(request.get_json(silent=True) or {})
             denied = _raise_for_dashboard_access(data.get("dashboard_id"))
             if denied is not None:
                 return self.response(denied, message=DASHBOARD_ACCESS_DENIED)
-            secret = current_app.config.get("AI_INSIGHTS_WS_SECRET") or ""
             ticket = mint_ws_ticket(
-                secret,
+                ws_secret(),
                 user_id=getattr(g.user, "id", None),
                 dashboard_id=data.get("dashboard_id"),
             )
@@ -287,6 +325,12 @@ class AiInsightsRestApi(BaseSupersetApi):
         except ValidationError as ex:
             return self.response(
                 HTTPStatus.UNPROCESSABLE_ENTITY, message=ex.normalized_messages()
+            )
+
+        except WsSecretMissingError:
+            logger.error(WS_SECRET_MISSING)
+            return self.response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, message=WS_SECRET_MISSING
             )
 
         except Exception as ex:  # noqa: BLE001

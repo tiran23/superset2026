@@ -1,5 +1,13 @@
 from marshmallow import Schema, fields, validate
 
+# Потолки полезной нагрузки чата: совпадают с бюджетами фронта в
+# superset-frontend/src/dashboard/util/getAiChartsData.ts (MAX_CHARTS,
+# MAX_ROWS_PER_CHART). Больше прислать может только не наш клиент.
+MAX_CHARTS = 30
+MAX_ROWS_PER_CHART = 50
+# объяснений фронт шлёт по одному на график — потолок с запасом
+MAX_INSIGHTS = 100
+
 
 class ExplainRequestSchema(Schema):
     dashboard_id = fields.Integer(required=True)
@@ -24,7 +32,9 @@ class ChartsDataItemSchema(Schema):
     slice_name = fields.String(required=False, allow_none=True)
     viz_type = fields.String(required=False, allow_none=True)
     colnames = fields.List(fields.String(), required=False)
-    rows = fields.List(fields.Dict(), required=False)
+    rows = fields.List(
+        fields.Dict(), required=False, validate=validate.Length(max=MAX_ROWS_PER_CHART)
+    )
     total_rows = fields.Integer(required=False, allow_none=True)
     truncated = fields.Boolean(required=False)
     filters_applied = fields.Boolean(required=False)
@@ -38,12 +48,18 @@ class ChatRequestSchema(Schema):
     history = fields.List(fields.Nested(ChatHistoryItemSchema), required=False)
     # готовые AI-объяснения графиков дашборда (доп. контекст для чата)
     insights = fields.List(
-        fields.Nested(ChatInsightItemSchema), required=False, allow_none=True
+        fields.Nested(ChatInsightItemSchema),
+        required=False,
+        allow_none=True,
+        validate=validate.Length(max=MAX_INSIGHTS),
     )
     # фактические данные графиков открытого дашборда (канал точных цифр:
     # совпадают с экраном, учитывают фильтры)
     charts_data = fields.List(
-        fields.Nested(ChartsDataItemSchema), required=False, allow_none=True
+        fields.Nested(ChartsDataItemSchema),
+        required=False,
+        allow_none=True,
+        validate=validate.Length(max=MAX_CHARTS),
     )
 
 

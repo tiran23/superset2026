@@ -22,7 +22,7 @@
 from unittest.mock import patch
 
 from tests.integration_tests.base_tests import SupersetTestCase
-from tests.integration_tests.conftest import with_feature_flags
+from tests.integration_tests.conftest import with_config, with_feature_flags
 
 CHAT_URI = "/api/v1/ai_insights/chat"
 
@@ -70,6 +70,7 @@ class TestAiInsightsChatApi(SupersetTestCase):
         assert kwargs.get("dashboard_id") == 1
 
     @with_feature_flags(AI_INSIGHTS=True)
+    @with_config({"AI_INSIGHTS_WS_SECRET": "integration-secret"})
     def test_chat_ticket_returns_ticket_and_ws_url(self):
         """Эндпоинт тикета отдаёт подписанный тикет и адрес WebSocket."""
         self.login(username="admin")
@@ -78,6 +79,14 @@ class TestAiInsightsChatApi(SupersetTestCase):
         result = rv.json["result"]
         assert result["ticket"] and "." in result["ticket"]
         assert result["ws_url"].endswith("/ws/chat")
+
+    @with_feature_flags(AI_INSIGHTS=True)
+    @with_config({"AI_INSIGHTS_WS_SECRET": ""})
+    def test_chat_ticket_without_secret_returns_500(self):
+        """Без секрета тикет подделывается кем угодно — это ошибка конфигурации."""
+        self.login(username="admin")
+        rv = self.client.post(CHAT_URI + "/ticket", json={"dashboard_id": 1})
+        assert rv.status_code == 500
 
     @with_feature_flags(AI_INSIGHTS=False)
     def test_chat_ticket_disabled_returns_403(self):

@@ -5,7 +5,7 @@ import logging
 import requests
 from flask import current_app
 
-from superset.ai_insights.ws_ticket import mint
+from superset.ai_insights.ws_ticket import mint, ws_secret
 from superset.utils.core import get_user_id
 
 logger = logging.getLogger(__name__)
@@ -18,9 +18,23 @@ def _ticket_headers(dashboard_id: int | None) -> dict[str, str]:
     он не доверяет: и пользователя, и dashboard_id берёт из подписи — так же,
     как на WS-пути. Доступ к дашборду проверяет вызывающий API до выпуска тикета.
     """
-    secret = current_app.config.get("AI_INSIGHTS_WS_SECRET") or ""
-    ticket = mint(secret, user_id=get_user_id(), dashboard_id=dashboard_id)
+    ticket = mint(ws_secret(), user_id=get_user_id(), dashboard_id=dashboard_id)
     return {"X-AI-Ticket": ticket}
+
+
+def _raise_for_status(resp: requests.Response) -> None:
+    """Проброс HTTP-ошибки сервиса с телом ответа в логе.
+
+    Без тела причина отказа (истёкший тикет, отказ LLM, ошибка валидации) не
+    видна ни в логах Superset, ни в ответе пользователю.
+    """
+    try:
+        resp.raise_for_status()
+    except requests.HTTPError:
+        logger.error(
+            "Сервис AI Insights ответил %s: %s", resp.status_code, resp.text[:300]
+        )
+        raise
 
 
 def explain_dashboard(dashboard_id: int) -> dict:
@@ -37,7 +51,7 @@ def explain_dashboard(dashboard_id: int) -> dict:
         headers=_ticket_headers(dashboard_id),
         timeout=120,
     )
-    resp.raise_for_status()
+    _raise_for_status(resp)
     return resp.json().get("explanations", {})
 
 
@@ -67,5 +81,5 @@ def chat(
         headers=_ticket_headers(dashboard_id),
         timeout=120,
     )
-    resp.raise_for_status()
+    _raise_for_status(resp)
     return resp.json()

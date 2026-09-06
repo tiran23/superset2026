@@ -22,7 +22,7 @@ from sqlalchemy.types import Boolean, Date, Float, Integer
 
 from superset import db
 from superset.connectors.sqla.models import SqlaTable, SqlMetric
-from superset.examples.helpers import merge_slice, update_slice_ids
+from superset.examples.helpers import update_slice_ids
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.utils.core import DatasourceType
@@ -164,6 +164,32 @@ def _register_profit_dataset(database, schema) -> SqlaTable:
     return tbl
 
 
+def _upsert_slice(slc: Slice) -> Slice:
+    """Upsert чарта по имени В ПРЕДЕЛАХ сидируемого датасета.
+
+    Область поиска сужена до датасета намеренно: ``merge_slice`` из examples ищет
+    по одному лишь ``slice_name`` и УДАЛЯЕТ найденное, то есть на живом инстансе
+    снёс бы одноимённый график пользователя.
+    """
+    existing = (
+        db.session.query(Slice)
+        .filter_by(
+            slice_name=slc.slice_name,
+            datasource_id=slc.datasource_id,
+            datasource_type=slc.datasource_type,
+        )
+        .first()
+    )
+    if existing is None:
+        db.session.add(slc)
+        db.session.commit()
+        return slc
+    existing.viz_type = slc.viz_type
+    existing.params = slc.params
+    db.session.commit()
+    return existing
+
+
 def _profit_slices(tbl: SqlaTable) -> list[Slice]:
     """Создаёт (upsert по имени) набор чартов для дашборда «Прибыль»."""
     base = {
@@ -219,9 +245,7 @@ def _profit_slices(tbl: SqlaTable) -> list[Slice]:
             ),
         ),
     ]
-    for slc in slices:
-        merge_slice(slc)
-    return slices
+    return [_upsert_slice(slc) for slc in slices]
 
 
 def _build_position(slices: list[Slice]) -> dict:

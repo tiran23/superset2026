@@ -12,6 +12,26 @@ import hmac
 import json
 import time
 
+from flask import current_app
+
+WS_SECRET_MISSING = "AI_INSIGHTS_WS_SECRET не задан"
+
+
+class WsSecretMissingError(RuntimeError):
+    """Секрет подписи не настроен.
+
+    Тикет, подписанный пустым ключом, подделает любой сосед по сети, а служебная
+    учётка сервиса читает данные под admin — выпускать такой тикет нельзя.
+    """
+
+
+def ws_secret() -> str:
+    """Секрет подписи тикетов из конфигурации; пустой — ошибка конфигурации."""
+    secret = current_app.config.get("AI_INSIGHTS_WS_SECRET") or ""
+    if not secret:
+        raise WsSecretMissingError(WS_SECRET_MISSING)
+    return secret
+
 
 def _b64encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
