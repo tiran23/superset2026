@@ -829,3 +829,24 @@ export const buildSeries = (
       ),
     }));
 };
+
+/* eslint-disable @typescript-eslint/no-unused-vars -- сигнатуры заглушек повторяют вызовы */
+// Четыре хелпера ниже вызываются из applyCustomSettings, но их реализация в
+// репозиторий не попала. Заглушки держат поведение «функция выключена»: лимиты
+// фактов и динамические границы оси не применяются, серия «Прочие» в легенде
+// не показывается. TODO: заменить реальными реализациями (нужны
+// hasVisiblePieOthers, hasVisibleBarOthers, applyFactLimitsToOptions,
+// applyDynamicAxisBounds) от автора рефакторинга цветов.
+export const hasVisiblePieOthers = (
+  _series: any,
+  _othersData: any,
+  _thresholdLimit: number,
+): boolean => false;
+export const hasVisibleBarOthers = (
+  _addedSeries: any,
+  _horizontal: boolean,
+): boolean => false;
+export const applyFactLimitsToOptions = (options: any, _formData: any) =>
+  options;
+export const applyDynamicAxisBounds = (options: any, _bounds: any) => options;
+/* eslint-enable @typescript-eslint/no-unused-vars */
