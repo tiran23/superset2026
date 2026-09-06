@@ -83,12 +83,13 @@ const PanelWrap = styled.div`
     position: sticky;
     top: 0;
     align-self: start;
-    /* минус высота верхнего меню — иначе панель выше экрана и поле ввода уходит
-       под нижний край (приходилось прокручивать, чтобы увидеть подсказку Enter) */
+    /* Высота колонки на широком экране (в режиме шторки её задаёт инлайн-стиль
+       из useChatSheet). Минус высота верхнего меню — иначе панель выше экрана и
+       поле ввода уходит под нижний край. */
     height: calc(100vh - ${MAIN_HEADER_HEIGHT}px);
-    /* dvh считает высоту с учётом свёрнутой адресной строки и открытой
-       экранной клавиатуры (иначе поле ввода уезжает под неё); строка выше —
-       фолбэк для браузеров без dvh */
+    /* На планшете колонка тоже широкая, а адресная строка там сворачивается и
+       вылезает клавиатура — их учитывает dvh; строка выше — фолбэк для
+       браузеров без dvh */
     height: calc(100dvh - ${MAIN_HEADER_HEIGHT}px);
     width: 100%;
     z-index: 100;
@@ -647,8 +648,8 @@ export default function AiChatPanel() {
 
   const handleCopy = useCallback(
     (content: string) => {
-      copyTextToClipboard(() => Promise.resolve(toPlainText(content))).then(() =>
-        dispatch(addSuccessToast(t('Copied to clipboard'))),
+      copyTextToClipboard(() => Promise.resolve(toPlainText(content))).then(
+        () => dispatch(addSuccessToast(t('Copied to clipboard'))),
       );
     },
     [dispatch],
@@ -740,36 +741,36 @@ export default function AiChatPanel() {
         onPointerDown={handleResizeStart}
       />
       <Chrome data-test="ai-chat-panel">
-          <SheetHandle
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label={t('Resize chat height')}
-            onPointerDown={sheet.onHandlePointerDown}
-            data-test="ai-chat-sheet-handle"
-          />
-          <Header>
-            <Title>
-              <Icons.Bolt iconSize="m" />
-              {t('AI assistant')}
-            </Title>
-            <HeaderActions>
-              <AntdButton
-                type="text"
-                icon={<Icons.Trash iconSize="m" />}
-                onClick={() => dispatch(clearAiChat())}
-                aria-label={t('Clear chat history')}
-                disabled={loading || messages.length === 0}
-              />
-              <AntdButton
-                type="text"
-                icon={<Icons.Close iconSize="m" />}
-                onClick={() => dispatch(toggleAiChat(false))}
-                aria-label={t('Close')}
-              />
-            </HeaderActions>
-          </Header>
+        <SheetHandle
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t('Resize chat height')}
+          onPointerDown={sheet.onHandlePointerDown}
+          data-test="ai-chat-sheet-handle"
+        />
+        <Header>
+          <Title>
+            <Icons.Bolt iconSize="m" />
+            {t('AI assistant')}
+          </Title>
+          <HeaderActions>
+            <AntdButton
+              type="text"
+              icon={<Icons.Trash iconSize="m" />}
+              onClick={() => dispatch(clearAiChat())}
+              aria-label={t('Clear chat history')}
+              disabled={loading || messages.length === 0}
+            />
+            <AntdButton
+              type="text"
+              icon={<Icons.Close iconSize="m" />}
+              onClick={() => dispatch(toggleAiChat(false))}
+              aria-label={t('Close')}
+            />
+          </HeaderActions>
+        </Header>
 
-          <MessagesWrap>
+        <MessagesWrap>
           <Messages
             ref={messagesRef}
             onScroll={handleMessagesScroll}
@@ -813,82 +814,84 @@ export default function AiChatPanel() {
                     {m.role === 'user' ? t('You') : t('AI assistant')}
                   </Sender>
                   <Bubble messageRole={m.role}>
-                  {/* во время стрима трейс развёрнут (это и есть обратная связь),
+                    {/* во время стрима трейс развёрнут (это и есть обратная связь),
                       у готового ответа — свёрнут под заголовок */}
-                  {steps.length > 0 && !m.streaming && (
-                    <TraceToggle
-                      type="button"
-                      onClick={() => toggleTrace(idx)}
-                      aria-expanded={!!openTraces[idx]}
-                      data-test="ai-chat-thinking-toggle"
-                    >
-                      {openTraces[idx] ? (
-                        <Icons.CaretUp iconSize="s" />
-                      ) : (
-                        <Icons.CaretDown iconSize="s" />
-                      )}
-                      {`${t('How I got this answer')} (${steps.length})`}
-                    </TraceToggle>
-                  )}
-                  {steps.length > 0 && (m.streaming || openTraces[idx]) && (
-                    <ThinkingTrace data-test="ai-chat-thinking">
-                      {steps.map((stepItem, i) => {
-                        const isActive = !!m.streaming && i === steps.length - 1;
-                        const label =
-                          stepItem.kind === 'tool'
-                            ? TOOL_LABELS[stepItem.name || ''] || stepItem.name
-                            : stepItem.label || stepItem.stage;
-                        return (
-                          // eslint-disable-next-line react/no-array-index-key
-                          <Step key={`${stepItem.kind}-${i}`}>
-                            <Dot active={isActive} />
-                            <span>{label}</span>
-                          </Step>
-                        );
-                      })}
-                    </ThinkingTrace>
-                  )}
-                  {m.role === 'assistant' && m.content ? (
-                    <MarkdownBody onClick={handleContentClick}>
-                      <SafeMarkdown source={m.content} />
-                    </MarkdownBody>
-                  ) : (
-                    m.content
-                  )}
-                  {m.streaming && <Cursor aria-hidden />}
-                  {m.error && (
-                    <ErrorNote data-test="ai-chat-error">
-                      <Icons.ErrorSolidSmall iconSize="m" />
-                      <span>{t('Failed to get an answer')}</span>
-                      <Button
-                        buttonStyle="secondary"
-                        buttonSize="xsmall"
-                        onClick={() =>
-                          dispatch(sendChatMessageStream(m.retryText || ''))
-                        }
-                        data-test="ai-chat-retry"
+                    {steps.length > 0 && !m.streaming && (
+                      <TraceToggle
+                        type="button"
+                        onClick={() => toggleTrace(idx)}
+                        aria-expanded={!!openTraces[idx]}
+                        data-test="ai-chat-thinking-toggle"
                       >
-                        {t('Retry')}
-                      </Button>
-                    </ErrorNote>
-                  )}
-                  {/* графики теперь кликабельны ПО МЕСТУ в тексте (inline),
-                      поэтому в сноски выносим только дашборды/датасеты */}
-                  {dashRefs.length > 0 && (
-                    <References>
-                      {dashRefs.map((ref, i) => {
-                        const label = ref.title || ref.slug || ref.url || '';
-                        const key = `${ref.type}-${ref.slug ?? label}-${i}`;
-                        return ref.url ? (
-                          <a key={key} href={ref.url}>
-                            {`→ ${label}`}
-                          </a>
+                        {openTraces[idx] ? (
+                          <Icons.CaretUp iconSize="s" />
                         ) : (
-                          <span key={key}>{`→ ${label}`}</span>
-                        );
-                      })}
-                    </References>
-                  )}
+                          <Icons.CaretDown iconSize="s" />
+                        )}
+                        {`${t('How I got this answer')} (${steps.length})`}
+                      </TraceToggle>
+                    )}
+                    {steps.length > 0 && (m.streaming || openTraces[idx]) && (
+                      <ThinkingTrace data-test="ai-chat-thinking">
+                        {steps.map((stepItem, i) => {
+                          const isActive =
+                            !!m.streaming && i === steps.length - 1;
+                          const label =
+                            stepItem.kind === 'tool'
+                              ? TOOL_LABELS[stepItem.name || ''] ||
+                                stepItem.name
+                              : stepItem.label || stepItem.stage;
+                          return (
+                            // eslint-disable-next-line react/no-array-index-key
+                            <Step key={`${stepItem.kind}-${i}`}>
+                              <Dot active={isActive} />
+                              <span>{label}</span>
+                            </Step>
+                          );
+                        })}
+                      </ThinkingTrace>
+                    )}
+                    {m.role === 'assistant' && m.content ? (
+                      <MarkdownBody onClick={handleContentClick}>
+                        <SafeMarkdown source={m.content} />
+                      </MarkdownBody>
+                    ) : (
+                      m.content
+                    )}
+                    {m.streaming && <Cursor aria-hidden />}
+                    {m.error && (
+                      <ErrorNote data-test="ai-chat-error">
+                        <Icons.ErrorSolidSmall iconSize="m" />
+                        <span>{t('Failed to get an answer')}</span>
+                        <Button
+                          buttonStyle="secondary"
+                          buttonSize="xsmall"
+                          onClick={() =>
+                            dispatch(sendChatMessageStream(m.retryText || ''))
+                          }
+                          data-test="ai-chat-retry"
+                        >
+                          {t('Retry')}
+                        </Button>
+                      </ErrorNote>
+                    )}
+                    {/* графики теперь кликабельны ПО МЕСТУ в тексте (inline),
+                      поэтому в сноски выносим только дашборды/датасеты */}
+                    {dashRefs.length > 0 && (
+                      <References>
+                        {dashRefs.map((ref, i) => {
+                          const label = ref.title || ref.slug || ref.url || '';
+                          const key = `${ref.type}-${ref.slug ?? label}-${i}`;
+                          return ref.url ? (
+                            <a key={key} href={ref.url}>
+                              {`→ ${label}`}
+                            </a>
+                          ) : (
+                            <span key={key}>{`→ ${label}`}</span>
+                          );
+                        })}
+                      </References>
+                    )}
                   </Bubble>
                   {m.role === 'assistant' && !m.streaming && !!m.content && (
                     <MessageActions className="ai-chat-message-actions">
@@ -952,43 +955,43 @@ export default function AiChatPanel() {
               <Icons.CaretDown iconSize="m" />
             </ScrollToBottom>
           )}
-          </MessagesWrap>
+        </MessagesWrap>
 
-          <Composer>
-            <TextArea
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={t('Ask anything about your data…')}
-              autoSize={{ minRows: 2, maxRows: 8 }}
-              disabled={loading}
-              aria-label={t('Message')}
-              data-test="ai-chat-input"
-            />
-            <ComposerActions>
-              <Hint>{t('Enter to send · Shift+Enter for a new line')}</Hint>
-              {loading ? (
-                <Button
-                  buttonStyle="danger"
-                  buttonSize="small"
-                  onClick={() => dispatch(stopAiChatStream())}
-                  data-test="ai-chat-stop"
-                >
-                  {t('Stop')}
-                </Button>
-              ) : (
-                <Button
-                  buttonStyle="primary"
-                  buttonSize="small"
-                  onClick={handleSend}
-                  disabled={!draft.trim()}
-                  data-test="ai-chat-send"
-                >
-                  {t('Send')}
-                </Button>
-              )}
-            </ComposerActions>
-          </Composer>
+        <Composer>
+          <TextArea
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={t('Ask anything about your data…')}
+            autoSize={{ minRows: 2, maxRows: 8 }}
+            disabled={loading}
+            aria-label={t('Message')}
+            data-test="ai-chat-input"
+          />
+          <ComposerActions>
+            <Hint>{t('Enter to send · Shift+Enter for a new line')}</Hint>
+            {loading ? (
+              <Button
+                buttonStyle="danger"
+                buttonSize="small"
+                onClick={() => dispatch(stopAiChatStream())}
+                data-test="ai-chat-stop"
+              >
+                {t('Stop')}
+              </Button>
+            ) : (
+              <Button
+                buttonStyle="primary"
+                buttonSize="small"
+                onClick={handleSend}
+                disabled={!draft.trim()}
+                data-test="ai-chat-send"
+              >
+                {t('Send')}
+              </Button>
+            )}
+          </ComposerActions>
+        </Composer>
       </Chrome>
     </PanelWrap>
   );
