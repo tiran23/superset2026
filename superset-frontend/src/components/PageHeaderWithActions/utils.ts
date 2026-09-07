@@ -23,7 +23,7 @@ const splitProtocol = (need: boolean) => {
 export const PROTOCOL = splitProtocol(true);
 
 export function isDefaultDescription(currentText: string | undefined) {
-  if (!currentText) return false;
+  if (!currentText) return true;
   const clean = str =>
     String(str || '')
       .trim()

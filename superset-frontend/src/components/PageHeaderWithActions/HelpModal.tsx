@@ -115,14 +115,14 @@ interface HelpModalProps
     'onSaveDescriptionExtraText' | 'editableTitleProps'
   > {
   dashboardDescriptionExtra: string;
-  canWriteDashboard: boolean;
+  isPublicUser: boolean;
 }
 
 export const HelpModal = ({
   editableTitleProps,
   onSaveDescriptionExtraText,
   dashboardDescriptionExtra,
-  canWriteDashboard,
+  isPublicUser,
 }: HelpModalProps) => {
   const theme = useTheme();
 
@@ -142,9 +142,9 @@ export const HelpModal = ({
 
   useEffect(() => {
     const showTab = isDefaultDescription(dashboardDescriptionExtra);
-    if (!showTab && !canWriteDashboard) setShowHelpCenter(false);
+    if (showTab && isPublicUser) setShowHelpCenter(false);
     if (dashboardDescriptionExtra) setHelpText(dashboardDescriptionExtra);
-  }, [dashboardDescriptionExtra, canWriteDashboard]);
+  }, [dashboardDescriptionExtra, isPublicUser]);
 
   const openHelp = useCallback(() => {
     setHelpOpen(true);

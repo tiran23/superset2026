@@ -27,6 +27,8 @@ export const HelpModalWrapper = ({
     user?.roles,
   );
 
+  const isPublicUser = Object.hasOwn(user?.roles, 'Public');
+
   if (!dashboardDescription && !canWriteDashboard) return null;
 
   return (
@@ -34,7 +36,7 @@ export const HelpModalWrapper = ({
       editableTitleProps={editableTitleProps}
       onSaveDescriptionExtraText={onSaveDescriptionExtraText}
       dashboardDescriptionExtra={dashboardDescription}
-      canWriteDashboard={canWriteDashboard}
+      isPublicUser={isPublicUser}
     />
   );
 };
