@@ -27,6 +27,14 @@ import {
 } from 'spec/helpers/testing-library';
 import AiChatPanel from 'src/dashboard/components/AiChatPanel';
 import aiChat from 'src/dashboard/reducers/aiChat';
+import { sendChatMessageStream } from 'src/dashboard/actions/aiChat';
+
+// отправка ходит в сеть по вебсокету — в тестах интересен сам факт вызова
+jest.mock('src/dashboard/actions/aiChat', () => ({
+  __esModule: true,
+  ...jest.requireActual('src/dashboard/actions/aiChat'),
+  sendChatMessageStream: jest.fn(() => ({ type: 'noop' })),
+}));
 
 const renderPanel = (aiChatState: object) =>
   render(<AiChatPanel />, {
@@ -81,6 +89,7 @@ const mockNarrowScreen = () => {
 
 describe('AiChatPanel', () => {
   beforeEach(() => {
+    (sendChatMessageStream as jest.Mock).mockClear();
     frames.clear();
     jest.spyOn(window, 'requestAnimationFrame').mockImplementation(frame => {
       lastFrameId += 1;
@@ -331,6 +340,27 @@ describe('AiChatPanel', () => {
       width: 400,
     });
     expect(panelWrap(narrow)).toHaveStyle({ height: '422px', top: '346px' });
+  });
+
+  it('sends by Enter on a wide screen', () => {
+    renderPanel({ open: true, loading: false, messages: [], width: 400 });
+    const input = screen.getByTestId('ai-chat-input');
+    fireEvent.change(input, { target: { value: 'где прибыль' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sendChatMessageStream).toHaveBeenCalledWith('где прибыль');
+  });
+
+  // на экранной клавиатуре Enter — это перенос строки, а не отправка
+  it('sends by the button and not by Enter on a narrow screen', () => {
+    mockNarrowScreen();
+    renderPanel({ open: true, loading: false, messages: [], width: 400 });
+    const input = screen.getByTestId('ai-chat-input');
+    fireEvent.change(input, { target: { value: 'где прибыль' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sendChatMessageStream).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: t('Send') }));
+    expect(sendChatMessageStream).toHaveBeenCalledWith('где прибыль');
   });
 
   it('collapses the thinking trace on a finished answer and expands it on click', () => {

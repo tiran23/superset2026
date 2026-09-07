@@ -45,6 +45,7 @@ import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
 import getLayoutComponentFromChartId from 'src/dashboard/util/getLayoutComponentFromChartId';
 import { useChatPanelResize } from './useChatPanelResize';
 import { useChatSheet } from './useChatSheet';
+import { ZOOM_OUT_VAR } from './useVisualViewport';
 
 // стартовые подсказки (пустое состояние) — что можно спросить у ассистента
 const STARTER_PROMPTS = [
@@ -149,8 +150,7 @@ const ResizeHandle = styled.div`
 // Ручка шторки: тянем вверх — выше, вниз — ниже, ниже порога — закрывается.
 // Только для узкого экрана: на широком высоту держит грид дашборда.
 // Полоска-«pill» внутри тап-цели в 44px: сама полоска тонкая, промахнуться по
-// ней пальцем нельзя. Размеры домножены на масштаб страницы (--ai-chat-zoom-out
-// из useChatSheet), иначе на ужатой странице 44px превращаются в 17 физических.
+// ней пальцем нельзя.
 const SheetHandle = styled.div`
   ${({ theme }) => css`
     display: none;
@@ -160,22 +160,27 @@ const SheetHandle = styled.div`
       display: flex;
       align-items: center;
       justify-content: center;
-      height: calc(44px * var(--ai-chat-zoom-out, 1));
+      height: 44px;
       cursor: row-resize;
       touch-action: none;
 
       &::after {
         display: block;
         content: '';
-        width: calc(36px * var(--ai-chat-zoom-out, 1));
-        height: calc(5px * var(--ai-chat-zoom-out, 1));
-        border-radius: calc(3px * var(--ai-chat-zoom-out, 1));
+        width: 36px;
+        height: 5px;
+        border-radius: 3px;
         background-color: ${theme.colors.grayscale.light1};
       }
     }
   `}
 `;
 
+// Содержимое шторки. На узком экране рисуется в масштабе устройства: страница
+// без viewport-меты показана телефоном примерно в масштабе 0.4, и всё, что
+// набрано в десктопных CSS-пикселях, становится нечитаемым (текст сообщений —
+// 5–6 физических пикселей). zoom стоит здесь, а не на PanelWrap: у того
+// инлайн-геометрия в layout-пикселях, и zoom умножил бы заодно её.
 const Chrome = styled.div`
   ${({ theme }) => css`
     height: 100%;
@@ -183,6 +188,10 @@ const Chrome = styled.div`
     flex-direction: column;
     background-color: ${theme.colors.grayscale.light5};
     border-left: 1px solid ${theme.colors.grayscale.light2};
+
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      zoom: var(${ZOOM_OUT_VAR}, 1);
+    }
   `}
 `;
 
@@ -195,6 +204,12 @@ const Header = styled.div`
     gap: ${theme.gridUnit * 2}px;
     padding: ${theme.gridUnit * 3}px ${theme.gridUnit * 4}px;
     border-bottom: 1px solid ${theme.colors.grayscale.light2};
+
+    /* высоту строке задают кнопки в 44px, поэтому вертикальные отступы
+       минимальные: вместе с ручкой шапка съедает 96px высоты шторки */
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      padding: ${theme.gridUnit}px ${theme.gridUnit * 3}px;
+    }
   `}
 `;
 
@@ -221,8 +236,8 @@ const HeaderActions = styled.div`
       gap: ${theme.gridUnit * 2}px;
 
       button {
-        min-width: calc(44px * var(--ai-chat-zoom-out, 1));
-        min-height: calc(44px * var(--ai-chat-zoom-out, 1));
+        min-width: 44px;
+        min-height: 44px;
       }
     }
   `}
@@ -273,6 +288,13 @@ const Sender = styled.span`
     font-weight: ${theme.typography.weights.bold};
     color: ${theme.colors.grayscale.base};
     padding: 0 ${theme.gridUnit}px;
+
+    /* на телефоне подпись в 10px серым по белому теряется рядом с текстом
+       сообщения, а места она занимает столько же */
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.grayscale.dark1};
+    }
   `}
 `;
 
@@ -515,19 +537,20 @@ const Composer = styled.div`
     flex-direction: column;
     gap: ${theme.gridUnit * 2}px;
 
-    /* Браузер телефона зумит страницу при тапе в поле мельче 16px. Страница
-       уже показана в масштабе ~0.4, поэтому 16px берём в масштабе устройства
-       (--ai-chat-zoom-out из useChatSheet) — иначе поле «весит» 5 физических
-       пикселей и тап по нему уводит вёрстку за экран. */
+    /* Композер под палец: поле и кнопка отправки стоят в одну строку, иначе
+       на телефоне не считывается, куда писать и чем отправлять. Поле выделено
+       рамкой и фоном как единственное место ввода. 16px — порог, ниже которого
+       браузер телефона зумит страницу при тапе в поле; шторка нарисована в
+       масштабе устройства, поэтому это и есть физические 16px. */
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      flex-direction: row;
+      align-items: flex-end;
+
       textarea {
-        font-size: calc(16px * var(--ai-chat-zoom-out, 1));
-        /* autoSize меряет высоту по плейсхолдеру: на узкой шторке (сильный
-           зум) он не помещается в строку, поле раздувается до максимума строк
-           и уходит за нижний край. Потолок нужен с !important — свой autoSize
-           проставляет инлайном. */
-        max-height: calc(96px * var(--ai-chat-zoom-out, 1)) !important;
-        overflow-y: auto;
+        font-size: 16px;
+        border-color: ${theme.colors.primary.light2};
+        background-color: ${theme.colors.grayscale.light5};
+        border-radius: ${theme.gridUnit * 3}px;
       }
     }
   `}
@@ -540,10 +563,27 @@ const ComposerActions = styled.div`
     justify-content: space-between;
     gap: ${theme.gridUnit * 2}px;
 
+    /* Круглая кнопка 44×44 рядом с полем — как в мобильных мессенджерах.
+       Отключённая остаётся узнаваемой отправкой: штатный серый фон на телефоне
+       читается как «сломанный квадрат в углу». */
     @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      flex: 0 0 auto;
+
       button {
-        min-width: calc(44px * var(--ai-chat-zoom-out, 1));
-        min-height: calc(44px * var(--ai-chat-zoom-out, 1));
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        min-height: 44px;
+        padding: 0;
+        border-radius: 50%;
+        touch-action: manipulation;
+      }
+
+      button[disabled],
+      button[disabled]:hover {
+        background-color: ${theme.colors.primary.base};
+        color: ${theme.colors.grayscale.light5};
+        opacity: 0.4;
       }
     }
   `}
@@ -553,6 +593,30 @@ const Hint = styled.span`
   ${({ theme }) => css`
     font-size: ${theme.typography.sizes.xs}px;
     color: ${theme.colors.grayscale.base};
+
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.grayscale.dark1};
+    }
+  `}
+`;
+
+// Подсказка про Enter — только для физической клавиатуры: на экранной Enter
+// переносит строку, и на телефоне подсказка звала бы нажимать не то.
+const ComposerHint = styled(Hint)`
+  @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+    display: none;
+  }
+`;
+
+// Знак «стоп» для круглой кнопки: иконки остановки в реестре нет, а залитый
+// квадрат читается без подписи.
+const StopGlyph = styled.span`
+  ${({ theme }) => css`
+    width: ${theme.gridUnit * 3}px;
+    height: ${theme.gridUnit * 3}px;
+    border-radius: 2px;
+    background-color: currentColor;
   `}
 `;
 
@@ -563,6 +627,24 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: ${theme.gridUnit}px;
     margin-top: ${theme.gridUnit * 2}px;
+
+    /* На узкой шторке перенос съедал бы половину высоты ленты, поэтому
+       подсказки листаются пальцем по горизонтали. Полоса прокрутки на телефоне
+       не нужна: жест и так очевиден, а места она занимает как строка текста. */
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      /* строка прокрутки не должна ужиматься вместе с лентой: как flex-элемент
+         она иначе сжимается ниже высоты тап-цели и обрезает подсказки */
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+    }
   `}
 `;
 
@@ -587,6 +669,19 @@ const Chip = styled.button`
     &:disabled {
       cursor: default;
       opacity: 0.5;
+    }
+
+    /* тап-цель под палец в строке, которая не переносится; primary.dark1 даёт
+       на белом 4.28:1 — для подписи на телефоне мало (нужно 4.5:1) */
+    @media (max-width: ${NARROW_SCREEN_BREAKPOINT}px) {
+      flex: 0 0 auto;
+      min-height: 44px;
+      padding: 0 ${theme.gridUnit * 3}px;
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.primary.dark2};
+      white-space: nowrap;
+      scroll-snap-align: start;
+      touch-action: manipulation;
     }
   `}
 `;
@@ -710,7 +805,8 @@ export default function AiChatPanel() {
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // на экранной клавиатуре Enter ожидаемо переносит строку, отправка — кнопкой
+    if (!sheet.narrow && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
@@ -962,22 +1058,33 @@ export default function AiChatPanel() {
             value={draft}
             onChange={e => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={t('Ask anything about your data…')}
-            autoSize={{ minRows: 2, maxRows: 8 }}
+            placeholder={
+              sheet.narrow
+                ? t('Ask about your data…')
+                : t('Ask anything about your data…')
+            }
+            autoSize={
+              sheet.narrow
+                ? { minRows: 1, maxRows: 4 }
+                : { minRows: 2, maxRows: 8 }
+            }
             disabled={loading}
             aria-label={t('Message')}
             data-test="ai-chat-input"
           />
           <ComposerActions>
-            <Hint>{t('Enter to send · Shift+Enter for a new line')}</Hint>
+            <ComposerHint>
+              {t('Enter to send · Shift+Enter for a new line')}
+            </ComposerHint>
             {loading ? (
               <Button
                 buttonStyle="danger"
                 buttonSize="small"
                 onClick={() => dispatch(stopAiChatStream())}
+                aria-label={t('Stop')}
                 data-test="ai-chat-stop"
               >
-                {t('Stop')}
+                {sheet.narrow ? <StopGlyph aria-hidden /> : t('Stop')}
               </Button>
             ) : (
               <Button
@@ -985,9 +1092,14 @@ export default function AiChatPanel() {
                 buttonSize="small"
                 onClick={handleSend}
                 disabled={!draft.trim()}
+                aria-label={t('Send')}
                 data-test="ai-chat-send"
               >
-                {t('Send')}
+                {sheet.narrow ? (
+                  <Icons.Message iconSize="xl" aria-hidden />
+                ) : (
+                  t('Send')
+                )}
               </Button>
             )}
           </ComposerActions>
