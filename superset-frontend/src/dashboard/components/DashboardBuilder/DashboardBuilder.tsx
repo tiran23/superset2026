@@ -72,6 +72,7 @@ import {
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import DashboardHeader from 'src/dashboard/containers/DashboardHeader';
 import AiChatPanel from 'src/dashboard/components/AiChatPanel';
+import AiChatFab from 'src/dashboard/components/AiChatPanel/AiChatFab';
 import AiChatPersistence from 'src/dashboard/components/AiChatPanel/AiChatPersistence';
 import {
   DashboardLayout,
@@ -714,6 +715,8 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
       )}
       <AiChatPersistence />
       <AiChatPanel />
+      {/* тот же гейт, что у кнопки «Чат» в шапке: фича и режим просмотра */}
+      {isFeatureEnabled(FeatureFlag.AiInsights) && !editMode && <AiChatFab />}
     </DashboardWrapper>
   );
 };

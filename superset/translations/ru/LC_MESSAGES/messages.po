@@ -20370,6 +20370,12 @@ msgstr "Думаю…"
 msgid "Ask anything about your data…"
 msgstr "Спросите что угодно о ваших данных…"
 
+msgid "Ask about your data…"
+msgstr "Спросите о данных…"
+
+msgid "Ask AI"
+msgstr "Спросить ИИ"
+
 msgid "Message"
 msgstr "Сообщение"
 
