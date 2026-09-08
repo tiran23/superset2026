@@ -8,14 +8,15 @@ import { HelpModal } from './HelpModal';
 
 export const HelpModalWrapper = ({
   editableTitleProps,
-  onSaveDescriptionExtraText,
+  onSaveHelpCenterOptions,
 }: Pick<
   PageHeaderWithActionsProps,
-  'onSaveDescriptionExtraText' | 'editableTitleProps'
+  'onSaveHelpCenterOptions' | 'editableTitleProps'
 >) => {
-  const { dashboard_description_extra: dashboardDescription } = useSelector(
-    (state: RootState) => state.dashboardInfo.metadata,
-  );
+  const {
+    dashboard_description_extra: dashboardDescription,
+    show_tabs: showTabs,
+  } = useSelector((state: RootState) => state.dashboardInfo.metadata);
 
   const user = useSelector<any, UserWithPermissionsAndRoles>(
     state => state.user,
@@ -27,16 +28,17 @@ export const HelpModalWrapper = ({
     user?.roles,
   );
 
-  const isPublicUser = Object.hasOwn(user?.roles, 'Public');
-
   if (!dashboardDescription && !canWriteDashboard) return null;
 
   return (
     <HelpModal
       editableTitleProps={editableTitleProps}
-      onSaveDescriptionExtraText={onSaveDescriptionExtraText}
+      onSaveHelpCenterOptions={onSaveHelpCenterOptions}
       dashboardDescriptionExtra={dashboardDescription}
-      isPublicUser={isPublicUser}
+      showTabs={{
+        showAboutDashboards: showTabs?.show_about_dashboards,
+        showBiFactsList: showTabs?.show_bi_facts_list,
+      }}
     />
   );
 };

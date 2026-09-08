@@ -70,3 +70,8 @@ export interface IDashboardFormData
   extends MetricFields,
     MetricArrayFields,
     ColumnArrayFields {}
+
+export interface IShowTabs {
+  showAboutDashboards?: boolean;
+  showBiFactsList?: boolean;
+}

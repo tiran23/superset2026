@@ -29,6 +29,7 @@ import FaveStar, { FaveStarProps } from '../FaveStar';
 import Icons from '../Icons';
 import Button from '../Button';
 import { HelpModalWrapper } from './HelpModalWrapper';
+import type { IShowTabs } from './types';
 
 export const menuTriggerStyles = (theme: SupersetTheme) => css`
   width: ${theme.gridUnit * 8}px;
@@ -119,7 +120,10 @@ export type PageHeaderWithActionsProps = {
     text?: string;
     placement?: TooltipPlacement;
   };
-  onSaveDescriptionExtraText?: (descriptionExtraText: string) => void;
+  onSaveHelpCenterOptions?: (
+    descriptionExtraText: string,
+    showTabs: IShowTabs,
+  ) => void;
 };
 
 export const PageHeaderWithActions = ({
@@ -134,7 +138,7 @@ export const PageHeaderWithActions = ({
   menuDropdownProps,
   showMenuDropdown = true,
   tooltipProps,
-  onSaveDescriptionExtraText,
+  onSaveHelpCenterOptions,
 }: PageHeaderWithActionsProps) => {
   const theme = useTheme();
 
@@ -154,9 +158,9 @@ export const PageHeaderWithActions = ({
       </div>
       <div className="right-button-panel">
         {rightPanelAdditionalItems}
-        {onSaveDescriptionExtraText && (
+        {onSaveHelpCenterOptions && (
           <HelpModalWrapper
-            onSaveDescriptionExtraText={onSaveDescriptionExtraText}
+            onSaveHelpCenterOptions={onSaveHelpCenterOptions}
             editableTitleProps={editableTitleProps}
           />
         )}

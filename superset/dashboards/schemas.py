@@ -128,6 +128,7 @@ class DashboardJSONMetadataSchema(Schema):
     color_scheme = fields.Str(allow_none=True)
     color_namespace = fields.Str(allow_none=True)
     dashboard_description_extra = fields.Str(allow_none=True)
+    show_tabs = fields.Dict(allow_none=True)
     positions = fields.Dict(allow_none=True)
     label_colors = fields.Dict()
     thumbnail_override = fields.Str()

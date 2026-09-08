@@ -197,8 +197,8 @@ class Header extends React.PureComponent {
     this.showPropertiesModal = this.showPropertiesModal.bind(this);
     this.hidePropertiesModal = this.hidePropertiesModal.bind(this);
     this.setIsDropdownVisible = this.setIsDropdownVisible.bind(this);
-    this.handleSaveDescriptionExtraText =
-      this.handleSaveDescriptionExtraText.bind(this);
+    this.handleSaveHelpCenterOptions =
+      this.handleSaveHelpCenterOptions.bind(this);
   }
 
   componentDidMount() {
@@ -244,9 +244,11 @@ class Header extends React.PureComponent {
     }
   }
 
-  handleSaveDescriptionExtraText(descriptionExtraText) {
+  handleSaveHelpCenterOptions(descriptionExtraText, showTabs) {
     const { dashboardInfo, dashboardInfoChanged, setUnsavedChanges } =
       this.props;
+
+    const { showAboutDashboards, showBiFactsList } = showTabs;
 
     const newDashboardInfo = {
       slug: dashboardInfo.slug,
@@ -259,6 +261,10 @@ class Header extends React.PureComponent {
       metadata: {
         ...dashboardInfo.metadata,
         dashboard_description_extra: descriptionExtraText,
+        show_tabs: {
+          show_about_dashboards: showAboutDashboards,
+          show_bi_facts_list: showBiFactsList,
+        },
       },
     };
 
@@ -710,7 +716,7 @@ class Header extends React.PureComponent {
           }
           showFaveStar={user?.userId && dashboardInfo?.id}
           showTitlePanelItems
-          onSaveDescriptionExtraText={this.handleSaveDescriptionExtraText}
+          onSaveHelpCenterOptions={this.handleSaveHelpCenterOptions}
         />
         {this.state.showingPropertiesModal && (
           <PropertiesModal
