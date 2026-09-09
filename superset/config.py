@@ -530,6 +530,12 @@ AI_INSIGHTS_SERVICE_URL = os.environ.get(
 AI_INSIGHTS_WS_SECRET = os.environ.get("AI_INSIGHTS_WS_SECRET", "")
 AI_INSIGHTS_WS_URL = os.environ.get("AI_INSIGHTS_WS_URL", "ws://localhost:9009")
 
+# Origin сервиса для политики безопасности контента. Браузер открывает WebSocket
+# «мышления» прямо к ai-insights, то есть на origin, отличный от Superset. Пока он
+# не назван в connect-src, браузер режет соединение: чат молча уходит на REST, и
+# пользователь вместо шести стадий видит всё ожидание одну заглушку.
+AI_INSIGHTS_WS_CSP_SRC = AI_INSIGHTS_WS_URL.rstrip("/")
+
 
 # Feature flags may also be set via 'SUPERSET_FEATURE_' prefixed environment vars.
 DEFAULT_FEATURE_FLAGS.update(
@@ -1447,6 +1453,7 @@ TALISMAN_CONFIG = {
             "'self'",
             "https://api.mapbox.com",
             "https://events.mapbox.com",
+            *([AI_INSIGHTS_WS_CSP_SRC] if AI_INSIGHTS_WS_CSP_SRC else []),
         ],
         "object-src": "'none'",
         "style-src": [
@@ -1481,6 +1488,7 @@ TALISMAN_DEV_CONFIG = {
             "'self'",
             "https://api.mapbox.com",
             "https://events.mapbox.com",
+            *([AI_INSIGHTS_WS_CSP_SRC] if AI_INSIGHTS_WS_CSP_SRC else []),
         ],
         "object-src": "'none'",
         "style-src": [
