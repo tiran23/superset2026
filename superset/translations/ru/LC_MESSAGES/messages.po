@@ -20355,6 +20355,9 @@ msgstr "Этого графика нет на текущем дашборде"
 msgid "Clear chat history"
 msgstr "Очистить историю чата"
 
+msgid "Clear chat history?"
+msgstr "Очистить историю чата?"
+
 msgid "Ask about your data"
 msgstr "Спросите о ваших данных"
 

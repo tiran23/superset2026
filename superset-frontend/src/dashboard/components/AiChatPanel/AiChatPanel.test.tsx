@@ -152,6 +152,40 @@ describe('AiChatPanel', () => {
     expect(link).toHaveAttribute('href', '/superset/dashboard/profit/');
   });
 
+  it('asks for confirmation before clearing the chat', async () => {
+    renderPanel({
+      open: true,
+      loading: false,
+      width: 400,
+      messages: [{ role: 'user', content: 'где прибыль' }],
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: t('Clear chat history') }),
+    );
+    // до подтверждения история на месте
+    expect(
+      await screen.findByText(t('Clear chat history?')),
+    ).toBeInTheDocument();
+    expect(screen.getByText('где прибыль')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: t('Clear') }));
+    expect(screen.queryByText('где прибыль')).not.toBeInTheDocument();
+  });
+
+  it('keeps the chat when the clearing is cancelled', async () => {
+    renderPanel({
+      open: true,
+      loading: false,
+      width: 400,
+      messages: [{ role: 'user', content: 'где прибыль' }],
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: t('Clear chat history') }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('Cancel') }));
+    expect(screen.getByText('где прибыль')).toBeInTheDocument();
+  });
+
   it('passes assistant content through the markdown renderer', () => {
     renderPanel({
       open: true,

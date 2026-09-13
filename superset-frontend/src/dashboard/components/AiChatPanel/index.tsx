@@ -19,6 +19,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Global } from '@emotion/react';
+import { Popconfirm } from 'antd';
 import { css, keyframes, SafeMarkdown, styled, t } from '@superset-ui/core';
 import Button from 'src/components/Button';
 import { AntdButton } from 'src/components';
@@ -850,13 +851,28 @@ export default function AiChatPanel() {
             {t('AI assistant')}
           </Title>
           <HeaderActions>
-            <AntdButton
-              type="text"
-              icon={<Icons.Trash iconSize="m" />}
-              onClick={() => dispatch(clearAiChat())}
-              aria-label={t('Clear chat history')}
+            <Popconfirm
+              title={t('Clear chat history?')}
+              okText={t('Clear')}
+              cancelText={t('Cancel')}
+              okButtonProps={{ danger: true }}
+              placement="bottomRight"
               disabled={loading || messages.length === 0}
-            />
+              onConfirm={() => dispatch(clearAiChat())}
+              // всплывашка живёт внутри панели, а не в body: на узком экране
+              // панель уменьшена через zoom, и вынесенная наружу подсказка
+              // рисовалась бы в другом масштабе
+              getPopupContainer={trigger =>
+                trigger.parentElement || document.body
+              }
+            >
+              <AntdButton
+                type="text"
+                icon={<Icons.Trash iconSize="m" />}
+                aria-label={t('Clear chat history')}
+                disabled={loading || messages.length === 0}
+              />
+            </Popconfirm>
             <AntdButton
               type="text"
               icon={<Icons.Close iconSize="m" />}
