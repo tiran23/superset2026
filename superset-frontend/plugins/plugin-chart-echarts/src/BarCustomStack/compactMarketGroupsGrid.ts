@@ -6,7 +6,7 @@ import type {
   MarketGridLayoutResult,
   SeriesLike,
 } from './types';
-import { getNiceMax } from './utils';
+import { estimateYAxisReservePx, getNiceMax, safeNumber } from './utils';
 
 // считает раскладку grid'ов
 // для каждого market (как и раньше — это cross join mkt x prod),
@@ -15,17 +15,49 @@ export function buildMarketGridLayout(
   markets: string[],
   opts: MarketGridLayoutOptions = {},
 ): MarketGridLayoutResult & { backgroundGrid?: Record<string, any> } {
-  const {
-    groupGapPct,
-    outerLeftPct,
-    outerRightPct,
-    topPx,
-    bottomPx,
-    xAxisMargin,
-  } = {
-    ...DEFAULTS,
-    ...opts,
-  };
+  const merged = { ...DEFAULTS, ...opts };
+
+  // safeNumber для безопасного отдачи значений
+  const groupGapPct = safeNumber(
+    merged.groupGapPct,
+    DEFAULTS.groupGapPct,
+    0,
+    40,
+  );
+
+  const chartWidth = safeNumber(opts.chartWidth, 0, 0);
+  const hasRealPadding = Boolean(opts.chartPadding) && chartWidth > 0;
+
+  const outerLeftPct = hasRealPadding
+    ? safeNumber(
+        ((opts.yAxisReservePx ?? 0) / chartWidth) * 100,
+        DEFAULTS.outerLeftPct,
+        0,
+        40,
+      )
+    : safeNumber(merged.outerLeftPct, DEFAULTS.outerLeftPct, 0, 40);
+
+  const outerRightPct = hasRealPadding
+    ? safeNumber(
+        ((opts.chartPadding!.right ?? 0) / chartWidth) * 100,
+        DEFAULTS.outerRightPct,
+        0,
+        40,
+      )
+    : safeNumber(merged.outerRightPct, DEFAULTS.outerRightPct, 0, 40);
+
+  const topPx = hasRealPadding
+    ? safeNumber(opts.chartPadding!.top, DEFAULTS.topPx, 0)
+    : safeNumber(merged.topPx, DEFAULTS.topPx, 0);
+
+  const SECOND_LABEL_ROW_PX = 30 + 18;
+  const bottomPx = hasRealPadding
+    ? safeNumber(
+        (opts.chartPadding!.bottom ?? 0) + SECOND_LABEL_ROW_PX,
+        DEFAULTS.bottomPx,
+        0,
+      )
+    : safeNumber(merged.bottomPx, DEFAULTS.bottomPx, 0);
 
   const n = markets.length || 1;
   const availableWidthPct = Math.max(0, 100 - outerLeftPct - outerRightPct);
@@ -44,7 +76,7 @@ export function buildMarketGridLayout(
       width: `${widthPct}%`,
       top: topPx,
       bottom: bottomPx,
-      containLabel: true,
+      containLabel: false,
     };
 
     const centerPct = cursorPct + widthPct / 2;
@@ -55,12 +87,12 @@ export function buildMarketGridLayout(
 
   // бэкраунд сетку передаем здесь
   const backgroundGrid = {
-    left: `${outerLeftPct + xAxisMargin}%`,
+    left: `${outerLeftPct}%`,
     right: `${outerRightPct}%`,
     top: topPx,
-    bottom: bottomPx + xAxisMargin + 34,
+    bottom: bottomPx,
     show: false,
-    containLabel: true,
+    containLabel: false,
   };
 
   return { entries, grids: entries.map(e => e.grid), backgroundGrid };
@@ -154,15 +186,13 @@ export const compactMarketGroupsFormSeriesBuilder = ({
   yAxisFormat,
   yAxisTitle,
   xAxisMargin,
+  chartPadding,
+  chartWidth,
 }: CompactMarketGroupsBuilderConfig) => {
-  const gridLayout = buildMarketGridLayout(newSeriesDim, {
-    groupGapPct,
-    xAxisMargin,
-  });
-
-  // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс
-  const allGrids = [...gridLayout.grids, gridLayout.backgroundGrid];
-  const bgGridIndex = allGrids.length - 1;
+  const safeXAxisMargin =
+    Number.isFinite(Number(xAxisMargin)) && xAxisMargin !== ''
+      ? Number(xAxisMargin)
+      : 0;
 
   // стэк режим X * 3 по маркет
   const compactStackedBounds = rawDataInfo.map((_, idx) =>
@@ -177,14 +207,6 @@ export const compactMarketGroupsFormSeriesBuilder = ({
       { positive: 0, negative: 0 },
     ),
   );
-  // теперь пропускаем Y max через ютиль функцию получения красиво числа
-  const rawYAxisMax =
-    yAxisMax ??
-    Math.max(0, ...compactStackedBounds.map(({ positive }) => positive));
-  const sharedYAxisMax = getNiceMax({ rawMax: rawYAxisMax }).max;
-  const sharedYAxisMin =
-    yAxisMin ??
-    Math.min(0, ...compactStackedBounds.map(({ negative }) => negative));
 
   const perMarketSeries = newSeriesDim.flatMap((market, gridIndex) => {
     const marketRawDataInfo = xAxisLabels.map(x => ({ x, dim: market }));
@@ -206,6 +228,54 @@ export const compactMarketGroupsFormSeriesBuilder = ({
       }));
   });
 
+  const yAxisFormatter =
+    (showPercent
+      ? (v: number | string) => `${v} %`
+      : getYAxisFormatter(
+          metrics,
+          forcePercentFormatter,
+          customFormatters,
+          defaultFormatter,
+          yAxisFormat,
+        )) ??
+    defaultFormatter ??
+    ((value: number | string) => String(value));
+
+  // теперь пропускаем Y max через ютиль функцию получения красиво числа
+  const rawYAxisMax =
+    yAxisMax ??
+    Math.max(0, ...compactStackedBounds.map(({ positive }) => positive));
+  const sharedYAxisMax = getNiceMax({ rawMax: rawYAxisMax }).max;
+  const sharedYAxisMin =
+    yAxisMin ??
+    Math.min(0, ...compactStackedBounds.map(({ negative }) => negative));
+
+  const minAndMaxY = {
+    min: showPercent ? 0 : sharedYAxisMin,
+    max: showPercent ? 100 : sharedYAxisMax,
+  };
+
+  // резервируем ось Y (virtual containLabel: true values)
+  const yAxisReservePx = showYaxis
+    ? estimateYAxisReservePx({
+        min: minAndMaxY.min,
+        max: minAndMaxY.max,
+        formatter: yAxisFormatter,
+      })
+    : 0;
+
+  const gridLayout = buildMarketGridLayout(newSeriesDim, {
+    groupGapPct,
+    xAxisMargin,
+    chartPadding,
+    chartWidth,
+    yAxisReservePx,
+  });
+
+  // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс
+  const allGrids = [...gridLayout.grids, gridLayout.backgroundGrid];
+  const bgGridIndex = allGrids.length - 1;
+
   // строим сразу две оси на каждый грид (1-ый и 2-ой уровни (маркет))
   // UPD: нужно добавить тип, ругается axisLabel при использовании backgroundGrid
   const compactXAxis = gridLayout.entries.flatMap(({ market }, gridIndex) => [
@@ -219,6 +289,7 @@ export const compactMarketGroupsFormSeriesBuilder = ({
         hideOverlap: true,
         formatter: formatValue,
         rotate: xAxisLabelRotation,
+        margin: 8 + safeXAxisMargin,
       },
     },
     {
@@ -256,22 +327,14 @@ export const compactMarketGroupsFormSeriesBuilder = ({
     ...baseYAxis,
     gridIndex,
     type: 'value',
-    min: showPercent ? 0 : sharedYAxisMin,
-    max: showPercent ? 100 : sharedYAxisMax,
-    show: showYaxis && gridIndex === 0,
+    min: minAndMaxY.min,
+    max: minAndMaxY.max,
+    show: showYaxis,
     splitLine: { show: gridIndex === 0 },
     minorTick: { show: minorTicks && gridIndex === 0 },
     axisLabel: {
       show: gridIndex === 0,
-      formatter: showPercent
-        ? (v: number | string) => `${v} %`
-        : getYAxisFormatter(
-            metrics,
-            forcePercentFormatter,
-            customFormatters,
-            defaultFormatter,
-            yAxisFormat,
-          ),
+      formatter: yAxisFormatter,
     },
     name: gridIndex === 0 ? yAxisTitle : undefined,
   }));
@@ -280,8 +343,8 @@ export const compactMarketGroupsFormSeriesBuilder = ({
   compactYAxis.push({
     gridIndex: bgGridIndex,
     type: 'value',
-    min: showPercent ? 0 : sharedYAxisMin,
-    max: showPercent ? 100 : sharedYAxisMax,
+    min: minAndMaxY.min,
+    max: minAndMaxY.max,
     show: showYaxis,
     splitLine: { show: true },
     axisLine: { show: false },

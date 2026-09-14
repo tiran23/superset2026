@@ -10,6 +10,20 @@ export interface MarketGridLayoutOptions {
   bottomPx?: number;
   // отступ по X с юзер настроек
   xAxisMargin?: number;
+
+  // padding from transformProps
+  chartPadding?: {
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+  };
+
+  // width from chartProps
+  chartWidth?: number;
+
+  // calc value (самостоятельно виртуальный резерв)
+  yAxisReservePx?: number;
 }
 
 export interface MarketGridEntry {
@@ -75,4 +89,11 @@ export interface CompactMarketGroupsBuilderConfig {
   yAxisFormat?: string;
   yAxisTitle?: string;
   xAxisMargin?: number;
+  chartPadding?: {
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+  };
+  chartWidth?: number;
 }

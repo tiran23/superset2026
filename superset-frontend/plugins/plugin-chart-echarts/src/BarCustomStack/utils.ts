@@ -31,3 +31,67 @@ export const getNiceMax = ({ rawMax, targetSplits = 5 }: IGetNiceMaxProps) => {
 
   return { max, interval, splits };
 };
+
+// безопасное приведение к числу из контроллера
+export const safeNumber = (
+  value: unknown,
+  fallback: number,
+  min = -Infinity,
+  max = +Infinity,
+): number => {
+  const num = Number(value);
+  if (
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    !Number.isFinite(num)
+  )
+    return fallback;
+  return Math.min(max, Math.max(min, num));
+};
+
+// приблизительное измерение (virtual containLabel: true)
+export const estimateYAxisReservePx = ({
+  min,
+  max,
+  formatter,
+  fontSize = 12,
+  fontFamily = 'Inter, sans-serif',
+  axisLabelMargin = 8,
+  axisTickLength = 5,
+}: {
+  min: number;
+  max: number;
+  formatter: (value: number) => string;
+  fontSize?: number;
+  fontFamily?: string;
+  axisLabelMargin?: number;
+  axisTickLength?: number;
+}) => {
+  if (typeof document === 'undefined') return 70;
+
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+
+  if (!context) return 70;
+
+  context.font = `${fontSize}px ${fontFamily}`;
+
+  // либа ичарт обычно строит около 5 интервалов.
+  // max/min/0 гарантируют, что крупная подпись будет учтена.
+  const values = [min, max, 0, 1, 2, 3, 4].map(
+    value => min + ((max - min) * value) / 4,
+  );
+
+  const maxLabelWidth = Math.max(
+    ...values.map(value =>
+      Math.max(
+        ...String(formatter(value))
+          .split('\n')
+          .map(line => context.measureText(line).width),
+      ),
+    ),
+  );
+
+  return Math.ceil(maxLabelWidth + axisLabelMargin + axisTickLength);
+};

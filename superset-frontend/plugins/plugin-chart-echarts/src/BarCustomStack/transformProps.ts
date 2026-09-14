@@ -119,7 +119,6 @@ import {
 import {
   compactMarketGroupsFormSeriesBuilder,
   getCompactGridIndex,
-  getCompactTooltipContext,
 } from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
@@ -1235,6 +1234,8 @@ export default function transformProps(
           yAxisFormat,
           yAxisTitle,
           xAxisMargin,
+          chartPadding: padding,
+          chartWidth: width,
         });
 
       const newSeries = unsortedSeries
@@ -1293,7 +1294,7 @@ export default function transformProps(
     dataMap,
     othersDataMap,
     newSeriesDim,
-  } = formSeries(series) as any;
+  } = formSeries(series);
 
   const dynamicAxisBounds: DynamicAxisBoundsSpec | undefined =
     dynamicYAxisMax &&
@@ -1324,7 +1325,6 @@ export default function transformProps(
         },
     xAxis: newXaxis,
     yAxis: useCompactMarketGroups ? newYAxis : yAxis,
-    graphic: newGraphic,
     __dynamicAxisBounds: dynamicAxisBounds,
     tooltip: {
       ...getDefaultTooltip(refs),
@@ -1332,61 +1332,33 @@ export default function transformProps(
       trigger: richTooltip ? 'axis' : 'item',
       formatter: (params: any) => {
         const [xIndex, yIndex] = isHorizontal ? [1, 0] : [0, 1];
-        // валид тултипы для варианта при компактинге при режиме значений в процентах
-        const rawTooltipParams: any[] = richTooltip ? params : [params];
-        const validTooltipParams = useCompactMarketGroups
-          ? rawTooltipParams.filter(param => {
-              const value = param?.value ?? param?.data;
-              return Array.isArray(value) && Number.isFinite(value[yIndex]);
-            })
-          : rawTooltipParams;
-        const tooltipParam = validTooltipParams[0] ?? rawTooltipParams[0];
-        if (!tooltipParam) return '';
-        const compactTooltipGridIndex = useCompactMarketGroups
-          ? getCompactGridIndex(tooltipParam, newSeries)
-          : undefined;
-        const xValue: number = tooltipParam.value[xIndex];
-        const forecastValue: any[] = useCompactMarketGroups
-          ? validTooltipParams.filter(
-              param =>
-                getCompactGridIndex(param, newSeries) ===
-                compactTooltipGridIndex,
-            )
-          : rawTooltipParams;
-
-        if (!forecastValue.length) return '';
+        const xValue: number = richTooltip
+          ? params[0].value[xIndex]
+          : params.value[xIndex];
+        const forecastValue: any[] = richTooltip ? params : [params];
 
         if (richTooltip && tooltipSortByMetric) {
-          forecastValue.sort(
-            (a, b) => (b.data?.[yIndex] ?? 0) - (a.data?.[yIndex] ?? 0),
-          );
+          forecastValue.sort((a, b) => b.data[yIndex] - a.data[yIndex]);
         }
 
         const rows: string[] = [];
         const forecastValues: Record<string, ForecastValue> =
           extractForecastValuesFromTooltipParams(
             forecastValue.map(v => ({
-              ...getCompactTooltipContext(
-                v,
-                useCompactMarketGroups,
-                newSeriesDim,
-                newSeries,
-              ),
+              ...v,
               seriesId: v.seriesName || v.seriesName,
             })),
             isHorizontal,
           );
 
-        const compactTitleContext = useCompactMarketGroups
-          ? {
-              dim: newSeriesDim?.[getCompactGridIndex(tooltipParam, newSeries)],
-              x: tooltipParam.name,
-            }
-          : undefined;
-
-        const xAxisDataItem: any = useCompactMarketGroups
-          ? compactTitleContext
-          : dataMap?.[+xValue];
+        const compactGridIdx = useCompactMarketGroups
+          ? getCompactGridIndex(richTooltip ? params[0] : params, newSeries)
+          : 0;
+        const productsPerMarket = useCompactMarketGroups
+          ? (dataMap?.length || 0) / Math.max(newSeriesDim?.length || 1, 1)
+          : 0;
+        const compactDataMapIndex =
+          compactGridIdx * productsPerMarket + +xValue;
 
         Object.keys(forecastValues).forEach(key => {
           const value = forecastValues[key];
@@ -1422,10 +1394,14 @@ export default function transformProps(
               ? `${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(xAxisDataItem?.dim)} ${getXAxisCategoryFormatter(
+                )?.(
+                  dataMap?.[
+                    useCompactMarketGroups ? compactDataMapIndex : +xValue
+                  ]?.dim,
+                )} ${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(xAxisDataItem?.x)}`
+                )?.(dataMap?.[+xValue]?.x)}`
               : tooltipFormatter(xValue)
           }`,
         );
@@ -1464,12 +1440,10 @@ export default function transformProps(
     },
     series: substituteColumn
       ? newSeries
-          ?.filter((s: any) => s.name !== substituteColumn)
-          .map((s: any) => ({
+          ?.filter(s => s.name !== substituteColumn)
+          .map(s => ({
             ...s,
-            data: s.data.map((r: any[], i: number) =>
-              isHorizontal ? [r[0], i] : [i, r[1]],
-            ),
+            data: s.data.map((r, i) => (isHorizontal ? [r[0], i] : [i, r[1]])),
           }))
       : newSeries,
     toolbox: {
