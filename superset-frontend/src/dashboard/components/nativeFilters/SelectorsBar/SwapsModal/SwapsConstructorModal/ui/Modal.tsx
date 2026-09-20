@@ -156,7 +156,7 @@ export const Modal = memo(
                       ...s,
                       swaps: s.swaps.map(swap =>
                         swap.swapValues.length
-                          ? { ...swap, selectedSwapId: swap.defaultValue.id }
+                          ? { ...swap, selectedSwapIds: [swap.defaultValue.id] }
                           : swap,
                       ),
                     })),

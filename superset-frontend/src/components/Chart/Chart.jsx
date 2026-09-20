@@ -38,6 +38,7 @@ import { ChartSource } from 'src/types/ChartSource';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import ChartRenderer from './ChartRenderer';
 import { ChartErrorMessage } from './ChartErrorMessage';
+import FixedPeriodAlert from './FixedPeriodAlert';
 import { getChartRequiredFieldsMissingMessage } from '../../utils/getChartRequiredFieldsMissingMessage';
 
 const propTypes = {
@@ -244,6 +245,7 @@ class Chart extends React.PureComponent {
       height,
       chartAlert,
       chartStatus,
+      dashboardId,
       errorMessage,
       chartIsStale,
       queriesResponse = [],
@@ -251,6 +253,16 @@ class Chart extends React.PureComponent {
     } = this.props;
 
     const isLoading = chartStatus === 'loading';
+
+    // Бэк сообщает, что фиксированный период графика недоступен — вместо данных
+    // показываем предупреждение. Только на дашборде
+    const isFixedPeriodUnavailable =
+      Boolean(dashboardId) &&
+      !isLoading &&
+      ensureIsArray(queriesResponse).some(
+        item => item?.fixed_period_available === false,
+      );
+
     this.renderContainerStartTime = Logger.getTimestamp();
     if (chartStatus === 'failed') {
       return queriesResponse.map(item => this.renderErrorMessage(item));
@@ -305,9 +317,11 @@ class Chart extends React.PureComponent {
           width={width}
         >
           <div className="slice_container" data-test="slice-container">
-            {this.props.isInView ||
-            !isFeatureEnabled(FeatureFlag.DashboardVirtualization) ||
-            isCurrentUserBot() ? (
+            {isFixedPeriodUnavailable ? (
+              <FixedPeriodAlert height={height} />
+            ) : this.props.isInView ||
+              !isFeatureEnabled(FeatureFlag.DashboardVirtualization) ||
+              isCurrentUserBot() ? (
               <ChartRenderer
                 {...this.props}
                 source={this.props.dashboardId ? 'dashboard' : 'explore'}

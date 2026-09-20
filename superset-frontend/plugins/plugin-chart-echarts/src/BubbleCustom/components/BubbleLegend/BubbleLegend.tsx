@@ -1,4 +1,4 @@
-import { styled } from '@superset-ui/core';
+import { styled, t } from '@superset-ui/core';
 import React, { forwardRef } from 'react';
 
 const LegendWrapper = styled('div')`
@@ -31,18 +31,24 @@ const ItemTitle = styled('div')``;
 
 const LegendLine = ({
   isVertical = false,
+  isDiagonal = false,
   title,
 }: {
   isVertical?: boolean;
+  isDiagonal?: boolean;
   title: string;
 }) => {
+  const transform = isVertical
+    ? 'rotate(90deg) translateX(15px)'
+    : isDiagonal
+      ? 'translateY(2px)'
+      : undefined;
+
   return (
     <LegendItem>
       <div
         className={isVertical ? 'line' : ''}
-        style={
-          isVertical ? { transform: `rotate(90deg) translateX(15px)` } : {}
-        }
+        style={transform ? { transform } : {}}
       >
         <svg
           width={isVertical ? '45' : '30'}
@@ -50,15 +56,27 @@ const LegendLine = ({
           version="1.1"
           xmlns="http://www.w3.org/2000/svg"
         >
-          <line
-            x1="0"
-            y1="10"
-            x2="20"
-            y2="10"
-            stroke="gray"
-            strokeWidth="2"
-            strokeDasharray="2,2"
-          />
+          {isDiagonal ? (
+            <line
+              x1="2"
+              y1="13"
+              x2="22"
+              y2="2"
+              stroke="gray"
+              strokeWidth="2"
+              strokeDasharray="2,2"
+            />
+          ) : (
+            <line
+              x1="0"
+              y1="10"
+              x2="20"
+              y2="10"
+              stroke="gray"
+              strokeWidth="2"
+              strokeDasharray="2,2"
+            />
+          )}
         </svg>
       </div>
       <ItemTitle>{title}</ItemTitle>
@@ -71,19 +89,23 @@ type PropsType = {
     size: string;
     yAxisValue: string;
     xAxisValue: string;
-  }
+    xyAxis: boolean;
+  };
 };
 export const BubbleLegend = forwardRef(
-  ({ data: {size, xAxisValue, yAxisValue} }: PropsType, ref) => {
+  ({ data: {size, xAxisValue, yAxisValue, xyAxis} }: PropsType, ref) => {
     return (
       // @ts-ignore
       <LegendWrapper ref={ref}>
-        {size && <LegendItem>
-          <Dot />
-          <ItemTitle> {size} </ItemTitle>
-        </LegendItem>}
+        {size && (
+          <LegendItem>
+            <Dot />
+            <ItemTitle> {size} </ItemTitle>
+          </LegendItem>
+        )}
         {yAxisValue && <LegendLine title={`${yAxisValue}`} />}
         {xAxisValue && <LegendLine isVertical title={`${xAxisValue}`} />}
+        {xyAxis && <LegendLine isDiagonal title={t('x = y')} />}
       </LegendWrapper>
     );
   },

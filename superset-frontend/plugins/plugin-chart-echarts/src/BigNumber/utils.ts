@@ -24,7 +24,6 @@ import {
   smartDateFormatter,
   TimeGranularity,
 } from '@superset-ui/core';
-import { createSelector } from '@reduxjs/toolkit';
 
 export const parseMetricValue = (metricValue: number | string | null) => {
   if (typeof metricValue === 'string') {
@@ -45,33 +44,3 @@ export const getDateFormatter = (
   timeFormat === smartDateFormatter.id
     ? getTimeFormatterForGranularity(granularity)
     : getTimeFormatter(timeFormat ?? fallbackFormat);
-
-const getRawData = (data: any[]) => data;
-const getFormData = (data: any[], formData: any) => formData;
-
-export const extractBigNumber = createSelector(
-  [getRawData, getFormData],
-  (data: any[], formData: any): number | null => {
-    if (!data || data.length === 0) return null;
-
-    const metric = formData.metric || 'value';
-    const metricName = typeof metric === 'object' ? metric.label : metric;
-    const xAxisLabel =
-      formData.x_axis || Object.keys(data[0]).find(k => k !== metricName) || '';
-
-    const sortedData = [...data]
-      .map((d: any) => [d[xAxisLabel], parseMetricValue(d[metricName])])
-      .sort((a: any, b: any) =>
-        a[0] !== null && b[0] !== null ? b[0] - a[0] : 0,
-      );
-
-    let bigNumber = sortedData[0][1];
-
-    if (bigNumber === null) {
-      const bigNumberFallback = sortedData.find((d: any) => d[1] !== null);
-      bigNumber = bigNumberFallback ? bigNumberFallback[1] : null;
-    }
-
-    return bigNumber;
-  },
-);

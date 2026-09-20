@@ -37,6 +37,7 @@ import { Switch } from 'src/components/Switch';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import Popover from 'src/components/Popover';
 import { theme } from 'src/preamble';
+import { setFactFilterEnabled } from 'src/dashboard/reducers/customizeSlice';
 import { selectorLabel, selectorType } from '../constants';
 import Footer from '../components/Footer/Footer';
 import SelectorsConfigForm from './SelectorsConfigForm/SelectorsConfigForm';
@@ -90,8 +91,13 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
   const { chartSwaps, showSliceTitle, groupSwaps, useGroupSwaps } = useSelector(
     (state: RootState) => state.facts,
   );
+  const charts = useSelector((state: RootState) => state.charts);
   const { selectedDict } = selectors.facts;
-
+  const {
+    useFilters: factsFiltersEnabled,
+    filtersSettings,
+    filterDatasource,
+  } = useSelector((state: RootState) => state.customizeOptions.factFilters);
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
   const [showRecommendations, setShowRecommendations] = useState(false);
 
@@ -103,6 +109,7 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
       defaultDashboardTab,
       groupsEnabled,
       showSliceTitle,
+      factsFiltersEnabled,
     );
 
   const [config, localDispatch] = useReducer(
@@ -119,6 +126,7 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
         defaultDashboardTab,
         groupsEnabled,
         showSliceTitle,
+        factsFiltersEnabled,
       );
       localDispatch({ type: 'RESET', config: fresh });
       initialConfigRef.current = fresh;
@@ -143,6 +151,13 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     selectorsConfig.push({
       type_selector: 'customize_options',
       defaultTab: config.defaultDashboardTab,
+    });
+
+    selectorsConfig.push({
+      type_selector: 'facts_filters',
+      selected: config.factsFiltersEnabled,
+      filter_settings: filtersSettings,
+      datasource: filterDatasource,
     });
 
     selectorsConfig.push({
@@ -196,8 +211,20 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
         configObject.datasource_type = selectedDict.datasource_type;
         configObject.datasource_id = selectedDict.datasource_id;
         configObject.column_name = selectedDict.column;
-        configObject.chartSwaps = chartSwaps;
-        configObject.groupSwaps = groupSwaps;
+        configObject.chartSwaps = chartSwaps.map(chartSwap => ({
+          ...chartSwap,
+          uuid: charts[chartSwap.sliceId]?.uuid,
+        }));
+        configObject.groupSwaps = groupSwaps.map(groupSwap => ({
+          ...groupSwap,
+          options: groupSwap.options.map(option => ({
+            ...option,
+            groupSwaps: option.groupSwaps.map(swap => ({
+              ...swap,
+              swapUuid: charts[swap.swapSliceId]?.uuid,
+            })),
+          })),
+        }));
         configObject.useGroupSwaps = useGroupSwaps;
         configObject.showSliceTitle = config.showSliceTitle;
       }
@@ -234,7 +261,7 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
         }),
       );
     });
-
+    reduxDispatch(setFactFilterEnabled(config.factsFiltersEnabled || false));
     reduxDispatch(setGroupsEnabled(config.groupsEnabled));
     reduxDispatch(setDefaultDashboardTab(config.defaultDashboardTab));
     reduxDispatch(updateSelectorsToGet(selectorsToGet));

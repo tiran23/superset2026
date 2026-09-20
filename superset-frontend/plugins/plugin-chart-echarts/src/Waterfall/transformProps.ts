@@ -39,7 +39,11 @@ import {
 import { getDefaultTooltip } from '../utils/tooltip';
 import { defaultGrid, defaultYAxis } from '../defaults';
 import { ASSIST_MARK, LEGEND, TOKEN, TOTAL_MARK } from './constants';
-import { getColtypesMapping } from '../utils/series';
+import {
+  getColtypesMapping,
+  isLegendReserved,
+  isLegendShown,
+} from '../utils/series';
 import { Refs } from '../types';
 import { NULL_STRING } from '../constants';
 
@@ -432,9 +436,18 @@ export default function transformProps(
       right: theme.gridUnit * 7,
     },
     legend: {
-      show: showLegend,
+      show: isLegendShown(showLegend),
       selected: legendState,
       data: [LEGEND.INCREASE, LEGEND.DECREASE, LEGEND.TOTAL],
+      ...(isLegendReserved(showLegend) && {
+        selectedMode: false,
+        silent: true,
+        itemStyle: { opacity: 0, borderColor: 'transparent' },
+        lineStyle: { opacity: 0 },
+        textStyle: { color: 'transparent' },
+        inactiveColor: 'transparent',
+        tooltip: { show: false },
+      }),
     },
     xAxis: {
       data: xAxisData,

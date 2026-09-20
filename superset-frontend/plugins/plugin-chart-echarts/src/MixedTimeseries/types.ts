@@ -57,11 +57,13 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   truncateYAxisSecondary: boolean;
   dynamicYAxisMin: boolean;
+  dynamicYAxisMax: boolean;
   timeGrainSqla?: TimeGranularity;
   tooltipTimeFormat?: string;
   zoomable: boolean;
   richTooltip: boolean;
   xAxisLabelRotation: number;
+  hideXAxisLine: boolean;
   colorScheme?: string;
   // types specific to Query A and Query B
   area: boolean;
@@ -89,6 +91,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   groupby: QueryFormColumn[];
   groupbyB: QueryFormColumn[];
   valueFontSize?: number;
+  seriesLabelAutoIndentFontSize?: number;
 } & LegendFormData &
   TitleFormData;
 
@@ -100,6 +103,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   truncateYAxis: TIMESERIES_DEFAULTS.truncateYAxis,
   truncateYAxisSecondary: TIMESERIES_DEFAULTS.truncateYAxis,
   dynamicYAxisMin: false,
+  dynamicYAxisMax: false,
   logAxis: TIMESERIES_DEFAULTS.logAxis,
   logAxisSecondary: TIMESERIES_DEFAULTS.logAxis,
   yAxisBounds: TIMESERIES_DEFAULTS.yAxisBounds,
@@ -136,8 +140,10 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   zoomable: TIMESERIES_DEFAULTS.zoomable,
   richTooltip: TIMESERIES_DEFAULTS.richTooltip,
   xAxisLabelRotation: TIMESERIES_DEFAULTS.xAxisLabelRotation,
+  hideXAxisLine: false,
   ...DEFAULT_TITLE_FORM_DATA,
   valueFontSize: TIMESERIES_DEFAULTS.valueFontSize,
+  seriesLabelAutoIndentFontSize: TIMESERIES_DEFAULTS.valueFontSize,
 };
 
 export interface EchartsMixedTimeseriesProps

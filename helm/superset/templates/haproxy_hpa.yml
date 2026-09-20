@@ -1,0 +1,32 @@
+{{- if and .Values.haproxy.enabled .Values.haproxy.autoscaling.enabled -}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ template "template.fullname" . }}-haproxy
+  labels:
+    app.kubernetes.io/component: haproxy
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ template "superset.fullname" . }}-haproxy
+  minReplicas: {{ .Values.haproxy.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.haproxy.autoscaling.maxReplicas }}
+  metrics:
+    {{- if .Values.haproxy.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.haproxy.autoscaling.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if .Values.haproxy.autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.haproxy.autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+{{- end }}

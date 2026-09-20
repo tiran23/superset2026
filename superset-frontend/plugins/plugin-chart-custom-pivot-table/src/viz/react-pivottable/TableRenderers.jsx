@@ -29,7 +29,7 @@ import {
   DoubleRightOutlined,
   MinusOutlined,
 } from '@ant-design/icons';
-import { PivotData, flatKey } from './utilities';
+import { PivotData, flatKey, formatHeader } from './utilities';
 import { Styles } from './Styles';
 
 const METRIC_KEY = t('Metric');
@@ -62,16 +62,19 @@ const parseLabel = value => {
   return String(value);
 };
 
-const getCustomWidthStyle = config => {
+const getCustomWidthStyle = (config, disableLineWrap) => {
   if (!config?.customWidth) {
     return undefined;
   }
   return {
     minWidth: config.minWidth,
     maxWidth: config.maxWidth,
-    whiteSpace: 'normal',
-    overflowWrap: 'anywhere',
-    wordBreak: 'break-word',
+    whiteSpace: disableLineWrap ? 'nowrap' : 'normal',
+    overflowWrap: 'break-word',
+    ...(disableLineWrap && {
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    }),
   };
 };
 
@@ -155,63 +158,101 @@ const getSign = (value, cf) => {
   return undefined;
 };
 
-function displayHeaderCell(
-  needToggle,
-  ArrowIcon,
-  onArrowClick,
+const HeaderCell = ({
   value,
-  namesMapping,
+  namesMapping = {},
+  onArrowClick,
+  // arrowIcon,
   extraContent,
-) {
+  isVertical,
+  title,
+}) => {
   const name = namesMapping[value] || value;
 
-  return needToggle ? (
-    <span
-      className="toggle-wrapper"
-      style={
-        extraContent
-          ? {
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              flexWrap: 'wrap',
-            }
-          : undefined
-      }
-    >
-      <span
-        role="button"
-        tabIndex="0"
-        className="toggle"
-        onClick={onArrowClick}
-      >
-        {ArrowIcon}
-      </span>
-      <span className="toggle-val">{parseLabel(name)}</span>
-      {extraContent ? (
-        <span className="toggle" style={{ cursor: 'default' }}>
-          {extraContent}
-        </span>
-      ) : null}
-    </span>
-  ) : extraContent ? (
+  const label = parseLabel(name);
+
+  const labelNode = isVertical ? (
+    <div className="header-cell" title={title || name}>
+      <div className="pivot-rotated-header">{formatHeader(label)}</div>
+    </div>
+  ) : (
+    <span className="toggle-val">{label}</span>
+  );
+
+  return (
     <span
       className="toggle-wrapper"
       style={{
         display: 'flex',
-        alignItems: 'flex-end',
+        alignItems: 'center',
         gap: '4px',
-        cursor: 'pointer',
+        cursor: onArrowClick ? 'pointer' : 'default',
         // flexWrap: 'wrap',
       }}
     >
-      <span className="toggle-val">{parseLabel(name)}</span>
-      <span className="toggle" style={{ cursor: 'default' }}>
-        {extraContent}
-      </span>
+      {/* {arrowIcon && (
+        <span
+          role="button"
+          tabIndex="0"
+          className="toggle"
+          onClick={onArrowClick}
+        >
+          {arrowIcon}
+        </span>
+      )}*/}
+      {labelNode}
+      {extraContent && (
+        <span className="toggle" style={{ cursor: 'default' }}>
+          {extraContent}
+        </span>
+      )}
     </span>
-  ) : (
-    parseLabel(name)
+  );
+};
+
+function renderHeader(props) {
+  const {
+    value,
+    namesMapping,
+    onArrowClick,
+    // arrowIcon,
+    extraContent,
+    isLeaf = true,
+    columnIndex,
+    columnIndexConfig = [],
+    rotateHeadersStartIndex,
+    totalVisibleColumns,
+  } = props;
+
+  const cfg = Array.isArray(columnIndexConfig)
+    ? columnIndexConfig.find(item => item.columnIndex === columnIndex)
+    : undefined;
+
+  const rotationThreshold =
+    typeof rotateHeadersStartIndex === 'number' && rotateHeadersStartIndex > 0
+      ? rotateHeadersStartIndex
+      : null;
+
+  const shouldRotateAuto =
+    isLeaf &&
+    rotationThreshold !== null &&
+    totalVisibleColumns >= rotationThreshold;
+
+  const isVerticalByConfig =
+    cfg?.isVerticalOrHorizontal === true ||
+    (cfg?.columnLength && String(value).length > cfg.columnLength);
+
+  const finalIsVertical = shouldRotateAuto || isVerticalByConfig;
+
+  return (
+    <HeaderCell
+      value={value}
+      namesMapping={namesMapping}
+      onArrowClick={onArrowClick}
+      // arrowIcon={arrowIcon}
+      extraContent={extraContent}
+      isVertical={finalIsVertical}
+    />
   );
 }
 
@@ -309,8 +350,8 @@ export class TableRenderer extends React.Component {
 
     const namesMapping = props.namesMapping || {};
     const subtotalOptions = {
-      arrowCollapsed: '\u25B2',
-      arrowExpanded: '\u25BC',
+      // arrowCollapsed: '\u25B2',
+      // arrowExpanded: '\u25BC',
       ...props.subtotalOptions,
     };
 
@@ -390,8 +431,8 @@ export class TableRenderer extends React.Component {
       rowKeys,
       rowTotals,
       colTotals,
-      arrowCollapsed: subtotalOptions.arrowCollapsed,
-      arrowExpanded: subtotalOptions.arrowExpanded,
+      // arrowCollapsed: subtotalOptions.arrowCollapsed,
+      // arrowExpanded: subtotalOptions.arrowExpanded,
       colSubtotalDisplay,
       rowSubtotalDisplay,
       cellCallbacks,
@@ -578,12 +619,13 @@ export class TableRenderer extends React.Component {
       visibleColKeys,
       colAttrSpans,
       rowTotals,
-      arrowExpanded,
-      arrowCollapsed,
+      // arrowExpanded,
+      // arrowCollapsed,
       colSubtotalDisplay,
       maxColVisible,
       pivotData,
       namesMapping,
+      totalVisibleColumns,
     } = pivotSettings;
     const {
       highlightHeaderCellsOnHover,
@@ -616,13 +658,13 @@ export class TableRenderer extends React.Component {
     const needToggle =
       colSubtotalDisplay.enabled && attrIdx !== colAttrs.length - 1;
     let arrowClickHandle = null;
-    let subArrow = null;
+    // let subArrow = null;
     if (needToggle) {
       arrowClickHandle =
         attrIdx + 1 < maxColVisible
           ? this.collapseAttr(false, attrIdx, colKeys)
           : this.expandAttr(false, attrIdx, colKeys);
-      subArrow = attrIdx + 1 < maxColVisible ? arrowExpanded : arrowCollapsed;
+      // subArrow = attrIdx + 1 < maxColVisible ? arrowExpanded : arrowCollapsed;
     }
     const attrNameCell = (
       <th
@@ -637,13 +679,13 @@ export class TableRenderer extends React.Component {
             : undefined
         }
       >
-        {displayHeaderCell(
-          needToggle,
-          subArrow,
-          arrowClickHandle,
-          attrName,
+        {renderHeader({
+          value: attrName,
           namesMapping,
-        )}
+          onArrowClick: arrowClickHandle,
+          // arrowIcon: subArrow,
+          isLeaf: false,
+        })}
       </th>
     );
 
@@ -740,16 +782,20 @@ export class TableRenderer extends React.Component {
             )}
             onContextMenu={handleContextMenu}
           >
-            {displayHeaderCell(
-              needToggle,
-              this.state.collapsedCols[flatColKey]
-                ? arrowCollapsed
-                : arrowExpanded,
-              onArrowClick,
-              headerCellFormattedValue,
+            {renderHeader({
+              value: headerCellFormattedValue,
               namesMapping,
-              sortIcon,
-            )}
+              onArrowClick: needToggle ? this.toggleColKey(flatColKey) : null,
+              // arrowIcon: this.state.collapsedCols[flatColKey]
+              //   ? arrowCollapsed
+              //   : arrowExpanded,
+              extraContent: sortIcon,
+              isLeaf: colSpan === 1,
+              columnIndex: i,
+              columnIndexConfig,
+              rotateHeadersStartIndex: this.props.rotateHeadersStartIndex,
+              totalVisibleColumns,
+            })}
           </th>,
         );
       } else if (attrIdx === colKey.length) {
@@ -776,6 +822,9 @@ export class TableRenderer extends React.Component {
       // The next colSpan columns will have the same value anyway...
       i += colSpan;
     }
+    const colHeaderTotalLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
     const totalCell =
       attrIdx === 0 && rowTotals ? (
         <th
@@ -792,9 +841,7 @@ export class TableRenderer extends React.Component {
             true,
           )}
         >
-          {t('Total (%(aggregatorName)s)', {
-            aggregatorName: t(this.props.aggregatorName),
-          })}
+          {colHeaderTotalLabel}
         </th>
       ) : null;
 
@@ -814,14 +861,17 @@ export class TableRenderer extends React.Component {
       rowAttrs,
       colAttrs,
       rowKeys,
-      arrowCollapsed,
-      arrowExpanded,
+      // arrowCollapsed,
+      // arrowExpanded,
       rowSubtotalDisplay,
       maxRowVisible,
       pivotData,
       namesMapping,
     } = pivotSettings;
     const { pinFirstCol } = this.props.tableOptions;
+    const rowHdrTotalLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
     return (
       <tr key="rowHdr">
         {visibleRowAttrIndexes.map((i, visibleIndex) => {
@@ -830,13 +880,13 @@ export class TableRenderer extends React.Component {
           const needLabelToggle =
             rowSubtotalDisplay.enabled && i !== rowAttrs.length - 1;
           let arrowClickHandle = null;
-          let subArrow = null;
+          // let subArrow = null;
           if (needLabelToggle) {
             arrowClickHandle =
               i + 1 < maxRowVisible
                 ? this.collapseAttr(true, i, rowKeys)
                 : this.expandAttr(true, i, rowKeys);
-            subArrow = i + 1 < maxRowVisible ? arrowExpanded : arrowCollapsed;
+            // subArrow = i + 1 < maxRowVisible ? arrowExpanded : arrowCollapsed;
           }
           return (
             <th
@@ -901,13 +951,13 @@ export class TableRenderer extends React.Component {
                 }
               }}
             >
-              {displayHeaderCell(
-                needLabelToggle,
-                subArrow,
-                arrowClickHandle,
-                r,
+              {renderHeader({
+                value: r,
                 namesMapping,
-              )}
+                onArrowClick: arrowClickHandle,
+                // arrowIcon: subArrow,
+                isLeaf: false,
+              })}
             </th>
           );
         })}
@@ -937,11 +987,7 @@ export class TableRenderer extends React.Component {
             true,
           )}
         >
-          {colAttrs.length === 0
-            ? t('Total (%(aggregatorName)s)', {
-                aggregatorName: t(this.props.aggregatorName),
-              })
-            : null}
+          {colAttrs.length === 0 ? rowHdrTotalLabel : null}
         </th>
       </tr>
     );
@@ -966,11 +1012,12 @@ export class TableRenderer extends React.Component {
       pivotData,
       rowTotals,
       rowSubtotalDisplay,
-      arrowExpanded,
-      arrowCollapsed,
+      // arrowExpanded,
+      // arrowCollapsed,
       cellCallbacks,
       rowTotalCallbacks,
       namesMapping,
+      totalVisibleColumns,
     } = pivotSettings;
 
     const {
@@ -982,7 +1029,9 @@ export class TableRenderer extends React.Component {
       defaultTooltipFormatter,
       pinFirstCol,
       pinFirstRow,
+      disableLineWrap,
     } = this.props.tableOptions;
+
     const flatRowKey = flatKey(rowKey);
 
     const colIncrSpan = colAttrs.length !== 0 ? 1 : 0;
@@ -994,6 +1043,7 @@ export class TableRenderer extends React.Component {
       let valueCellClassName = 'pvtRowLabel';
 
       const textConfig = textColumnConfigByIndex.get(i);
+
       if (!omittedHighlightHeaderGroups.includes(rowAttrs[i])) {
         if (highlightHeaderCellsOnHover) {
           valueCellClassName += ' hoverable';
@@ -1033,6 +1083,11 @@ export class TableRenderer extends React.Component {
             className={valueCellClassName}
             rowSpan={rowSpan}
             colSpan={colSpan}
+            title={
+              disableLineWrap
+                ? String(headerCellFormattedValue ?? '')
+                : undefined
+            }
             style={
               pinFirstCol
                 ? {
@@ -1050,7 +1105,7 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(textConfig),
+                    ...getCustomWidthStyle(textConfig, disableLineWrap),
                   }
                 : {
                     textAlign: textConfig?.horizontalAlign,
@@ -1061,7 +1116,7 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(textConfig),
+                    ...getCustomWidthStyle(textConfig, disableLineWrap),
                   }
             }
             onClick={this.clickHeaderHandler(
@@ -1073,15 +1128,15 @@ export class TableRenderer extends React.Component {
             )}
             onContextMenu={handleContextMenu}
           >
-            {displayHeaderCell(
-              needRowToggle,
-              this.state.collapsedRows[flatRowKey]
-                ? arrowCollapsed
-                : arrowExpanded,
-              onArrowClick,
-              headerCellFormattedValue,
+            {renderHeader({
+              value: headerCellFormattedValue,
               namesMapping,
-            )}
+              onArrowClick: onArrowClick,
+              // arrowIcon: this.state.collapsedRows[flatRowKey]
+              //   ? arrowCollapsed
+              //   : arrowExpanded,
+              isLeaf: false,
+            })}
           </th>
         );
       }
@@ -1099,6 +1154,7 @@ export class TableRenderer extends React.Component {
           key="rowKeyBuffer"
           colSpan={remainingVisibleAttrCount + colIncrSpan}
           rowSpan={1}
+          title={disableLineWrap ? t('Subtotal') : undefined}
           onClick={this.clickHeaderHandler(
             pivotData,
             rowKey,
@@ -1211,7 +1267,7 @@ export class TableRenderer extends React.Component {
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={{
             ...style,
-            ...getCustomWidthStyle(foundConfig),
+            ...getCustomWidthStyle(foundConfig, disableLineWrap),
             position: 'relative',
             zIndex: 2,
             borderRight: foundConfig?.borderRight
@@ -1223,7 +1279,14 @@ export class TableRenderer extends React.Component {
           }}
         >
           {histogramBlock}
-          <span style={{ display: 'flex', alignItems: 'center' }}>
+
+          <span
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'end',
+            }}
+          >
             {formattedAggValue} {signElement}
           </span>
         </td>
@@ -1234,15 +1297,17 @@ export class TableRenderer extends React.Component {
     if (rowTotals) {
       const agg = pivotData.getAggregator(rowKey, []);
       const aggValue = agg.value();
+      const formattedTotal = agg.format(aggValue);
       totalCell = (
         <td
           role="gridcell"
           key="total"
           className="pvtTotal"
+          title={disableLineWrap ? String(formattedTotal ?? '') : undefined}
           onClick={rowTotalCallbacks[flatRowKey]}
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
         >
-          {agg.format(aggValue)}
+          {formattedTotal}
         </td>
       );
     }
@@ -1292,13 +1357,17 @@ export class TableRenderer extends React.Component {
       grandTotalCallback,
     } = pivotSettings;
 
-    const { pinFirstCol } = this.props.tableOptions;
+    const { pinFirstCol, disableLineWrap } = this.props.tableOptions;
+    const totalsRowLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
 
     const totalLabelCell = (
       <th
         key="label"
         className="pvtTotalLabel pvtRowTotalLabel"
         colSpan={visibleRowAttrCount + Math.min(colAttrs.length, 1)}
+        title={disableLineWrap ? totalsRowLabel : undefined}
         style={pinFirstCol ? { position: 'sticky', left: 0 } : undefined}
         onClick={this.clickHeaderHandler(
           pivotData,
@@ -1310,9 +1379,7 @@ export class TableRenderer extends React.Component {
           true,
         )}
       >
-        {t('Total (%(aggregatorName)s)', {
-          aggregatorName: t(this.props.aggregatorName),
-        })}
+        {totalsRowLabel}
       </th>
     );
 
@@ -1343,10 +1410,17 @@ export class TableRenderer extends React.Component {
           role="gridcell"
           className="pvtTotal pvtRowTotal"
           key={`total-${flatColKey}`}
-          title={formattedCellTitle}
+          title={
+            disableLineWrap
+              ? formattedCellTitle ?? String(formattedAggValue ?? '')
+              : formattedCellTitle
+          }
           onClick={colTotalCallbacks[flatColKey]}
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
-          style={{ padding: '5px', ...getCustomWidthStyle(foundConfig) }}
+          style={{
+            padding: '5px',
+            ...getCustomWidthStyle(foundConfig, disableLineWrap),
+          }}
         >
           {formattedAggValue}
         </td>
@@ -1357,15 +1431,19 @@ export class TableRenderer extends React.Component {
     if (rowTotals) {
       const agg = pivotData.getAggregator([], []);
       const aggValue = agg.value();
+      const formattedGrandTotal = agg.format(aggValue);
       grandTotalCell = (
         <td
           role="gridcell"
           key="total"
           className="pvtGrandTotal pvtRowTotal"
+          title={
+            disableLineWrap ? String(formattedGrandTotal ?? '') : undefined
+          }
           onClick={grandTotalCallback}
           onContextMenu={e => this.props.onContextMenu(e, undefined, undefined)}
         >
-          {agg.format(aggValue)}
+          {formattedGrandTotal}
         </td>
       );
     }
@@ -1485,11 +1563,52 @@ export class TableRenderer extends React.Component {
     const visibleColKeys = oldVisibleColKeys.filter(
       (key, index) => !foundIndexes.includes(index),
     );
+    if (!this._resolvedDefaultSort) {
+      const defaultSortConfig = newColumnIndexConfig.find(
+        config => config.defaultSort === 'asc' || config.defaultSort === 'desc',
+      );
+      if (defaultSortConfig && this.props.onResolveDefaultSort) {
+        const defaultSortColKey = visibleColKeys[defaultSortConfig.columnIndex];
+        if (
+          defaultSortColKey &&
+          Array.isArray(defaultSortColKey) &&
+          Array.isArray(this.props.cols)
+        ) {
+          const defaultFilters = {};
+          defaultSortColKey.forEach((value, idx) => {
+            if (this.props.cols[idx]) {
+              defaultFilters[this.props.cols[idx]] = value;
+            }
+          });
+          const metricName = defaultFilters[METRIC_KEY];
+          const columnName = Object.keys(defaultFilters).find(
+            key => key !== METRIC_KEY,
+          );
+          const columnValue = columnName
+            ? defaultFilters[columnName]
+            : undefined;
+          if (
+            metricName !== undefined &&
+            columnName !== undefined &&
+            columnValue !== undefined
+          ) {
+            this._resolvedDefaultSort = true;
+            this.props.onResolveDefaultSort({
+              metricName: String(metricName),
+              columnName,
+              columnValue: String(columnValue),
+              sortOrder: defaultSortConfig.defaultSort,
+            });
+          }
+        }
+      }
+    }
 
     const pivotSettings = {
       visibleRowKeys,
       maxRowVisible: Math.max(...visibleRowKeys.map(k => k.length)),
       visibleColKeys,
+      totalVisibleColumns: visibleColKeys.length,
       maxColVisible: Math.max(...visibleColKeys.map(k => k.length)),
       rowAttrSpans: this.calcAttrSpans(visibleRowKeys, rowAttrs.length),
       colAttrSpans: this.calcAttrSpans(visibleColKeys, colAttrs.length),
@@ -1536,9 +1655,13 @@ export class TableRenderer extends React.Component {
         .map((r, idx) => ({ rowKey: r, actualIdx: startIdx + idx }));
     }
 
+    const { disableLineWrap } = this.props.tableOptions || {};
     return (
       <>
-        <Styles isDashboardEditMode={this.isDashboardEditMode()}>
+        <Styles
+          isDashboardEditMode={this.isDashboardEditMode()}
+          disableLineWrap={disableLineWrap}
+        >
           <table className="pvtTable" role="grid">
             <thead ref={this.theadRef}>
               {colAttrs.map((c, j) =>
@@ -1631,5 +1754,6 @@ TableRenderer.propTypes = {
   ...PivotData.propTypes,
   tableOptions: PropTypes.object,
   onContextMenu: PropTypes.func,
+  onResolveDefaultSort: PropTypes.func,
 };
 TableRenderer.defaultProps = { ...PivotData.defaultProps, tableOptions: {} };

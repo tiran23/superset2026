@@ -32,6 +32,7 @@ from superset.daos.dashboard import DashboardDAO
 from superset.commands.export.models import ExportModelsCommand
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.daos.dataset import DatasetDAO
+from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.utils.dict_import_export import EXPORT_VERSION
@@ -102,6 +103,42 @@ def append_charts(position: dict[str, Any], charts: set[Slice]) -> dict[str, Any
     return position
 
 
+def enrich_facts_swaps_with_uuids(metadata: dict[str, Any]) -> None:
+    """Дописывает uuid чартов в замены фактов, чтобы связь пережила перенос
+    на другой стенд (slice_id там меняется, uuid — нет)."""
+    facts_selectors = [
+        selector
+        for selector in metadata.get("selector_configuration", []) or []
+        if selector.get("type_selector") == "Facts"
+    ]
+    if not facts_selectors:
+        return
+
+    uuid_by_slice_id: dict[str, Optional[str]] = {}
+
+    def slice_uuid(slice_id: Any) -> Optional[str]:
+        key = str(slice_id)
+        if key not in uuid_by_slice_id:
+            try:
+                chart = db.session.query(Slice).filter_by(id=int(slice_id)).first()
+                uuid_by_slice_id[key] = str(chart.uuid) if chart else None
+            except (TypeError, ValueError):
+                uuid_by_slice_id[key] = None
+        return uuid_by_slice_id[key]
+
+    for selector in facts_selectors:
+        for chart_swap in selector.get("chartSwaps", []) or []:
+            chart_uuid = slice_uuid(chart_swap.get("sliceId"))
+            if chart_uuid:
+                chart_swap["uuid"] = chart_uuid
+
+        for group_swap in selector.get("groupSwaps", []) or []:
+            for option in group_swap.get("options", []) or []:
+                for swap in option.get("groupSwaps", []) or []:
+                    swap_uuid = slice_uuid(swap.get("swapSliceId"))
+                    if swap_uuid:
+                        swap["swapUuid"] = swap_uuid
+
 class ExportDashboardsCommand(ExportModelsCommand):
     dao = DashboardDAO
     not_found = DashboardNotFoundError
@@ -144,6 +181,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
                         target["datasetUuid"] = str(dataset.uuid)
                         if export_related:
                             yield from ExportDatasetsCommand([dataset_id]).run()
+
+        enrich_facts_swaps_with_uuids(payload.get("metadata", {}))
 
         # the mapping between dashboard -> charts is inferred from the position
         # attribute, so if it's not present we need to add a default config

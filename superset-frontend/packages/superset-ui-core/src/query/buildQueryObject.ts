@@ -39,6 +39,8 @@ import extractQueryFields from './extractQueryFields';
 import { overrideExtraFormData } from './processExtraFormData';
 import { isDefined } from '../utils';
 import { injectMeric } from './injectGropMetrics';
+import { injectFactSortMetric } from './injectFactSortMetric';
+import { applyHundredPercentSelectorFallback } from './applyHundredPercentSelectorFallback';
 
 /**
  * Build the common segments of all query objects (e.g. the granularity field derived from
@@ -72,9 +74,11 @@ export default function buildQueryObject<T extends QueryFormData>(
     selectedMarket = ['No selector'],
     selectedFact = 'No selector',
     selectedProducts = ['No selector'],
+    customSelectedProducts = ['No selector'],
     selectedComparisonPeriod = 'No selector',
     selected100Markets = ['No selector'],
     selected100Products = ['No selector'],
+    customSelected100Products = ['No selector'],
 
     rlsRestrictions = {},
 
@@ -84,9 +88,32 @@ export default function buildQueryObject<T extends QueryFormData>(
     basicSelected100Products = ['No selector'],
 
     group_by_period = false,
+    use_comparison_period_prev = false,
+    use_fixed_periods = false,
+    fixed_weekly_period = 'last_week',
+    fixed_monthly_period = 'last_month',
+    fixed_comparison_period = 'none',
+    periodType,
 
     ...residualFormData
   } = formData;
+
+  const {
+    selectedMarket: resolvedSelectedMarket,
+    selectedProducts: resolvedSelectedProducts,
+    customSelectedProducts: resolvedCustomSelectedProducts,
+    basicSelectedProducts: resolvedBasicSelectedProducts,
+  } = applyHundredPercentSelectorFallback({
+    selectedMarket,
+    selectedProducts,
+    selected100Markets,
+    selected100Products,
+    basicSelectedProducts,
+    basicSelected100Products,
+    customSelectedProducts,
+    customSelected100Products,
+  });
+
   const {
     adhoc_filters: appendAdhocFilters = [],
     filters: appendFilters = [],
@@ -134,7 +161,10 @@ export default function buildQueryObject<T extends QueryFormData>(
     ...extrasAndfilters,
     columns,
     // добавляем группирующие метрики в зависимости от настроек пользователя нужно для дашборда 6.4
-    metrics: injectMeric({ metrics, formData }),
+    metrics: injectFactSortMetric({
+      metrics: injectMeric({ metrics, formData }),
+      formData,
+    }),
     orderby,
     annotation_layers,
     row_limit:
@@ -164,13 +194,14 @@ export default function buildQueryObject<T extends QueryFormData>(
       {
         label_selector: selectorLabel.market,
         type_selector: selectorType.market,
-        selected_markets: selectedMarket,
+        selected_markets: resolvedSelectedMarket,
       },
       {
         label_selector: selectorLabel.product,
         type_selector: selectorType.product,
-        selected_products: selectedProducts,
-        basic_selected_products: basicSelectedProducts,
+        selected_products: resolvedSelectedProducts,
+        custom_selected_products: resolvedCustomSelectedProducts,
+        basic_selected_products: resolvedBasicSelectedProducts,
       },
 
       {
@@ -182,6 +213,7 @@ export default function buildQueryObject<T extends QueryFormData>(
         label_selector: selectorLabel.productAll,
         type_selector: selectorType.productAll,
         selected_products_100: selected100Products,
+        custom_selected_products_100: customSelected100Products,
         basic_selected_products_100: basicSelected100Products,
       },
       {
@@ -200,6 +232,16 @@ export default function buildQueryObject<T extends QueryFormData>(
     rls_restriction: rlsRestrictions,
     korus_export_info: korusExportInfo,
     group_by_period,
+    use_comparison_period_prev,
+    fixed_period: use_fixed_periods
+      ? {
+        enabled: true,
+        period_type: periodType,
+        weekly: fixed_weekly_period,
+        monthly: fixed_monthly_period,
+        comparison: fixed_comparison_period,
+        }
+      : undefined,
   };
 
   // override extra form data used by native and cross filters

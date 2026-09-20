@@ -20,7 +20,7 @@
 import { css, styled } from '@superset-ui/core';
 
 export const Styles = styled.div`
-  ${({ theme, isDashboardEditMode }) => css`
+  ${({ theme, isDashboardEditMode, disableLineWrap }) => css`
     table.pvtTable {
       position: ${isDashboardEditMode ? 'inherit' : 'relative'};
       width: calc(100% - ${theme.gridUnit}px);
@@ -183,5 +183,74 @@ export const Styles = styled.div`
       background-color: ${theme.colors.primary.light4};
       cursor: pointer;
     }
+
+    .vertical-header {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      max-height: 120px;
+    }
+
+    .horizontal-header {
+    }
+
+    .header-cell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 4px;
+      min-height: var(--pivot-header-height, 64px);
+      width: fit-content;
+      margin: 0 auto;
+    }
+
+    .pivot-header-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      width: 100%;
+    }
+
+    .pivot-rotated-header {
+      position: static;
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: pre-line;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      width: auto;
+      text-align: center;
+      max-height: var(--pivot-header-height, 120px);
+    }
+
+    ${disableLineWrap &&
+    css`
+      table.pvtTable tbody th,
+      table.pvtTable tbody td {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 0;
+      }
+      table.pvtTable tbody .toggle-wrapper {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
+        gap: 4px;
+      }
+      table.pvtTable tbody .toggle-wrapper > .toggle-val {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1;
+      }
+      table.pvtTable tbody .toggle {
+        flex: none;
+      }
+    `}
   `}
 `;

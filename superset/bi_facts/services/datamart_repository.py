@@ -2,6 +2,7 @@ import logging
 import os
 from typing import Iterable, Optional, Tuple
 
+import sqlalchemy as sa
 from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -153,3 +154,50 @@ class DataMartRepository:
         self._schema = schema
         self._table_name = table_name
         return schema, table_name
+
+    def get_product_names_by_tags(self, tags: list[str], order_id: int) -> dict[str, str]:
+        """
+        Get product names by tags from ClickHouse product table.
+
+        Args:
+            tags: List of product tags to look up
+
+        Returns:
+            Dict mapping tag -> fulldesc
+        """
+        if not tags:
+            return {}
+
+        database = self._get_database()
+        schema = self._schema or os.environ.get("CLICKHOUSE_DWH_DB")
+        if not schema:
+            raise ValueError("Data mart schema is not configured")
+        order_table = os.environ.get("ORDER_TABLE_NAME", "order")
+
+        metadata = sa.MetaData()
+        product_tbl = sa.Table("product", metadata, schema=schema)
+        order_tbl = sa.Table(order_table, metadata, schema=schema)
+
+        iddb_subq = (
+            sa.select(sa.cast(sa.column("iddb"), sa.BigInteger))
+            .select_from(order_tbl)
+            .where(sa.column("ord_id") == order_id)
+        )
+
+        qry = (
+            sa.select(sa.column("tag"), sa.column("fulldesc"))
+            .select_from(product_tbl)
+            .where(sa.column("iddb").in_(iddb_subq))
+            .where(sa.column("tag").in_(tags))
+        )
+
+        try:
+            with database.get_sqla_engine_with_context(schema=schema) as engine:
+                with engine.connect() as conn:
+                    return {
+                        row["tag"]: row["fulldesc"]
+                        for row in conn.execute(qry).mappings()
+                    }
+        except SQLAlchemyError as e:
+            logger.error("Error getting product names by tags: %s", e)
+            raise e

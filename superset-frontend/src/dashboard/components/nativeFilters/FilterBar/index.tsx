@@ -26,6 +26,7 @@ import {
   isNativeFilter,
   SLOW_DEBOUNCE,
   styled,
+  t,
   usePrevious,
 } from '@superset-ui/core';
 import { debounce, isEmpty, isEqual } from 'lodash';
@@ -61,13 +62,21 @@ import { triggerQuery } from 'src/components/Chart/chartAction';
 import {
   applyTempConfig,
   clearTempConfig,
+  fetchProductAttributes,
   getFactsByOrderId,
+  setFilteredProdTags,
+  resetAdditionalProductData,
 } from 'src/dashboard/reducers/customizeSlice';
+import { message } from 'antd';
+import { theme } from 'src/preamble';
+import { setChangesFlag } from 'src/dashboard/features/facts/factsSlice';
+import { hasEmptySwapSelection } from 'src/dashboard/features/facts/swapUtils';
 import { useSelectFiltersInScope } from '../state';
 import FilterActionButtons from './FilterActionButtons';
 import Horizontal from './Horizontal';
 import { createFilterKey, updateFilterKey } from './keyValue';
 import {
+  useApplyLoading,
   useFilters,
   useFilterUpdates,
   useInitialization,
@@ -80,6 +89,7 @@ import SelectorsActionButtons from './SelectorsActionButtons';
 import SetsEmptyFooter from './SetsEmptyFooter';
 import { useSelectorsLoader } from './useSelectorsLoader';
 import { useSelectorApply } from './useSelectorApply';
+import { getFactFilterData } from '../SelectorsBar/FactFiltersModal';
 
 // FilterBar is just being hidden as it must still
 // render fully due to encapsulated logics
@@ -175,8 +185,20 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     productGroupOptions,
     customChartSettings,
     tempCustomChartSettings,
+    factFilters: {
+      useFilters: hasFactFilters,
+      filters: factFilters,
+      tempFilters: tempFactFilters,
+      filtersDisabled,
+      filteredProdTags,
+    },
+    additionalProductLevels,
+    tempAdditionalProductLevels,
   } = useSelector((state: RootState) => state.customizeOptions);
-  const { hasChanges } = useSelector((state: RootState) => state.facts);
+  const state = useSelector((state: RootState) => state);
+  const { hasChanges, tempChartSwaps } = useSelector(
+    (state: RootState) => state.facts,
+  );
   const user: UserWithPermissionsAndRoles = useSelector<
     RootState,
     UserWithPermissionsAndRoles
@@ -243,7 +265,9 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       updateCustomFlag(key, options);
     }
   };
-
+  const [filtersLoading, setFiltersLoading] = useState(false);
+  const { isApplyLoading, startApplyLoading, stopApplyLoading } =
+    useApplyLoading();
   const [filtersInScope] = useSelectFiltersInScope(nativeFilterValues);
 
   const dataMaskSelectedRef = useRef(dataMaskSelected);
@@ -368,14 +392,155 @@ const FilterBar: React.FC<FiltersBarProps> = ({
   );
   const isInitialized = useInitialization();
 
-  const handleCustomizeOptionsApply = useCallback(() => {
+  const collectAdvancedProducts = useCallback(() => {
+    const allSelected = [
+      ...(Array.isArray(selectors.product?.selectedOptions)
+        ? selectors.product.selectedOptions
+        : selectors.product?.selectedOptions
+          ? [selectors.product.selectedOptions]
+          : []),
+      ...(Array.isArray(selectors.productAll?.selectedOptions)
+        ? selectors.productAll.selectedOptions
+        : selectors.productAll?.selectedOptions
+          ? [selectors.productAll.selectedOptions]
+          : []),
+    ];
+    return allSelected
+      .flatMap((opt: any) => {
+        if (
+          opt?.productMode === 'dynamic' &&
+          Array.isArray(opt.dynamicData?.items)
+        ) {
+          return opt.dynamicData.items;
+        }
+        return [opt];
+      })
+      .filter(
+        (opt: any) =>
+          opt?.value &&
+          opt?.hierarchyId != null &&
+          (opt?.productMode === 'advanced' || opt?.productMode === 'dynamic'),
+      )
+      .map((opt: any) => ({
+        prod_tag: String(opt.value),
+        hier_num: Number(opt.hierarchyId),
+      }));
+  }, [selectors.product, selectors.productAll]);
+
+  const hasAdvancedProducts = useMemo(
+    () => collectAdvancedProducts().length > 0,
+    [collectAdvancedProducts],
+  );
+
+  const dispatchFetchProductAttributes = useCallback(
+    (levels: string[]) => {
+      const products = collectAdvancedProducts();
+      const rls_restriction = selectedOrder
+        ? { column: 'order_id', value: selectedOrder.value }
+        : {};
+      return dispatch(
+        fetchProductAttributes({ products, levels, rls_restriction }),
+      );
+    },
+    [dispatch, collectAdvancedProducts, selectedOrder],
+  );
+
+  // Если advanced-продуктов больше нет — сбрасываем уровни/атрибуты и перезапрашиваем чарты,
+  // чтобы доп. колонки исчезли и таблица вернулась в исходный вид.
+  useEffect(() => {
+    if (!hasAdvancedProducts) {
+      if (
+        additionalProductLevels.length > 0 ||
+        tempAdditionalProductLevels.length > 0
+      ) {
+        dispatch(resetAdditionalProductData());
+        chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
+      }
+    }
+  }, [
+    hasAdvancedProducts,
+    additionalProductLevels,
+    selectors.product?.selectedOptions,
+    selectors.productAll?.selectedOptions,
+  ]);
+
+  const handleCustomizeOptionsApply = async () => {
+    let appliedProdTags = filteredProdTags;
+    // Only re-resolve prod tags when the fact filters actually changed since
+    // the last apply;
+    const factFiltersChanged = !isEqual(factFilters, tempFactFilters);
+    const filtersActive =
+      hasFactFilters && tempFactFilters.length > 0 && !filtersDisabled;
+    try {
+      if (filtersActive && factFiltersChanged) {
+        setFiltersLoading(true);
+        const resolvedProdTags = await getFactFilterData(state as RootState);
+        setFiltersLoading(false);
+        if (resolvedProdTags.length === 0 && tempFactFilters.length > 0) {
+          message.error({
+            content: `${t(
+              'No products matches filters. Selected filters were not applied',
+            )}`,
+            duration: 5,
+            style: {
+              color: theme.colors.error.dark1,
+            },
+          });
+        }
+        appliedProdTags = resolvedProdTags;
+        dispatch(setFilteredProdTags(resolvedProdTags));
+      } else if (tempFactFilters.length === 0 && filteredProdTags.length > 0) {
+        // Filters were cleared entirely — drop the previously resolved tags
+        appliedProdTags = [];
+        dispatch(setFilteredProdTags([]));
+      }
+    } catch (error) {
+      setFiltersLoading(false);
+      message.error({
+        content: `${t(
+          'Failed to get fact filter data. Please try again later.',
+        )}`,
+        duration: 5,
+        style: { color: theme.colors.error.dark1 },
+      });
+    }
+
     dispatch(applyTempConfig());
+
+    if (tempAdditionalProductLevels.length > 0) {
+      await dispatchFetchProductAttributes(tempAdditionalProductLevels);
+    }
+
     requestAnimationFrame(() =>
       chartsIds.forEach(id => {
         dispatch(triggerQuery(true, id));
       }),
     );
-  }, [dispatch, chartsIds]);
+
+    return appliedProdTags;
+  };
+
+  const handleSelectorApplyWithFactFilters = async () => {
+    startApplyLoading();
+    // Let the browser paint the spinner first: the apply below fires a burst
+    // of synchronous dispatches (selector updates, triggerQuery per chart)
+    // that blocks the main thread until charts are already reloading.
+    await new Promise<void>(resolve =>
+      requestAnimationFrame(() => setTimeout(resolve, 0)),
+    );
+    try {
+      const appliedProdTags = await handleCustomizeOptionsApply();
+
+      handleSelectorApply({
+        filters: tempFactFilters,
+        filtersDisabled,
+        filteredProdTags: appliedProdTags,
+      });
+    } catch (error) {
+      stopApplyLoading();
+      throw error;
+    }
+  };
 
   const handleSelectorClearAll = useCallback(() => {
     Object.keys(selectors).forEach(key => {
@@ -395,9 +560,20 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     [selectors],
   );
 
+  const hasCustomProductEdits =
+    Boolean(selectors.product?.customProductsDirty) ||
+    Boolean(selectors.productAll?.customProductsDirty);
+
+  // Плейсхолдер без выбранного факта подставлять в график нечем, поэтому
+  // применять такой набор нельзя — независимо от остальных изменений
+  const hasEmptySwaps = useMemo(
+    () => hasEmptySwapSelection(tempChartSwaps),
+    [tempChartSwaps],
+  );
+
   const isSelectorApplyDisabled = useMemo(
     () =>
-      (!isSelectorsValueChanged && !hasChanges) ||
+      (!isSelectorsValueChanged && !hasChanges && !hasCustomProductEdits) ||
       // TODO: refactor facts in selectors
       Object.values(selectors)
         .filter(selector => selector.name !== 'Fact')
@@ -410,7 +586,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
               (typeof selector.selectedOptions === 'object' &&
                 Object.keys(selector.selectedOptions)?.length === 0)),
         ),
-    [isSelectorsValueChanged, hasChanges, selectors],
+    [isSelectorsValueChanged, hasChanges, hasCustomProductEdits, selectors],
   );
 
   const filterActions = useMemo(
@@ -441,13 +617,17 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       <SelectorsActionButtons
         filterBarOrientation={orientation}
         width={verticalConfig?.width}
-        onApply={handleSelectorApply}
+        onApply={handleSelectorApplyWithFactFilters}
         onClearAll={handleSelectorClearAll}
         isApplyDisabled={
-          !hasChanges &&
-          isSelectorApplyDisabled &&
-          !productGroupOptions.hasChanges
+          filtersLoading ||
+          hasEmptySwaps ||
+          (!hasChanges &&
+            JSON.stringify(factFilters) === JSON.stringify(tempFactFilters) &&
+            isSelectorApplyDisabled &&
+            !productGroupOptions.hasChanges)
         }
+        isApplyLoading={isApplyLoading}
         valueChanged={isSelectorsValueChanged}
       />
     ),
@@ -457,9 +637,14 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       handleSelectorApply,
       handleSelectorClearAll,
       hasChanges,
+      hasEmptySwaps,
       isSelectorApplyDisabled,
       productGroupOptions.hasChanges,
       isSelectorsValueChanged,
+      factFilters,
+      tempFactFilters,
+      filtersLoading,
+      isApplyLoading,
     ],
   );
 
@@ -468,17 +653,29 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       <SelectorsActionButtons
         filterBarOrientation={orientation}
         width={verticalConfig?.width}
-        onApply={handleCustomizeOptionsApply}
+        onApply={() => {
+          dispatch(setChangesFlag(false));
+          handleCustomizeOptionsApply();
+        }}
         onClearAll={() => dispatch(clearTempConfig())}
         isApplyDisabled={
-          JSON.stringify(lastNOptions) === JSON.stringify(tempLastNOptions) &&
-          JSON.stringify(customChartSettings) ===
-            JSON.stringify(tempCustomChartSettings)
+          filtersLoading ||
+          (JSON.stringify(factFilters) === JSON.stringify(tempFactFilters) &&
+            JSON.stringify(lastNOptions) === JSON.stringify(tempLastNOptions) &&
+            JSON.stringify(customChartSettings) ===
+              JSON.stringify(tempCustomChartSettings) &&
+            JSON.stringify(additionalProductLevels) ===
+              JSON.stringify(tempAdditionalProductLevels) &&
+            !hasChanges)
         }
         valueChanged={
+          hasChanges ||
+          JSON.stringify(factFilters) !== JSON.stringify(tempFactFilters) ||
           JSON.stringify(lastNOptions) !== JSON.stringify(tempLastNOptions) ||
           JSON.stringify(customChartSettings) !==
-            JSON.stringify(tempCustomChartSettings)
+            JSON.stringify(tempCustomChartSettings) ||
+          JSON.stringify(additionalProductLevels) !==
+            JSON.stringify(tempAdditionalProductLevels)
         }
       />
     ),
@@ -491,10 +688,15 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       tempLastNOptions,
       customChartSettings,
       tempCustomChartSettings,
+      hasChanges,
+      additionalProductLevels,
+      tempAdditionalProductLevels,
     ],
   );
 
   const [selectorsSetActionsWidth, setSelectorsSetActionsWidth] =
+    useState<number>();
+  const [factFiltersActionsWidth, setFactFiltersActionsWidth] =
     useState<number>();
   const selectorsSetActions = useMemo(
     () => (
@@ -504,6 +706,16 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       />
     ),
     [orientation, selectorsSetActionsWidth],
+  );
+
+  const factFiltersActions = useMemo(
+    () => (
+      <SetsEmptyFooter
+        filterBarOrientation={orientation}
+        width={factFiltersActionsWidth}
+      />
+    ),
+    [orientation, factFiltersActionsWidth],
   );
 
   const filterBarComponent =
@@ -524,12 +736,15 @@ const FilterBar: React.FC<FiltersBarProps> = ({
         customizeActions={customizeActions}
         selectorsSetActions={selectorsSetActions}
         setSelectorsSetActionsWidth={setSelectorsSetActionsWidth}
+        setFactFiltersActionsWidth={setFactFiltersActionsWidth}
+        factFiltersActions={factFiltersActions}
         canEdit={canEdit}
         dataMaskSelected={dataMaskSelected}
         filtersOpen={verticalConfig.filtersOpen}
         selectorsOpen={verticalConfig.selectorsOpen}
         selectorsSetOpen={verticalConfig.selectorsSetOpen}
         customizerOpen={verticalConfig.customizerOpen}
+        factFiltersOpen={verticalConfig.factFiltersOpen}
         filterValues={filterValues}
         isInitialized={isInitialized}
         height={verticalConfig.height}
@@ -539,6 +754,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
         toggleSelectorsBar={verticalConfig.toggleSelectorsBar}
         toggleCustomizerBar={verticalConfig.toggleCustomizerBar}
         toggleSelectorsSetBar={verticalConfig.toggleSelectorsSetBar}
+        toggleFactFilterBar={verticalConfig.toggleFactFilterBar}
         width={verticalConfig.width}
         selectors={selectors}
         updateSelected={updateSelected}

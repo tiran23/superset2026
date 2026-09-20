@@ -22,6 +22,14 @@ import * as ApiV1 from './api/v1';
 export * from './constants';
 export { default as buildQueryContext } from './buildQueryContext';
 export { default as buildQueryObject } from './buildQueryObject';
+export {
+  applyHundredPercentSelectorFallback,
+  areRegularProductsEmpty,
+  isEmptyBasicProducts,
+  isEmptyCustomProductIds,
+  isEmptySelectorList,
+  NO_SELECTOR_VALUE,
+} from './applyHundredPercentSelectorFallback';
 export { default as convertFilter } from './convertFilter';
 export { default as extractTimegrain } from './extractTimegrain';
 export { default as getColumnLabel } from './getColumnLabel';
@@ -36,6 +44,7 @@ export * from './types/AnnotationLayer';
 export * from './types/QueryFormData';
 export * from './types/Column';
 export * from './types/Datasource';
+export * from './types/Legend';
 export * from './types/Metric';
 export * from './types/Query';
 
@@ -48,5 +57,17 @@ export { ApiLegacy, ApiV1 };
 // Utils
 export { externalCodesApplier } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
 
-export { applyCustomSettings, setDefaultColor } from './applyCustomSettings';
-export { computeDynamicYAxisMin } from './customSettingsHelpers';
+export { applyCustomSettings } from './applyCustomSettings';
+export {
+  applyDynamicAxisBounds,
+  applyFactLimitsToOptions,
+  applyFactLimitsToPivotRows,
+  applyFactLimitsToTableData,
+  computeDynamicYAxisMin,
+  computeDynamicYAxisMax,
+  getFactLimit,
+  getFormatTickStep,
+  getValueAxisTickStep,
+  OTHERS_SERIES_NAME,
+} from './customSettingsHelpers';
+export type { DynamicAxisBoundsSpec } from './customSettingsHelpers';

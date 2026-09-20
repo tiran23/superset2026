@@ -43,11 +43,59 @@ export const sortData = (
   },
   mappedPeriodValues?: any[] | undefined,
 ) => {
+  const sortByFact =
+    (formData.use_sort_by_fact && formData.sort_by_fact) || false;
+  const sortByFactDesc = formData.sort_by_fact_desc || false;
+  if (sortByFact) {
+    const mappedFact =
+      (formData.customizeOptions?.externalCodes || []).find(
+        (el: any) => el.ext_code === sortByFact,
+      )?.sdesc_ru || sortByFact;
+
+    const factExistsInData = data?.[0] ? mappedFact in data[0] : false;
+    // Если колонки с фактом нет — это pivoted-данные. Возвращаем как есть
+    if (!factExistsInData) {
+      return data;
+    }
+
+    const hasGroupBy = Boolean(formData.groupby);
+
+    // Когда нет дименшена (измерения)
+    if (!hasGroupBy) {
+      return data.sort((a: any, b: any) =>
+        sortByFactDesc
+          ? b[mappedFact] - a[mappedFact]
+          : a[mappedFact] - b[mappedFact],
+      );
+    }
+
+    const xAxisKey =
+      formData.x_axis && typeof formData.x_axis === 'object'
+        ? formData.x_axis.label
+        : formData.x_axis;
+    const xAxisAggMap = new Map<string, number>();
+    data.forEach((item: any) => {
+      const xAxisValue = item[xAxisKey];
+      const factValue = Number(item[mappedFact]) || 0;
+      xAxisAggMap.set(
+        xAxisValue,
+        (xAxisAggMap.get(xAxisValue) || 0) + factValue,
+      );
+    });
+
+    return data.sort((a: any, b: any) => {
+      const aAgg = xAxisAggMap.get(a[xAxisKey]) || 0;
+      const bAgg = xAxisAggMap.get(b[xAxisKey]) || 0;
+      return sortByFactDesc ? bAgg - aAgg : aAgg - bAgg;
+    });
+  }
+
   const groupByPeriod = formData.group_by_period || false;
 
   const {
     periodListValues: periodListValuesForSort,
     comparsionPeriodListValues: comparsionPeriodListValuesForSort,
+    comparisonPeriodPrevListValues: comparisonPeriodPrevListValuesForSort,
   } = formPeriods(
     query,
     groupByPeriod,
@@ -55,6 +103,7 @@ export const sortData = (
     Object.keys(data[0] || {}).includes(coordinateKeys.periodIdentifier),
   );
   const periodListValues = mappedPeriodValues || [
+    ...comparisonPeriodPrevListValuesForSort,
     ...comparsionPeriodListValuesForSort,
     ...periodListValuesForSort,
   ];

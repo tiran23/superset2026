@@ -38,7 +38,7 @@ export const isCrossFiltersEnabled = (
   metadataCrossFiltersEnabled: boolean | undefined,
 ): boolean =>
   isFeatureEnabled(FeatureFlag.DashboardCrossFilters) &&
-  (metadataCrossFiltersEnabled === undefined || metadataCrossFiltersEnabled);
+  metadataCrossFiltersEnabled === true;
 
 export const getCrossFiltersConfiguration = (
   dashboardLayout: DashboardLayout,

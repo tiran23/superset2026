@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {styled, useTheme} from '@superset-ui/core';
 import { Checkbox as AntdCheckbox, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
+import { useDebounceValue } from 'src/hooks/useDebounceValue';
+import { SLOW_DEBOUNCE } from 'src/constants';
 import Icons from '../../../../../../../../../components/Icons';
 import {FilterPanel} from './FilterPanel';
 
@@ -48,13 +50,20 @@ interface FilterItemProps {
   filterVisible: boolean;
   toggleFilterVisible: (key: string) => void;
   filterCount: number;
-  getFilteredOptions: (item: string) => string[] | Promise<string[]>;
+  getFilteredOptions: (
+    item: string,
+    search?: string,
+    controller?: AbortController,
+  ) => string[] | Promise<string[]>;
   selectedFilters: string[];
   onFilterChange: (item: string, value: string[]) => void;
   isFilterLoading: boolean;
   setIsFilterLoading: React.Dispatch<React.SetStateAction<boolean>>;
   setIsTreeLoading: React.Dispatch<React.SetStateAction<boolean>>;
   disableCheckbox?: boolean;
+  // When true, the search box queries `getFilteredOptions` instead of
+  // filtering the loaded options locally.
+  apiSearch?: boolean;
 }
 
 export const FilterItem = ({
@@ -75,28 +84,74 @@ export const FilterItem = ({
   setIsFilterLoading,
   setIsTreeLoading,
   disableCheckbox = false,
+  apiSearch = false,
 }: FilterItemProps) => {
   const theme = useTheme();
   const isFilterAllowed = index > 0 && !(mode === 'basic' && item === 'ITEM');
   const [options, setOptions] = useState<string[]>([]);
+  const [searchValue, setSearchValue] = useState('');
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const abortControllerRef = useRef<AbortController>();
+  const hasLoadedRef = useRef(false);
+
+  const debouncedSearch = useDebounceValue(
+    apiSearch ? searchValue : '',
+    SLOW_DEBOUNCE,
+  );
+
+  // Reset the query when the panel closes so reopening starts from the full set
+  useEffect(() => {
+    if (!filterVisible) {
+      setSearchValue('');
+      hasLoadedRef.current = false;
+    }
+  }, [filterVisible]);
 
   useEffect(() => {
     let isActive = true;
     const loadOptions = async () => {
+      abortControllerRef.current?.abort();
       if (!filterVisible) return;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      // The panel-wide flag blocks Apply and the close icon — reserve it for
+      // the initial load and let searches use the dropdown's own spinner.
+      const isInitialLoad = !hasLoadedRef.current;
       try {
-        setIsFilterLoading(true);
-        const result = await getFilteredOptions(item);
-        if (isActive) setOptions(result || []);
+        if (isInitialLoad) setIsFilterLoading(true);
+        setOptionsLoading(true);
+        const result = await getFilteredOptions(
+          item,
+          debouncedSearch,
+          controller,
+        );
+        if (isActive) {
+          setOptions(result || []);
+          hasLoadedRef.current = true;
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+        if (isActive) setOptions([]);
       } finally {
-        if (isActive) setIsFilterLoading(false);
+        if (isActive) {
+          setOptionsLoading(false);
+          if (isInitialLoad) setIsFilterLoading(false);
+        }
       }
     };
     loadOptions();
     return () => {
       isActive = false;
     };
-  }, [filterVisible, item]);
+  }, [filterVisible, item, debouncedSearch]);
+
+  // Drop an in-flight request when the panel closes or the item unmounts
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+    },
+    [],
+  );
 
   return (
     <div
@@ -172,6 +227,14 @@ export const FilterItem = ({
                 isFilterLoading={isFilterLoading}
                 setIsFilterLoading={setIsFilterLoading}
                 setIsTreeLoading={setIsTreeLoading}
+                apiSearch={apiSearch}
+                searchValue={searchValue}
+                onSearchChange={setSearchValue}
+                // Show the spinner during the debounce window too, so typing
+                // doesn't leave stale options looking final
+                optionsLoading={
+                  optionsLoading || searchValue !== debouncedSearch
+                }
               />
             )}
           </BadgeWrapper>

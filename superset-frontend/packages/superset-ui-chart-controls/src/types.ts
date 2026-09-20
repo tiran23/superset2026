@@ -452,13 +452,11 @@ export type ConditionalFormattingConfig = {
   targetValueRight?: number;
   column?: string;
   colorScheme?: string;
-  figure?: string;
 };
 
 export type ColorFormatters = {
   column: string;
   getColorFromValue: (value: number) => string | undefined;
-  figure?: string;
 }[];
 
 export default {};

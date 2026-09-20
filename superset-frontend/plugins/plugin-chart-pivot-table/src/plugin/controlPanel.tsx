@@ -423,6 +423,20 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'disableLineWrap',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Disable line wrap'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'If enabled, text takes only one line. If text does not fit, it is truncated; the full value is shown in a tooltip on hover.',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'conditional_formatting',
             config: {
               type: 'ConditionalFormattingControl',
@@ -456,6 +470,7 @@ const config: ControlPanelConfig = {
         ],
       ],
     },
+    sections.factLimitsSection,
     sections.factsSettingsControls,
   ],
   formDataOverrides: formData => {

@@ -31,6 +31,7 @@ import {
   extractGroupbyLabel,
   extractSeries,
   extractShowValueIndexes,
+  extractStackedSignTotals,
   formatSeriesName,
   getAxisType,
   getChartPadding,
@@ -601,6 +602,91 @@ describe('extractShowValueIndexes', () => {
         { stack: true, onlyTotal: true, isHorizontal: false },
       ),
     ).toEqual([undefined, 1, 0, 2, undefined, 1, 1, 2, undefined, 1]);
+  });
+});
+
+describe('extractStackedSignTotals', () => {
+  it('should split mixed-sign stacks into positive and negative sums', () => {
+    expect(
+      extractStackedSignTotals(
+        [
+          {
+            id: 'a',
+            name: 'a',
+            data: [
+              ['x', 10],
+              ['y', -4],
+              ['z', 2],
+            ],
+          },
+          {
+            id: 'b',
+            name: 'b',
+            data: [
+              ['x', 5],
+              ['y', -6],
+              ['z', -3],
+            ],
+          },
+        ],
+        { isHorizontal: false },
+      ),
+    ).toEqual({
+      positiveStackedValues: [15, 0, 2],
+      negativeStackedValues: [0, -10, -3],
+    });
+  });
+
+  it('should use the value axis index for horizontal series', () => {
+    expect(
+      extractStackedSignTotals(
+        [
+          {
+            id: 'a',
+            name: 'a',
+            data: [
+              [10, 'x'],
+              [-4, 'y'],
+            ],
+          },
+          {
+            id: 'b',
+            name: 'b',
+            data: [
+              [5, 'x'],
+              [-6, 'y'],
+            ],
+          },
+        ],
+        { isHorizontal: true },
+      ),
+    ).toEqual({
+      positiveStackedValues: [15, 0],
+      negativeStackedValues: [0, -10],
+    });
+  });
+
+  it('should skip series hidden in the legend', () => {
+    expect(
+      extractStackedSignTotals(
+        [
+          {
+            id: 'a',
+            name: 'a',
+            data: [['x', 10]],
+          },
+          {
+            id: 'b',
+            name: 'b',
+            data: [['x', -3]],
+          },
+        ],
+        { legendState: { a: true, b: false } },
+      ),
+    ).toEqual({
+      positiveStackedValues: [10],
+      negativeStackedValues: [0],
+    });
   });
 });
 

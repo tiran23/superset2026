@@ -49,7 +49,7 @@ from enum import Enum, IntEnum
 from io import BytesIO
 from timeit import default_timer
 from types import TracebackType
-from typing import Any, Callable, cast, NamedTuple, TYPE_CHECKING, TypedDict, TypeVar
+from typing import Any, Callable, cast, NamedTuple, TYPE_CHECKING, TypedDict, TypeVar, Optional
 from urllib.parse import unquote_plus
 from zipfile import ZipFile
 
@@ -234,6 +234,8 @@ class SelectorValues(TypedDict):
     all_periods: list[str]
     period_list: list[str]
     comparison_period_list: list[str]
+    comparison_period_prev_list: list[str]
+    use_comparison_period_prev: bool
     all_markets: list[str]
     selected_markets: list[str]
     selected_markets_100: list[str]
@@ -242,6 +244,13 @@ class SelectorValues(TypedDict):
     selected_products_100: list[str]
     is_dashboard: bool
     rls_restriction: dict[str, Any]
+    is_estimated_context: bool
+    basic_selected_products: list[str]
+    basic_selected_products_100: list[str]
+    custom_selected_products: dict[int, dict[str, Any]]
+    custom_selected_products_100: dict[int, dict[str, Any]]
+    group_by_period: bool
+    comparison_period_mode: Optional[str]
 
 class KorusExportInfoSelectorDictItem(TypedDict):
     key: str

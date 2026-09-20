@@ -552,6 +552,20 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'disableLineWrap',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Disable line wrap'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'If enabled, text takes only one line. If text does not fit, it is truncated; the full value is shown in a tooltip on hover.',
+              ),
+            },
+          },
+        ],
+        [
+          {
             name: 'text_column_index_config',
             config: {
               type: 'ColumnIndexConfigControl',
@@ -564,6 +578,7 @@ const config: ControlPanelConfig = {
               shouldMapStateToProps() {
                 return true;
               },
+              isText: true,
               mapStateToProps(explore, _, chart) {
                 return {
                   queryResponse: chart?.queriesResponse?.[0] as
@@ -598,6 +613,20 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'rotate_headers_start_index',
+            config: {
+              type: 'HeaderTextRotationControl',
+              label: t('Header rotation threshold'),
+              description: t(
+                'Minimum number of columns before header rotation behavior changes.',
+              ),
+              default: null,
+              renderTrigger: true,
+            },
+          },
+        ],
         // [
         //   {
         //     name: 'colsToDrop',
@@ -627,6 +656,7 @@ const config: ControlPanelConfig = {
         ],
       ],
     },
+    sections.factLimitsSection,
     sections.factsSettingsControls,
   ],
   formDataOverrides: formData => {

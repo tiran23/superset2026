@@ -1,11 +1,38 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { t, useTheme } from '@superset-ui/core';
-import { Spin } from 'antd';
 import Icons from '../../../../../../../components/Icons';
 import Popover from '../../../../../../../components/Popover';
 import { StyledButton } from '../style';
 import { selectorName } from '../../../../constants';
-import { formatFulldesc } from '../../../../FilterBar/utils';
+import {
+  formatFulldesc,
+  normalizeProductOptions,
+} from '../../../../FilterBar/utils';
+import {
+  DynamicData,
+  ProductOption,
+} from '../../../../../../features/selectors/types';
+import DynamicProductInfo from '../../../SelectorModals/ProductModal/ProductConstructorModal/ui/DynamicProductInfo';
+import { resolveCustomProductNames } from '../../../SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
+
+type PreviewValue = {
+  label: string;
+  dynamicData?: DynamicData;
+  isUnavailable?: boolean;
+  isCustom?: boolean;
+};
+
+// Product sections persist custom products by id only;
+// collect them so the preview can resolve their availability.
+const collectCustomProductItems = (data: any): ProductOption[] =>
+  ['product', 'productAll'].flatMap(key => {
+    const section = data?.[key];
+    if (!section) return [];
+    return [
+      ...normalizeProductOptions(section.values),
+      ...normalizeProductOptions(section.selectedValue),
+    ].filter((item: any) => item?.productMode === 'custom');
+  });
 
 const PREVIEW_LIMIT = 3;
 
@@ -46,9 +73,21 @@ const buildProductItems = (section: any): any[] => {
 
   const staticSelectedKeys = new Set(
     rawSelected
-      .filter((item: any) => !item?.dynamicParentKey)
+      .filter(
+        (item: any) =>
+          !item?.dynamicParentKey && item?.productMode !== 'custom',
+      )
       .map((item: any) => item?.key || item?.value)
       .filter(Boolean),
+  );
+
+  // Кастомные продукты сохраняются только по id (без key/value), поэтому
+  // сопоставляем выбранные по id.
+  const selectedCustomIds = new Set(
+    rawSelected
+      .filter((item: any) => item?.productMode === 'custom')
+      .map((item: any) => item?.id)
+      .filter((id: any) => id != null),
   );
 
   // Если values пустые — фолбэк на selectedValue без динамических детей
@@ -58,15 +97,56 @@ const buildProductItems = (section: any): any[] => {
 
   return valuesOptions.filter((item: any) => {
     if (item?.productMode === 'dynamic') return true;
+    if (item?.productMode === 'custom') return selectedCustomIds.has(item?.id);
     const key = item?.key || item?.value;
     return key && staticSelectedKeys.has(key);
   });
 };
 
+type CustomProductNames = Map<number, string | null>;
+
+// Динамические продукты несут dynamicData — для них показываем кнопку
+// предпросмотра иерархии (как в конструкторе продуктов).
+// Кастомные продукты, которые больше не существуют, помечаются недоступными.
+const isUnavailableCustom = (
+  item: any,
+  customProductNames: CustomProductNames,
+): boolean =>
+  item?.productMode === 'custom' && customProductNames.get(item?.id) === null;
+
+// Для кастомных продуктов предпочитаем актуальное имя из map с фолбэком на сохранённый title.
+const getCustomProductLabel = (
+  item: any,
+  customProductNames: CustomProductNames,
+): string => {
+  const freshName = customProductNames.get(item?.id);
+  if (freshName) return getProductLabel({ ...item, title: freshName });
+  return getProductLabel(item);
+};
+
+const toProductValue = (
+  item: any,
+  customProductNames: CustomProductNames,
+): PreviewValue => ({
+  label:
+    item?.productMode === 'custom'
+      ? getCustomProductLabel(item, customProductNames)
+      : getProductLabel(item),
+  dynamicData: item?.productMode === 'dynamic' ? item?.dynamicData : undefined,
+  isUnavailable: isUnavailableCustom(item, customProductNames),
+  isCustom: item?.productMode === 'custom',
+});
+
 const buildSections = (
   data: any,
   activeSelectors: string[],
-): { name: string; values: string[]; extraCount: number }[] =>
+  customProductNames: CustomProductNames,
+): {
+  key: string;
+  name: string;
+  values: PreviewValue[];
+  extraCount: number;
+}[] =>
   SELECTOR_DISPLAY_ORDER.filter(
     key => activeSelectors.includes(key) && data[key],
   ).map(key => {
@@ -74,14 +154,24 @@ const buildSections = (
     const name = t(selectorName[key]);
 
     if (key === 'period' || key === 'comparisonPeriod') {
-      return { name, values: [getLabel(section.selectedValue)], extraCount: 0 };
+      return {
+        key,
+        name,
+        values: [{ label: getLabel(section.selectedValue) }],
+        extraCount: 0,
+      };
     }
 
     if (key === 'marketAll') {
       const selected = Array.isArray(section.selectedValue)
         ? section.selectedValue[0]
         : section.selectedValue;
-      return { name, values: [getLabel(selected)], extraCount: 0 };
+      return {
+        key,
+        name,
+        values: [{ label: getLabel(selected) }],
+        extraCount: 0,
+      };
     }
 
     if (key === 'productAll') {
@@ -89,15 +179,29 @@ const buildSections = (
       const selected = Array.isArray(section.selectedValue)
         ? section.selectedValue[0]
         : section.selectedValue;
-      return { name, values: [getProductLabel(selected)], extraCount: 0 };
+      return {
+        key,
+        name,
+        values: [toProductValue(selected, customProductNames)],
+        extraCount: 0,
+      };
     }
 
     if (key === 'product') {
       const items = buildProductItems(section);
+      // Поднимаем недоступные кастомные продукты в начало, сохраняя исходный
+      // порядок внутри каждой группы (stable), чтобы они попали в превью первыми.
+      const ordered = [
+        ...items.filter(item => isUnavailableCustom(item, customProductNames)),
+        ...items.filter(item => !isUnavailableCustom(item, customProductNames)),
+      ];
       return {
+        key,
         name,
-        values: items.slice(0, PREVIEW_LIMIT).map(getProductLabel),
-        extraCount: Math.max(0, items.length - PREVIEW_LIMIT),
+        values: ordered
+          .slice(0, PREVIEW_LIMIT)
+          .map(item => toProductValue(item, customProductNames)),
+        extraCount: Math.max(0, ordered.length - PREVIEW_LIMIT),
       };
     }
 
@@ -107,8 +211,11 @@ const buildSections = (
       : [section.selectedValue].filter(Boolean);
 
     return {
+      key,
       name,
-      values: selected.slice(0, PREVIEW_LIMIT).map(getLabel),
+      values: selected
+        .slice(0, PREVIEW_LIMIT)
+        .map((item: any) => ({ label: getLabel(item) })),
       extraCount: Math.max(0, selected.length - PREVIEW_LIMIT),
     };
   });
@@ -116,80 +223,155 @@ const buildSections = (
 interface SetPreviewProps {
   onLoad: () => Promise<any>;
   activeSelectors: string[];
+  isSelectionMode?: boolean;
+  onLoadingChange?: (loading: boolean) => void;
 }
 
-const SetPreview = ({ onLoad, activeSelectors }: SetPreviewProps) => {
+const SetPreview = ({
+  onLoad,
+  activeSelectors,
+  isSelectionMode = false,
+  onLoadingChange,
+}: SetPreviewProps) => {
   const theme = useTheme();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const [customProductNames, setCustomProductNames] =
+    useState<CustomProductNames>(new Map());
 
-  const handleVisibleChange = useCallback(
-    async (visible: boolean) => {
-      if (visible && !loaded) {
-        setLoading(true);
-        try {
-          setData(await onLoad());
-        } catch {
-          setData(null);
-        } finally {
-          setLoading(false);
-          setLoaded(true);
-        }
+  useEffect(() => {
+    onLoadingChange?.(loading);
+  }, [loading, onLoadingChange]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const loadedData = await onLoad();
+      setData(loadedData);
+      // Resolve custom products so the preview shows their current name
+      // and so any that no longer exist can be flagged as unavailable.
+      const customItems = collectCustomProductItems(loadedData);
+      if (customItems.length > 0) {
+        setCustomProductNames(await resolveCustomProductNames(customItems));
       }
+    } catch {
+      setData(null);
+    } finally {
+      setLoading(false);
+      setLoaded(true);
+    }
+  }, [onLoad]);
+
+  // On the first open we fetch first and only flip the
+  // popover open once the data is ready, so it mounts at its final size
+  const handleVisibleChange = useCallback(
+    async (next: boolean) => {
+      if (!next) {
+        setVisible(false);
+        return;
+      }
+      if (loading) return;
+      if (!loaded) await loadData();
+      setVisible(true);
     },
-    [loaded, onLoad],
+    [loaded, loading, loadData],
   );
 
-  const sections = data ? buildSections(data, activeSelectors) : [];
+  const sections = data
+    ? buildSections(data, activeSelectors, customProductNames)
+    : [];
 
-  const content = loading ? (
-    <div style={{ textAlign: 'center', padding: theme.gridUnit * 2 }}>
-      <Spin size="small" />
-    </div>
-  ) : sections.length > 0 ? (
-    sections.map((section, idx) => (
-      <div
-        key={idx}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: theme.gridUnit * 0.5,
-          ...(idx > 0
-            ? {
-                borderTop: `1px solid ${theme.colors.grayscale.light2}`,
-                paddingTop: theme.gridUnit,
-              }
-            : {}),
-        }}
-      >
-        <span
+  const content =
+    sections.length > 0 ? (
+      sections.map((section, idx) => (
+        <div
+          key={idx}
           style={{
-            fontWeight: theme.typography.weights.bold,
-            color: theme.colors.grayscale.dark1,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: theme.gridUnit * 0.5,
+            ...(idx > 0
+              ? {
+                  borderTop: `1px solid ${theme.colors.grayscale.light2}`,
+                  paddingTop: theme.gridUnit,
+                }
+              : {}),
           }}
         >
-          {section.name}
-        </span>
-        {section.values.map((val, vIdx) => (
-          <span key={vIdx} style={{ color: theme.colors.grayscale.base }}>
-            {val}
-          </span>
-        ))}
-        {section.extraCount > 0 && (
-          <span style={{ color: theme.colors.grayscale.light1 }}>
-            {`... (+${section.extraCount})`}
-          </span>
-        )}
-      </div>
-    ))
-  ) : (
-    <span>{t('No options available')}</span>
-  );
+          {(!isSelectionMode ||
+            section.key === 'period' ||
+            section.key === 'comparisonPeriod') && (
+            <span
+              style={{
+                fontWeight: theme.typography.weights.bold,
+                color: theme.colors.grayscale.dark1,
+              }}
+            >
+              {section.name}
+            </span>
+          )}
+          {section.values.map((val, vIdx) => (
+            <span
+              key={vIdx}
+              style={{
+                color: val.isUnavailable
+                  ? theme.colors.grayscale.light1
+                  : theme.colors.grayscale.base,
+                textDecoration: val.isUnavailable ? 'line-through' : undefined,
+                display: 'flex',
+                alignItems: 'center',
+                gap: theme.gridUnit,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {val.isCustom && (
+                <span style={{ marginBottom: theme.gridUnit * 0.5 }}>(∑)</span>
+              )}
+              {val.label}
+              {val.isUnavailable && ` (${t('unavailable')})`}
+              {val.dynamicData && (
+                <Popover
+                  align={{
+                    offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5],
+                  }}
+                  getPopupContainer={trigger =>
+                    trigger.parentElement || document.body
+                  }
+                  content={<DynamicProductInfo dynamicData={val.dynamicData} />}
+                  trigger={['click']}
+                  placement="bottomLeft"
+                >
+                  <span
+                    style={{
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      marginTop: theme.gridUnit * 0.5,
+                    }}
+                    onClick={e => e.stopPropagation()}
+                  >
+                    <Icons.Eye iconSize="l" />
+                  </span>
+                </Popover>
+              )}
+            </span>
+          ))}
+          {section.extraCount > 0 && (
+            <span style={{ color: theme.colors.grayscale.light1 }}>
+              {`... (+${section.extraCount})`}
+            </span>
+          )}
+        </div>
+      ))
+    ) : (
+      <span>{t('No options available')}</span>
+    );
 
   return (
     <Popover
-      align={{ offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5] }}
+      align={{ offset: [-theme.gridUnit * 1.5, -theme.gridUnit * 1.5] }}
+      getPopupContainer={trigger => trigger.parentElement || document.body}
       content={
         <div
           style={{
@@ -205,6 +387,7 @@ const SetPreview = ({ onLoad, activeSelectors }: SetPreviewProps) => {
       }
       trigger={['click']}
       placement="bottomLeft"
+      visible={visible}
       onVisibleChange={handleVisibleChange}
     >
       <div>

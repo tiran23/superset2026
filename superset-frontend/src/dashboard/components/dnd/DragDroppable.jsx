@@ -91,6 +91,17 @@ const DragDroppableStyles = styled.div`
       width: 100%;
     }
 
+    /* NativeFilterView px/content mode: grow with text, don't fill parent */
+    &.dragdroppable-native-filter-view--content-sized {
+      height: auto !important;
+
+      .with-popover-menu,
+      .resizable-container {
+        height: auto !important;
+        max-height: none !important;
+      }
+    }
+
     &.dragdroppable-column .resizable-container span div {
       z-index: 10;
     }

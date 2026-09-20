@@ -24,6 +24,7 @@ import { EmptyStateBig } from 'src/components/EmptyState';
 import { componentShape } from '../util/propShapes';
 import DashboardComponent from '../containers/DashboardComponent';
 import { Droppable } from './dnd/DragDroppable';
+import PercentHeightStack from './gridComponents/PercentHeightStack';
 import { GRID_GUTTER_SIZE, GRID_COLUMN_COUNT } from '../util/constants';
 import { TAB_TYPE } from '../util/componentTypes';
 
@@ -52,14 +53,24 @@ const DashboardEmptyStateContainer = styled.div`
   right: 0;
 `;
 
-const GridContent = styled.div`
+const GridContent = styled(PercentHeightStack)`
   ${({ theme, editMode }) => css`
     display: flex;
     flex-direction: column;
+    position: relative;
 
-    /* gutters between rows */
-    & > div:not(:last-child):not(.empty-droptarget) {
-      ${!editMode && `margin-bottom: ${theme.gridUnit * 2}px`};
+    /*
+      Gutters between real rows (skip empty droptargets).
+      Skipped when .percent-height-flex owns spacing via CSS gap.
+    */
+    &:not(.percent-height-flex)
+      > div:not(.empty-droptarget)
+      + div:not(.empty-droptarget),
+    &:not(.percent-height-flex)
+      > div:not(.empty-droptarget)
+      + .empty-droptarget
+      + div:not(.empty-droptarget) {
+      margin-top: ${theme.gridUnit * 2}px;
     }
 
     .empty-droptarget {
@@ -82,17 +93,68 @@ const GridContent = styled.div`
       }
     }
 
+    /* Between-row drop targets must not consume vertical space (percent layout) */
+    & > .empty-droptarget:not(:first-child):not(:last-child) {
+      height: 0;
+      margin: 0;
+      overflow: visible;
+      position: relative;
+      z-index: 1;
+
+      &:before,
+      .drop-indicator {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: ${theme.gridUnit * -2}px;
+        height: ${theme.gridUnit * 4}px;
+        width: 100%;
+      }
+    }
+
     & > .empty-droptarget:first-child {
       height: ${theme.gridUnit * 2}px;
       margin-top: ${theme.gridUnit * -2}px;
     }
 
     & > .empty-droptarget:last-child {
-      height: ${theme.gridUnit * 24}px;
+      height: ${editMode ? theme.gridUnit * 24 : 0}px;
     }
 
     & > .empty-droptarget.empty-droptarget--full:only-child {
       height: 80vh;
+    }
+
+    /*
+      Out of flex flow: in-flow first drop target + column gap added 8px
+      above the first chart in edit mode only. View has no drop target, so
+      100% stacks sat 8px high and the next chart peeked at the bottom.
+    */
+    &.percent-height-flex > .empty-droptarget:first-child {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 0 !important;
+      margin: 0 !important;
+      z-index: 0;
+      overflow: visible;
+
+      &:before,
+      .drop-indicator {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: ${theme.gridUnit * -2}px;
+        height: ${theme.gridUnit * 4}px;
+        width: 100%;
+      }
+    }
+
+    &.percent-height-flex > .empty-droptarget:last-child {
+      position: relative;
+      height: ${editMode ? theme.gridUnit * 24 : 0}px;
+      z-index: 0;
     }
   `}
 `;
@@ -276,72 +338,79 @@ class DashboardGrid extends React.PureComponent {
             className="grid-content"
             data-test="grid-content"
             editMode={editMode}
+            parentId={gridComponent.id}
+            childIds={gridComponent?.children || []}
+            renderStart={
+              editMode ? (
+                <Droppable
+                  component={gridComponent}
+                  depth={depth}
+                  parentComponent={null}
+                  index={0}
+                  orientation="column"
+                  onDrop={this.handleTopDropTargetDrop}
+                  className={classNames({
+                    'empty-droptarget': true,
+                    'empty-droptarget--full':
+                      gridComponent?.children?.length === 0,
+                  })}
+                  editMode
+                  dropToChild={gridComponent?.children?.length === 0}
+                >
+                  {renderDraggableContent}
+                </Droppable>
+              ) : null
+            }
+            renderBetween={
+              editMode
+                ? index => (
+                    <Droppable
+                      component={gridComponent}
+                      depth={depth}
+                      parentComponent={null}
+                      index={index + 1}
+                      orientation="column"
+                      onDrop={handleComponentDrop}
+                      className="empty-droptarget"
+                      editMode
+                    >
+                      {renderDraggableContent}
+                    </Droppable>
+                  )
+                : undefined
+            }
+            renderEnd={
+              isResizing
+                ? Array(GRID_COLUMN_COUNT)
+                    .fill(null)
+                    .map((_, i) => (
+                      <GridColumnGuide
+                        key={`grid-column-${i}`}
+                        className="grid-column-guide"
+                        style={{
+                          left: i * GRID_GUTTER_SIZE + i * columnWidth,
+                          width: columnWidth,
+                        }}
+                      />
+                    ))
+                : null
+            }
           >
-            {/* make the area above components droppable */}
-            {editMode && (
-              <Droppable
-                component={gridComponent}
-                depth={depth}
-                parentComponent={null}
-                index={0}
-                orientation="column"
-                onDrop={this.handleTopDropTargetDrop}
-                className={classNames({
-                  'empty-droptarget': true,
-                  'empty-droptarget--full':
-                    gridComponent?.children?.length === 0,
-                })}
-                editMode
-                dropToChild={gridComponent?.children?.length === 0}
-              >
-                {renderDraggableContent}
-              </Droppable>
+            {(id, index) => (
+              <DashboardComponent
+                id={id}
+                parentId={gridComponent.id}
+                depth={depth + 1}
+                index={index}
+                availableColumnCount={GRID_COLUMN_COUNT}
+                columnWidth={columnWidth}
+                isComponentVisible={isComponentVisible}
+                onResizeStart={this.handleResizeStart}
+                onResize={this.handleResize}
+                onResizeStop={this.handleResizeStop}
+                onChangeTab={this.handleChangeTab}
+              />
             )}
-            {gridComponent?.children?.map((id, index) => (
-              <React.Fragment key={id}>
-                <DashboardComponent
-                  id={id}
-                  parentId={gridComponent.id}
-                  depth={depth + 1}
-                  index={index}
-                  availableColumnCount={GRID_COLUMN_COUNT}
-                  columnWidth={columnWidth}
-                  isComponentVisible={isComponentVisible}
-                  onResizeStart={this.handleResizeStart}
-                  onResize={this.handleResize}
-                  onResizeStop={this.handleResizeStop}
-                  onChangeTab={this.handleChangeTab}
-                />
-                {/* make the area below components droppable */}
-                {editMode && (
-                  <Droppable
-                    component={gridComponent}
-                    depth={depth}
-                    parentComponent={null}
-                    index={index + 1}
-                    orientation="column"
-                    onDrop={handleComponentDrop}
-                    className="empty-droptarget"
-                    editMode
-                  >
-                    {renderDraggableContent}
-                  </Droppable>
-                )}
-              </React.Fragment>
-            ))}
-            {isResizing &&
-              Array(GRID_COLUMN_COUNT)
-                .fill(null)
-                .map((_, i) => (
-                  <GridColumnGuide
-                    key={`grid-column-${i}`}
-                    className="grid-column-guide"
-                    style={{
-                      left: i * GRID_GUTTER_SIZE + i * columnWidth,
-                      width: columnWidth,
-                    }}
-                  />
-                ))}
           </GridContent>
         </div>
       </>

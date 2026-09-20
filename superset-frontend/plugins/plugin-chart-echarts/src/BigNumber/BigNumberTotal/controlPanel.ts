@@ -31,9 +31,11 @@ import {
   headerRowLimit,
   subheaderRowLimit,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
+  showHeaderMetrics,
   showHeaderMarket,
   showHeader100Market,
-  showHeaderMetrics,
   showHeaderPeriod,
   showHeaderProduct,
   showHeader100Product,
@@ -55,12 +57,14 @@ export default {
         [headerRowLimit],
         [subheaderRowLimit],
         [showHeaderMetrics],
+        [showHeaderPeriod],
         [showHeaderMarket],
         [showHeader100Market],
         [showHeaderProduct],
         [showHeader100Product],
-        [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
         [
           {
             name: 'subheader',
@@ -116,7 +120,7 @@ export default {
           {
             name: 'conditional_formatting',
             config: {
-              type: 'ConditionalColorFormattingControlTest',
+              type: 'ConditionalFormattingControl',
               renderTrigger: true,
               label: t('Conditional Formatting'),
               description: t('Apply conditional color formatting to metric'),

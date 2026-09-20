@@ -43,6 +43,8 @@ import {
   othersSection,
   showHeaderPeriod,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
 } from '../controls';
 import { DEFAULT_FORM_DATA } from './types';
 
@@ -96,6 +98,8 @@ const config: ControlPanelConfig = {
         [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -275,6 +279,7 @@ const config: ControlPanelConfig = {
       ],
     },
     sections.factsSettingsControls,
+    sections.factLimitsSection,
     {
       label: t('Others'),
       expanded: true,

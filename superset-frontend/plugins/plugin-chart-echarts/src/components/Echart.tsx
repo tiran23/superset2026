@@ -35,10 +35,14 @@ import CustomLegend, { CustomLegendItem } from './CustomLegend';
 // a cross-package deep import.
 type CustomLegendInfo = {
   allData: string[];
-  maxHeight: number;
+  maxHeight?: number;
+  maxWidth?: number;
   fontSize: number;
   minFontSize: number;
-  orientation: 'top' | 'bottom';
+  orientation: 'top' | 'bottom' | 'left' | 'right';
+  formatter?: (name: string) => string;
+  reserved?: boolean;
+  fillFromEnd?: boolean;
 };
 
 const Styles = styled.div<EchartsStylesProps>`
@@ -143,6 +147,7 @@ function Echart(
 
     return allData.map(name => ({
       name,
+      label: info.formatter ? info.formatter(name) : undefined,
       color: colorMap[name] || '#666',
       selected: selectedState[name] !== false,
     }));
@@ -179,10 +184,19 @@ function Echart(
     }
   }, []);
 
-  // Legend always occupies exactly maxHeight pixels; canvas gets the rest.
-  const canvasHeight = hasCustomLegend
-    ? Math.max(0, height - (customLegendInfo as CustomLegendInfo).maxHeight)
-    : height;
+  // Top/bottom legends occupy exactly maxHeight pixels of chart height;
+  // left/right legends occupy exactly maxWidth pixels of chart width.
+  // The canvas gets the rest along the corresponding axis.
+  const info = hasCustomLegend ? (customLegendInfo as CustomLegendInfo) : null;
+  const isVerticalLegend =
+    info?.orientation === 'left' || info?.orientation === 'right';
+  const canvasHeight =
+    info && !isVerticalLegend
+      ? Math.max(0, height - (info.maxHeight ?? 0))
+      : height;
+  const canvasWidth = isVerticalLegend
+    ? Math.max(0, width - (info?.maxWidth ?? 0))
+    : width;
 
   useEffect(() => {
     if (!divRef.current) return;
@@ -240,8 +254,8 @@ function Echart(
 
   // Resize the ECharts canvas whenever the available canvas dimensions change.
   useEffect(() => {
-    chartRef.current?.resize({ width, height: canvasHeight });
-  }, [width, canvasHeight]);
+    chartRef.current?.resize({ width: canvasWidth, height: canvasHeight });
+  }, [canvasWidth, canvasHeight]);
 
   // highlighting
   useEffect(() => {
@@ -263,30 +277,44 @@ function Echart(
 
   // did mount / unmount
   useEffect(() => {
-    chartRef.current?.resize({ width, height: canvasHeight });
+    chartRef.current?.resize({ width: canvasWidth, height: canvasHeight });
     return () => chartRef.current?.dispose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useLayoutEffect(() => {
-    chartRef.current?.resize({ width, height: canvasHeight });
-  }, [width, canvasHeight]);
+    chartRef.current?.resize({ width: canvasWidth, height: canvasHeight });
+  }, [canvasWidth, canvasHeight]);
 
-  const canvas = <Styles ref={divRef} height={canvasHeight} width={width} />;
+  const canvas = (
+    <Styles ref={divRef} height={canvasHeight} width={canvasWidth} />
+  );
 
-  const info = hasCustomLegend ? (customLegendInfo as CustomLegendInfo) : null;
   // 'column-reverse': canvas (first in DOM) renders at bottom, legend at top → orientation=top ✓
   // 'column':         canvas (first in DOM) renders at top, legend at bottom → orientation=bottom ✓
-  const isBottom = info?.orientation === 'bottom';
+  // 'row':            canvas (first in DOM) renders at left, legend at right → orientation=right ✓
+  // 'row-reverse':    canvas (first in DOM) renders at right, legend at left → orientation=left ✓
+  const flexDirection =
+    info?.orientation === 'bottom'
+      ? 'column'
+      : info?.orientation === 'right'
+        ? 'row'
+        : info?.orientation === 'left'
+          ? 'row-reverse'
+          : 'column-reverse';
   const legendNode = info ? (
     <CustomLegend
       key={`${legendKey}:${info.fontSize}:${info.minFontSize}`}
       items={customLegendItems}
       maxHeight={info.maxHeight}
+      maxWidth={info.maxWidth}
+      height={height}
       fontSize={info.fontSize}
       minFontSize={info.minFontSize}
       orientation={info.orientation}
       width={width}
+      reserved={info.reserved}
+      fillFromEnd={info.fillFromEnd}
       onToggle={handleLegendToggle}
       onHighlight={handleLegendHighlight}
       onDownplay={handleLegendDownplay}
@@ -300,7 +328,7 @@ function Echart(
     <div
       style={{
         display: 'flex',
-        flexDirection: isBottom ? 'column' : 'column-reverse',
+        flexDirection,
         width,
         height,
         overflow: 'hidden',

@@ -30,7 +30,7 @@ export function useEntitySelectHandler(key: SliceKey) {
       const option: OptionType =
         typeof rawOption.label === 'string'
           ? rawOption
-          : { ...rawOption.label.props };
+          : (rawOption.label.props.option ?? { ...rawOption.label.props });
       dispatch(selectEntityAndSetOrder({ key, option }));
       dispatch(resetSelectionSetsState());
       try {

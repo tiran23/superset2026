@@ -1123,6 +1123,8 @@ class DashboardRestApi(BaseSupersetModelRestApi):
               multipart/form-data:
                 schema:
                   type: object
+                  required:
+                    - formData
                   properties:
                     formData:
                       description: upload file (ZIP or JSON)

@@ -100,6 +100,7 @@ import {
   extractDataTotalValues,
   extractSeries,
   extractShowValueIndexes,
+  extractStackedSignTotals,
   getAdvancedLegendProps,
   getAxisType,
   getColtypesMapping,
@@ -116,10 +117,6 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
-import {
-  compactMarketGroupsFormSeriesBuilder,
-  getCompactGridIndex,
-} from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
 
@@ -204,7 +201,6 @@ export default function transformProps(
     truncateXAxis,
     truncateYAxis,
     xAxis: xAxisOrigOld,
-    xAxisMargin,
     xAxisBounds,
     xAxisForceCategorical,
     xAxisLabelRotation,
@@ -223,8 +219,6 @@ export default function transformProps(
     yAxisTitlePosition,
     zoomable,
     stackByDimension,
-    compactMarketGroups,
-    compactMarketGroupsGapPct,
     showPercent,
     dynamicYAxisMax,
     stackDimension,
@@ -354,6 +348,11 @@ export default function transformProps(
     isHorizontal,
     legendState,
   });
+  const { positiveStackedValues, negativeStackedValues } =
+    extractStackedSignTotals(rawSeries, {
+      isHorizontal,
+      legendState,
+    });
 
   const xAxisPointCount = rawSeries[0]?.data?.length ?? 0;
   const labelHideThreshold = formData.label_hide_threshold;
@@ -449,6 +448,8 @@ export default function transformProps(
         onlyTotal,
         stackedValueLabelsMode: resolvedStackedValueLabelsMode,
         totalStackedValues: sortedTotalValues,
+        positiveStackedValues,
+        negativeStackedValues,
         showValueIndexes,
         thresholdValues,
         richTooltip,
@@ -690,9 +691,6 @@ export default function transformProps(
     stackDimension &&
     chartProps.rawFormData.groupby &&
     [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
-
-  const useCompactMarketGroups =
-    compactMarketGroups && useGroup && !isHorizontal;
 
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
@@ -1202,42 +1200,6 @@ export default function transformProps(
       // console.log('final series order', seriesOrders);
 
       const sortedColorScale = getIsolatedColorScale(colorScheme as string);
-
-      // билдер formSeries при компактинге
-      // UPD: вынес, дабы не захламлять и так большой файл
-      if (useCompactMarketGroups)
-        return compactMarketGroupsFormSeriesBuilder({
-          dimensions: newSeriesDim,
-          groupGapPct: compactMarketGroupsGapPct,
-          rawDataInfo,
-          unsortedSeries,
-          yAxisMax,
-          yAxisMin,
-          xAxisLabels,
-          formSeriesData,
-          stackSeparator: rightSideRemoveSeaprator,
-          seriesOrders,
-          seriesNames: serNames,
-          colorScale: sortedColorScale,
-          showXaxis,
-          formatValue: formattedValue,
-          xAxisLabelRotation,
-          showPercent,
-          baseYAxis: yAxis,
-          showYaxis,
-          minorTicks,
-          getYAxisFormatter,
-          metrics,
-          forcePercentFormatter,
-          customFormatters,
-          defaultFormatter,
-          yAxisFormat,
-          yAxisTitle,
-          xAxisMargin,
-          chartPadding: padding,
-          chartWidth: width,
-        });
-
       const newSeries = unsortedSeries
         .map(s => ({ ...s, order: seriesOrders.indexOf(s.name) }))
         .sort((a, b) => a.order - b.order)
@@ -1288,12 +1250,8 @@ export default function transformProps(
   const {
     xAxis: newXaxis,
     series: newSeries,
-    yAxis: newYAxis,
-    grid: newGrid,
-    graphic: newGraphic,
     dataMap,
     othersDataMap,
-    newSeriesDim,
   } = formSeries(series);
 
   const dynamicAxisBounds: DynamicAxisBoundsSpec | undefined =
@@ -1317,14 +1275,12 @@ export default function transformProps(
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
-    grid: useCompactMarketGroups
-      ? newGrid
-      : {
-          ...defaultGrid,
-          ...padding,
-        },
+    grid: {
+      ...defaultGrid,
+      ...padding,
+    },
     xAxis: newXaxis,
-    yAxis: useCompactMarketGroups ? newYAxis : yAxis,
+    yAxis,
     __dynamicAxisBounds: dynamicAxisBounds,
     tooltip: {
       ...getDefaultTooltip(refs),
@@ -1350,15 +1306,6 @@ export default function transformProps(
             })),
             isHorizontal,
           );
-
-        const compactGridIdx = useCompactMarketGroups
-          ? getCompactGridIndex(richTooltip ? params[0] : params, newSeries)
-          : 0;
-        const productsPerMarket = useCompactMarketGroups
-          ? (dataMap?.length || 0) / Math.max(newSeriesDim?.length || 1, 1)
-          : 0;
-        const compactDataMapIndex =
-          compactGridIdx * productsPerMarket + +xValue;
 
         Object.keys(forecastValues).forEach(key => {
           const value = forecastValues[key];
@@ -1394,11 +1341,7 @@ export default function transformProps(
               ? `${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(
-                  dataMap?.[
-                    useCompactMarketGroups ? compactDataMapIndex : +xValue
-                  ]?.dim,
-                )} ${getXAxisCategoryFormatter(
+                )?.(dataMap?.[+xValue]?.dim)} ${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
                 )?.(dataMap?.[+xValue]?.x)}`
@@ -1419,21 +1362,11 @@ export default function transformProps(
         legendState,
       ),
       padding: [5, 0, 0, 0],
-      // в режиме компактинга выпадает в X markets раз больше сериэсев
-      // поэтому спредим множеством (избежав повторы)
-      data: useCompactMarketGroups
-        ? Array.from(
-            new Set(
-              (newSeries ?? [])
-                .map((s: any) => s.name)
-                .filter((name: any): name is string => Boolean(name)),
-            ),
-          )
-        : useGroup
-          ? newSeries?.map((s: any) => s.name)
-          : // .reverse()
-            (legendData as string[]),
-      formatter: (value: string) => {
+      data: useGroup
+        ? newSeries?.map(s => s.name)
+        : // .reverse()
+          (legendData as string[]),
+      formatter: value => {
         const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },

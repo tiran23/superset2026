@@ -26,10 +26,11 @@ import {
 } from '../../../../../reducers/selectionSetsSlice';
 import { saveSelectionToStorage } from '../../../../../reducers/utils/utils';
 import SelectionSetItem from './SelectionSetItem';
-import { getSelectionFirstOptions } from '../../../FilterBar/utils';
+import { getSelectionSetValue } from '../api/selectorsSetApi';
 import {
   selectorNamePlural,
   selectorSingleToPluralMap,
+  setSelectionMode,
 } from '../../../constants';
 import SelectionNotFound from './SelectionNotFound';
 import SpinLoader from '../../../components/SpinLoader';
@@ -173,6 +174,23 @@ export const SelectionSetsSelect = ({ selectionType, label }: Props) => {
 
   const mySetNames = mySets.map(set => set.name);
 
+  // Preview lazy-loads the selection value on click; it only covers the
+  // selector for this selection type (plus comparisonPeriod for periods).
+  const previewSelectors = useMemo(
+    () => [
+      selectionType,
+      ...(selectionType === setSelectionMode.period
+        ? ['comparisonPeriod']
+        : []),
+    ],
+    [selectionType],
+  );
+
+  const loadPreviewValue = useCallback(async (setId: number) => {
+    const { selectorsValue } = await getSelectionSetValue(setId);
+    return selectorsValue;
+  }, []);
+
   const iconType: SelectionSetIconVariant = useMemo(
     () =>
       selectedValue
@@ -243,10 +261,13 @@ export const SelectionSetsSelect = ({ selectionType, label }: Props) => {
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (
-        wrapperRef.current &&
-        !wrapperRef.current.contains(event.target as Node)
-      ) {
+      const target = event.target as HTMLElement;
+      // Preview popovers (incl. dynamic product preview) are portaled outside
+      // the wrapper — clicking them must not close the dropdown.
+      if (target.closest('.ant-popover')) {
+        return;
+      }
+      if (wrapperRef.current && !wrapperRef.current.contains(target)) {
         setIsOpen(false);
       }
     };
@@ -309,11 +330,8 @@ export const SelectionSetsSelect = ({ selectionType, label }: Props) => {
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTerm}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionType,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectors}
                     handleSelect={handleSelect}
                     selectedId={selectedValue?.id}
                   />
@@ -342,11 +360,8 @@ export const SelectionSetsSelect = ({ selectionType, label }: Props) => {
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTerm}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionType,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectors}
                     handleSelect={handleSelect}
                     selectedId={selectedValue?.id}
                   />

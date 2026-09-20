@@ -19,6 +19,7 @@
 import React from 'react';
 import {
   ControlPanelsContainerProps,
+  ControlPanelState,
   ControlSetItem,
   ControlSetRow,
   ControlSubSectionHeader,
@@ -29,14 +30,21 @@ import {
 } from '@superset-ui/chart-controls';
 import { t } from '@superset-ui/core';
 import {
+  DEFAULT_HEADER_PERIOD_MAPPING_MODE,
+  DEFAULT_HEADER_PERIOD_SOURCE,
   DEFAULT_LEGEND_FORM_DATA,
   DEFAULT_PADDING_FORM_DATA,
   DEFAULT_SHOW_HEADER,
+  HEADER_PERIOD_MAPPING_MODE_CHOICES,
+  HEADER_PERIOD_SOURCE_CHOICES,
+  HeaderPeriodSource,
   SHOW_HEADER_CHOICES,
+  ShowHeaderMode,
   StackControlOptions,
 } from './constants';
 import { defaultXAxis } from './defaults';
 import { DEFAULT_FORM_DATA } from './Timeseries/constants';
+import { LegendMode } from './types';
 
 const {
   legendFontSize,
@@ -48,14 +56,56 @@ const {
 
 const { paddingRight } = DEFAULT_PADDING_FORM_DATA;
 
+const normalizeShowLegendValue = (raw: unknown): LegendMode | undefined => {
+  if (raw === true) {
+    return LegendMode.Shown;
+  }
+  if (raw === false) {
+    return LegendMode.Hidden;
+  }
+  if (
+    raw === LegendMode.Shown ||
+    raw === LegendMode.Reserved ||
+    raw === LegendMode.Hidden
+  ) {
+    return raw;
+  }
+  return undefined;
+};
+
 const showLegendControl: ControlSetItem = {
   name: 'show_legend',
   config: {
-    type: 'CheckboxControl',
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
     label: t('Show legend'),
     renderTrigger: true,
+    choices: [
+      [LegendMode.Shown, t('Show')],
+      [LegendMode.Reserved, t('Reserve space')],
+      [LegendMode.Hidden, t('Hide')],
+    ],
     default: showLegend,
-    description: t('Whether to display a legend for the chart'),
+    description: t(
+      'Whether to display a legend for the chart, or only reserve space for it',
+    ),
+    shouldMapStateToProps: () => true,
+    mapStateToProps: (state: ControlPanelState) => {
+      const raw = state?.form_data?.show_legend as unknown;
+      const normalized = normalizeShowLegendValue(raw);
+      if (normalized === undefined) {
+        return {};
+      }
+      // Legacy charts store show_legend as boolean. applyMapStateToPropsToControl
+      // keeps the original boolean via `value = value || state.value`, which
+      // then fails SelectControl validation. initialValue is applied after that
+      // merge and produces a valid LegendMode choice.
+      if (raw === true || raw === false) {
+        return { initialValue: normalized };
+      }
+      return { value: normalized };
+    },
   },
 };
 
@@ -109,7 +159,8 @@ const legendFontSizeControl: ControlSetItem = {
     default: legendFontSize,
     description: t("Legend's font size"),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value),
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false,
   },
 };
 
@@ -123,7 +174,8 @@ const legendMarginControl: ControlSetItem = {
     default: legendMargin,
     description: t('Additional margin for legend'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value),
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false,
   },
 };
 
@@ -141,7 +193,8 @@ const legendTypeControl: ControlSetItem = {
     renderTrigger: true,
     description: t('Legend type'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value),
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false,
   },
 };
 
@@ -161,7 +214,8 @@ const legendOrientationControl: ControlSetItem = {
     renderTrigger: true,
     description: t('Legend Orientation'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value),
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false,
   },
 };
 
@@ -189,7 +243,8 @@ const legendMaxHeightControl: ControlSetItem = {
       'Maximum height of the legend as a percentage of the chart height. Font size shrinks to fit; paginated multi-row legend appears if minimum font size is reached.',
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value) &&
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false &&
       ['top', 'bottom'].includes(controls?.legendOrientation?.value as string),
   },
 };
@@ -206,7 +261,8 @@ const legendMaxWidthControl: ControlSetItem = {
       'Maximum width of the legend as a percentage of the chart width. Long labels wrap; font shrinks if the longest word does not fit; truncation with tooltip is used as a last resort.',
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value) &&
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false &&
       ['left', 'right'].includes(controls?.legendOrientation?.value as string),
   },
 };
@@ -223,7 +279,8 @@ const legendMinFontSizeControl: ControlSetItem = {
       'Minimum font size (px) for the legend before overflow mode is activated.',
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value) &&
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false &&
       (Boolean(controls?.legendMaxHeight?.value) ||
         Boolean(controls?.legendMaxWidth?.value)),
   },
@@ -238,7 +295,8 @@ const reverseLegendControl: ControlSetItem = {
     default: false,
     description: t('Display legend items in reverse order'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
-      Boolean(controls?.show_legend?.value),
+      controls?.show_legend?.value !== LegendMode.Hidden &&
+      controls?.show_legend?.value !== false,
   },
 };
 
@@ -644,6 +702,41 @@ export const showHeaderComparisonPeriod: CustomControlItem = {
   },
 };
 
+export const headerPeriodSource: CustomControlItem = {
+  name: 'headerPeriodSource',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('period display source'),
+    choices: HEADER_PERIOD_SOURCE_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_HEADER_PERIOD_SOURCE,
+    description: t(
+      'Source of the period value shown in the chart header/subheader. The comparison period is always taken from the selector',
+    ),
+    visibility: ({ controls }) =>
+      controls?.showHeaderPeriod?.value !== ShowHeaderMode.DontShow,
+  },
+};
+
+export const headerPeriodMappingMode: CustomControlItem = {
+  name: 'headerPeriodMappingMode',
+  config: {
+    type: 'SelectControl',
+    freeForm: false,
+    clearable: false,
+    label: t('mapping display mode'),
+    choices: HEADER_PERIOD_MAPPING_MODE_CHOICES,
+    renderTrigger: false,
+    default: DEFAULT_HEADER_PERIOD_MAPPING_MODE,
+    description: t('How to display the period taken from the period mapping'),
+    visibility: ({ controls }) =>
+      controls?.headerPeriodSource?.value === HeaderPeriodSource.Mapping &&
+      controls?.showHeaderPeriod?.value !== ShowHeaderMode.DontShow,
+  },
+};
+
 export const showHeaderMarket: CustomControlItem = {
   name: 'showHeaderMarket',
   config: {
@@ -668,7 +761,9 @@ export const showHeader100Market: CustomControlItem = {
     choices: SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
-    description: t('Allows you to show 100% market in the chart header/subheader'),
+    description: t(
+      'Allows you to show 100% market in the chart header/subheader',
+    ),
   },
 };
 
@@ -696,7 +791,9 @@ export const showHeader100Product: CustomControlItem = {
     choices: SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
-    description: t('Allows you to show 100% product in the chart header/subheader'),
+    description: t(
+      'Allows you to show 100% product in the chart header/subheader',
+    ),
   },
 };
 
@@ -747,6 +844,22 @@ export const showXAxisControl: ControlSetItem = {
     default: true,
     renderTrigger: true,
     description: t('Show X axis'),
+  },
+};
+
+export const hideXAxisLineControl: ControlSetItem = {
+  name: 'hide_x_axis_line',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Hide X axis line'),
+    default: false,
+    renderTrigger: true,
+    description: t(
+      'Hide the X axis line and ticks, keeping the element labels visible',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      controls?.show_x_axis?.value !== false,
+    resetOnHide: false,
   },
 };
 

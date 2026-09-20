@@ -6,6 +6,7 @@ import { HierarchySelector } from './HierarchySelector';
 import { ClearFiltersButton } from './ClearFiltersButton';
 import { FilterItem } from './FilterItem';
 import { ClearItemsButton } from './ClearItemsButton';
+import { ShowCustomProductsToggle } from './ShowCustomProductsToggle';
 
 const StyledItemsContainer = styled.div`
   display: flex;
@@ -23,7 +24,7 @@ interface BasicHierarchyProps {
   setChosenItems: Dispatch<SetStateAction<string[]>>;
   chosenFilters: Record<string, string[]>;
   setChosenFilters: Dispatch<SetStateAction<Record<string, string[]>>>;
-  isSelectVisible: Record<string, boolean>;
+  openedFilters: Record<string, boolean>;
   hierarchyItems: {
     label: React.ReactNode;
     key: string | number;
@@ -40,11 +41,18 @@ interface BasicHierarchyProps {
   };
   handleItemsClear: () => void;
   handleFilterClear: () => void;
-  toggleIsSelectVisible: (key: string) => void;
-  getItemFilters: (item: string) => Promise<string[]>;
+  toggleOpenedFilters: (key: string) => void;
+  getItemFilters: (
+    item: string,
+    search?: string,
+    controller?: AbortController,
+  ) => Promise<string[]>;
   setIsTreeLoading: Dispatch<SetStateAction<boolean>>;
   isFilterLoading: boolean;
   setIsFilterLoading: Dispatch<SetStateAction<boolean>>;
+  showCustomProducts: boolean;
+  onToggleShowCustomProducts: (show: boolean) => void;
+  showCustomProductsToggle?: boolean;
 }
 
 const BasicHierarchy = ({
@@ -56,17 +64,20 @@ const BasicHierarchy = ({
   setChosenItems,
   chosenFilters,
   setChosenFilters,
-  isSelectVisible,
+  openedFilters,
   hierarchyItems,
   countInfo,
   handleHierarchyChange,
   handleItemsClear,
   handleFilterClear,
-  toggleIsSelectVisible,
+  toggleOpenedFilters,
   getItemFilters,
   setIsTreeLoading,
   setIsFilterLoading,
   isFilterLoading,
+  showCustomProducts,
+  onToggleShowCustomProducts,
+  showCustomProductsToggle = true,
 }: BasicHierarchyProps) => {
   const theme = useTheme();
   const toggleItem = (item: string) => {
@@ -120,6 +131,7 @@ const BasicHierarchy = ({
           value={treeId}
           onChange={handleHierarchyChange}
           hierarchyItems={hierarchyItems}
+          disabled={showCustomProducts}
         />
         <ClearFiltersButton
           isActive={
@@ -137,9 +149,10 @@ const BasicHierarchy = ({
           <FilterItem
             key={item}
             disabled={
-              mode === 'basic' &&
-              item !== 'ITEM' &&
-              chosenItems.includes('ITEM')
+              showCustomProducts ||
+              (mode === 'basic' &&
+                item !== 'ITEM' &&
+                chosenItems.includes('ITEM'))
             }
             mode={mode}
             formatTitle={formatTitle}
@@ -147,10 +160,11 @@ const BasicHierarchy = ({
             index={index}
             isActive={chosenItems.includes(item)}
             onToggle={() => toggleItem(item)}
-            filterVisible={isSelectVisible[item]}
-            toggleFilterVisible={toggleIsSelectVisible}
+            filterVisible={openedFilters[item]}
+            toggleFilterVisible={toggleOpenedFilters}
             filterCount={chosenFilters[item]?.length}
             getFilteredOptions={getItemFilters}
+            apiSearch
             selectedFilters={chosenFilters[item]}
             onFilterChange={(item: string, value: string[]) => {
               setChosenFilters(prev => ({ ...prev, [item]: value }));
@@ -164,6 +178,13 @@ const BasicHierarchy = ({
           />
         ))}
       </StyledItemsContainer>
+      {showCustomProductsToggle && (
+        <ShowCustomProductsToggle
+          active={showCustomProducts}
+          onToggle={onToggleShowCustomProducts}
+          disabled
+        />
+      )}
     </div>
   );
 };

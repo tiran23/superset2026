@@ -30,12 +30,13 @@ import { RootState } from 'src/dashboard/types';
 import { useSelector } from 'react-redux';
 import { updateSelectorByKey } from 'src/dashboard/features/selectors/selectorsSlice';
 import {
+  FactFilter,
   LastNOptionsType,
   LevelOption,
   ProductGroupOption,
 } from 'src/dashboard/reducers/customizeSlice';
 import { message } from 'antd';
-import { isEmpty } from 'lodash';
+import { isEmpty, isEqual } from 'lodash';
 import {
   periodGranularity,
   selectorModalType,
@@ -45,10 +46,8 @@ import {
 } from '../constants';
 import {
   AvailableMarketsType,
-  AvailableProductsType,
   MarketHierarchyType,
   MarketType,
-  ProductLevelMap,
   StorageSelectorData,
   StorageSelectorsData,
 } from './types';
@@ -58,16 +57,24 @@ import {
   PeriodOption,
   ProductDictOption,
   ProductOption,
+  SelectorOption,
 } from '../../../features/selectors/types';
 import { SELECTORS_STORAGE_KEYS } from '../../../../constants';
 import { getFromIDB, setInIDB } from './selectorsIdb';
 import { checkDefaultPeriodAvailability } from '../SelectorsBar/SelectorModals/utils';
-import { ChartSwap, GroupSwap } from '../../../features/facts/types';
+import {
+  ChartSwap,
+  FactColumn,
+  FactGroup,
+  GroupSwap,
+} from '../../../features/facts/types';
+import { clampSwapSelection } from '../../../features/facts/swapUtils';
 import { SelectionModeType } from '../SelectorsBar/SelectorsSet/types';
 import {
-  generateKey,
-  transformTree,
+  transformProductSetResponse,
+  buildBasicProductKey,
 } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils';
+import { hydrateCustomProductsPair } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
 
 export const getOnlyExtraFormData = (data: DataMaskStateWithId) =>
   Object.values(data).reduce(
@@ -183,35 +190,6 @@ export const transformMarkets = (availableMarkets: AvailableMarketsType[]) => {
   return roots;
 };
 
-export const transformHierarchy = (
-  data: AvailableProductsType,
-  levelMap: ProductLevelMap[],
-  hierarchyId: number,
-): ProductDictOption[] => {
-  const mutate = (items: Record<string, any>, depth = 0): any[] =>
-    Object.entries(items).map(([key, item]) => {
-      const currentLevel = levelMap[depth] || { '#': '', n: '' };
-
-      const transformed: ProductDictOption = {
-        key,
-        title: item.n,
-        fullTitle: item.n,
-        productMode: 'advanced',
-        hierarchyId,
-        type: currentLevel.n,
-        level: Number(currentLevel['#']),
-      };
-
-      if (item.c) {
-        transformed.children = mutate(item.c, depth + 1);
-      }
-
-      return transformed;
-    });
-
-  return mutate(data, 0) as ProductDictOption[];
-};
-
 export const fetchDynamicProductItems = async (
   dynamicProduct: ProductOption,
 ): Promise<ProductOption[]> => {
@@ -261,11 +239,13 @@ export const fetchDynamicProductItems = async (
         result = data.map((d, i) =>
           mode === 'basic'
             ? {
-                key: generateKey(
-                  d.containedProducts?.map(el => el.name).join(' '),
+                key: buildBasicProductKey(
+                  selectionItems.hierarhy_id,
+                  d.containedProducts,
                 ),
-                value: generateKey(
-                  d.containedProducts?.map(el => el.name).join(' '),
+                value: buildBasicProductKey(
+                  selectionItems.hierarhy_id,
+                  d.containedProducts,
                 ),
                 title: d.containedProducts?.map(el => el.name).join(' '),
                 fullTitle: d.containedProducts?.map(el => el.name).join(' '),
@@ -299,6 +279,7 @@ export const fetchDynamicProductItems = async (
         hierarchy: hierarchy || [],
         soft_chars: softChars || {},
         start_tag: startProductTag,
+        mode: itemsMode,
         include: {
           products: true,
           filters: false,
@@ -306,40 +287,65 @@ export const fetchDynamicProductItems = async (
       }),
     });
 
-    const { products: productDictOptions, levels: productLevelMap } =
-      response.json;
-
-    if (!productDictOptions || !productLevelMap) {
-      return [];
-    }
-
-    const transformedOptions = transformHierarchy(
-      productDictOptions,
-      productLevelMap,
-      Number(hierarchyId),
+    // flattenDictOptions maps advanced tree nodes to ProductOptions and is a
+    // per-item field mapping for the already-flat basic list.
+    return flattenDictOptions(
+      transformProductSetResponse(
+        response.json,
+        itemsMode === 'basic' ? 'basic' : 'advanced',
+        Number(hierarchyId),
+      ),
     );
-
-    if (itemsMode === 'basic') {
-      return transformTree(transformedOptions, 'basic');
-    }
-    return flattenDictOptions(transformedOptions);
   } catch (error) {
     console.error('Error fetching dynamic product items:', error);
     return [];
   }
 };
 
-const getProductOptionKey = (option?: ProductOption | null): string | null =>
-  (option?.value ?? option?.key ?? option?.title) || null;
+/**
+ * Ключ базового продукта считается из его состава, а не берётся из `value`:
+ * так одноимённые продукты с разных уровней не схлопываются, а выборки,
+ * сохранённые до перехода на составной ключ, продолжают сходиться с текущими
+ * данными (`containedProducts` в них уже есть).
+ */
+export const withBasicProductKey = <T extends ProductOption>(option: T): T => {
+  if (option?.productMode !== 'basic' || !option.containedProducts?.length) {
+    return option;
+  }
+  const key = buildBasicProductKey(
+    option.hierarchyId,
+    option.containedProducts,
+  );
+  return { ...option, key, value: key };
+};
+
+const getProductOptionKey = (option?: ProductOption | null): string | null => {
+  if (option?.productMode === 'basic' && option.containedProducts?.length) {
+    return buildBasicProductKey(option.hierarchyId, option.containedProducts);
+  }
+  return (option?.value ?? option?.key ?? option?.title) || null;
+};
 
 export const normalizeProductOptions = (
   options?: ProductOption | ProductOption[] | null,
 ): ProductOption[] =>
   Array.isArray(options) ? options : options ? [options] : [];
 
+// Whether a saved product selector payload (`{ values, selectedValue }`) carries
+// any custom product, including the stripped `{ productMode: 'custom', id }`
+// shape persisted in sets/selections.
+export const hasCustomProduct = (savedProductData?: {
+  values?: ProductOption | ProductOption[];
+  selectedValue?: ProductOption | ProductOption[];
+}): boolean =>
+  [
+    ...normalizeProductOptions(savedProductData?.selectedValue),
+    ...normalizeProductOptions(savedProductData?.values),
+  ].some(option => option?.productMode === 'custom');
+
 export const buildProductOptionsAndSelection = async ({
-  options,
-  selectedOptions,
+  options: rawOptions,
+  selectedOptions: rawSelectedOptions,
   valuesLimit,
   selectedLimit,
 }: {
@@ -352,7 +358,43 @@ export const buildProductOptionsAndSelection = async ({
   selectedOptions: ProductOption[];
   valuesTruncated: boolean;
   selectedTruncated: boolean;
+  // Persisted titles of custom products that no longer exist and were dropped.
+  unavailableCustomTitles: string[];
 }> => {
+  // Custom products are persisted by id only, so reload their full contents
+  // before building the lists; ones that no longer exist are dropped and
+  // surfaced via `unavailableCustomTitles` so the caller can warn the user.
+  const {
+    options: hydratedOptions,
+    selectedOptions: hydratedSelected,
+    unavailableTitles,
+  } = await hydrateCustomProductsPair(
+    rawOptions,
+    normalizeProductOptions(rawSelectedOptions),
+  );
+
+  // Selections saved before basic products moved to a composite key still carry
+  // the plain combination name — recompute it so restored items match the
+  // freshly loaded ones instead of colliding with same-named products.
+  const normalizeBasicKeys = (option: ProductOption): ProductOption => {
+    if (
+      option?.productMode === 'dynamic' &&
+      option.dynamicData?.items?.length
+    ) {
+      return {
+        ...option,
+        dynamicData: {
+          ...option.dynamicData,
+          items: option.dynamicData.items.map(withBasicProductKey),
+        },
+      };
+    }
+    return withBasicProductKey(option);
+  };
+
+  const options = hydratedOptions.map(normalizeBasicKeys);
+  const selectedOptions = hydratedSelected.map(normalizeBasicKeys);
+
   let valuesRemaining = valuesLimit ?? 30;
   let selectedRemaining = selectedLimit;
   let valuesTruncated = false;
@@ -422,10 +464,11 @@ export const buildProductOptionsAndSelection = async ({
         : await fetchDynamicProductItems(option);
 
       const elementsNum = hasCachedItems
-        ? option.dynamicData.elementsNum ?? rawItems.length
+        ? (option.dynamicData.elementsNum ?? rawItems.length)
         : rawItems.length;
 
       const limitedItems: ProductOption[] = [];
+      let deduplicatedCount = 0;
 
       rawItems.forEach(item => {
         const normalizedItem = item.dynamicParentKey
@@ -439,9 +482,11 @@ export const buildProductOptionsAndSelection = async ({
           if (tryAddValue(normalizedItem)) {
             limitedItems.push(normalizedItem);
           }
+        } else {
+          deduplicatedCount += 1;
         }
 
-        if (valuesKeySet.has(itemKey)) {
+        if (selectedInputKeys.has(itemKey) && valuesKeySet.has(itemKey)) {
           tryAddSelected(normalizedItem);
         }
       });
@@ -451,7 +496,7 @@ export const buildProductOptionsAndSelection = async ({
         dynamicData: {
           ...option.dynamicData,
           items: limitedItems,
-          elementsNum,
+          elementsNum: elementsNum - deduplicatedCount,
         },
       });
       continue;
@@ -474,15 +519,63 @@ export const buildProductOptionsAndSelection = async ({
     selectedOptions: resultSelected,
     valuesTruncated,
     selectedTruncated,
+    unavailableCustomTitles: unavailableTitles,
   };
 };
 
+// Notify the user about saved custom products that no longer exist and were
+// dropped from the restored selector. Shown regardless of source (storage,
+// set or selection).
+export const warnUnavailableCustomProducts = (
+  titles: string[],
+  source: 'storage' | 'set' | 'selection',
+) => {
+  if (!titles.length) {
+    return;
+  }
+  if (source === 'storage') {
+    message.warning({
+      content: `${t(
+        'Custom products are no longer available and were removed',
+      )}:\n ${titles.join(', ')}`,
+      duration: 7,
+      style: { whiteSpace: 'pre-line' },
+    });
+  } else if (source === 'set') {
+    message.warning({
+      content: `${t(
+        'Custom products are no longer available and were removed',
+      )}:\n ${titles.join(', ')}\n${t('Please, overwrite the set')}`,
+      duration: 7,
+      style: { whiteSpace: 'pre-line' },
+    });
+  } else if (source === 'selection') {
+    message.warning({
+      content: `${t(
+        'Custom products are no longer available and were removed',
+      )}:\n ${titles.join(', ')}\n${t('Please, overwrite the selection')}`,
+      duration: 7,
+      style: { whiteSpace: 'pre-line' },
+    });
+  }
+};
+
 export const buildChosenHierarchyObject = selectedProducts => {
+  // Custom products carry no product hierarchy (hierarchyId 0)
+  const hierarchyProducts = (selectedProducts ?? []).filter(
+    el => el?.productMode !== 'custom',
+  );
+  // Return value undefined so the constructor can fall back to the first available tree.
+  // Always reset chosenFilters: when applying a set/saved selection only hierarchy
+  // levels from the applied products should remain in the product constructor.
+  if (hierarchyProducts.length === 0) {
+    return { value: undefined, chosenItems: [], chosenFilters: {} };
+  }
   const chosenItemsSet = new Set();
-  const lastSelectedProduct = selectedProducts[selectedProducts.length - 1];
+  const lastSelectedProduct = hierarchyProducts[hierarchyProducts.length - 1];
   const lastSelectedHierarchy = lastSelectedProduct?.hierarchyId;
-  const isBasic = lastSelectedProduct.productMode === 'basic';
-  const isDynamic = lastSelectedProduct.productMode === 'dynamic';
+  const isBasic = lastSelectedProduct?.productMode === 'basic';
+  const isDynamic = lastSelectedProduct?.productMode === 'dynamic';
 
   if (isDynamic) {
     lastSelectedProduct.dynamicData?.hierarchy
@@ -495,7 +588,7 @@ export const buildChosenHierarchyObject = selectedProducts => {
       chosenItemsSet.add(prod.type);
     });
   } else {
-    selectedProducts
+    hierarchyProducts
       .filter(
         el =>
           el.hierarchyId === lastSelectedHierarchy && Number(el.level) !== 1,
@@ -511,12 +604,14 @@ export const buildChosenHierarchyObject = selectedProducts => {
     return {
       value: lastSelectedHierarchy,
       chosenItems: [],
+      chosenFilters: {},
     };
   }
 
   return {
     value: lastSelectedHierarchy,
     chosenItems,
+    chosenFilters: {},
   };
 };
 
@@ -527,14 +622,13 @@ export const isCustomPeriodAvailable = (
 ) => {
   const dates = period.split(':');
   return dates
-    .map(
-      date =>
-        availablePeriods?.includes(
-          date
-            .split(' ')
-            .slice(1)
-            .join(granularity === periodGranularity.week ? 'W' : '-'),
-        ),
+    .map(date =>
+      availablePeriods?.includes(
+        date
+          .split(' ')
+          .slice(1)
+          .join(granularity === periodGranularity.week ? 'W' : '-'),
+      ),
     )
     .every((entity: boolean) => entity);
 };
@@ -1071,28 +1165,40 @@ export const handleProductSelector = async (
   let hasSelection = !!selection?.product?.values;
 
   if (hasSelection && onlyAdvancedMode) {
-    const selectionSource = Array.isArray(selectionSelectedOptions)
-      ? selectionSelectedOptions[0]
-      : selectionSelectedOptions ??
-        (Array.isArray(selectionOptions)
-          ? selectionOptions[0]
-          : selectionOptions);
-    const selectionRawMode = (selectionSource as any)?.productMode;
-    const selectionProductType: 'basic' | 'advanced' =
-      selectionRawMode === 'dynamic'
-        ? (selectionSource as any)?.dynamicData?.itemsMode || 'advanced'
-        : selectionRawMode || 'advanced';
-
-    if (selectionProductType === 'basic') {
+    if (hasCustomProduct(selection?.product)) {
       if (allowWarningMessages) {
         message.warning(
           t(
-            "Can't apply Product selector. Basic products are unavailable for this dashboard",
+            "Can't apply Product selector. Custom products are unavailable for this dashboard",
           ),
           3,
         );
       }
       hasSelection = false;
+    } else {
+      const selectionSource = Array.isArray(selectionSelectedOptions)
+        ? selectionSelectedOptions[0]
+        : (selectionSelectedOptions ??
+          (Array.isArray(selectionOptions)
+            ? selectionOptions[0]
+            : selectionOptions));
+      const selectionRawMode = (selectionSource as any)?.productMode;
+      const selectionProductType: 'basic' | 'advanced' =
+        selectionRawMode === 'dynamic'
+          ? (selectionSource as any)?.dynamicData?.itemsMode || 'advanced'
+          : selectionRawMode || 'advanced';
+
+      if (selectionProductType === 'basic') {
+        if (allowWarningMessages) {
+          message.warning(
+            t(
+              "Can't apply Product selector. Basic products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        }
+        hasSelection = false;
+      }
     }
   }
 
@@ -1112,12 +1218,20 @@ export const handleProductSelector = async (
     selectedOptions: resultSelectedOptions,
     valuesTruncated,
     selectedTruncated,
+    unavailableCustomTitles,
   } = await buildProductOptionsAndSelection({
     options: sourceOptions,
     selectedOptions: sourceSelectedOptions,
     valuesLimit: constructorQuantity,
     selectedLimit: dashboardQuantity,
   });
+
+  if (unavailableCustomTitles.length > 0) {
+    warnUnavailableCustomProducts(
+      unavailableCustomTitles,
+      hasSelection ? 'selection' : 'storage',
+    );
+  }
 
   if (
     allowWarningMessages &&
@@ -1212,28 +1326,40 @@ export const handleProductAllSelector = async (
   let hasSelection = !!selection?.productAll?.values;
 
   if (hasSelection && onlyAdvancedMode) {
-    const selectionSource = Array.isArray(selectionSelectedOptions)
-      ? selectionSelectedOptions[0]
-      : selectionSelectedOptions ??
-        (Array.isArray(selectionOptions)
-          ? selectionOptions[0]
-          : selectionOptions);
-    const selectionRawMode = (selectionSource as any)?.productMode;
-    const selectionProductType: 'basic' | 'advanced' =
-      selectionRawMode === 'dynamic'
-        ? (selectionSource as any)?.dynamicData?.itemsMode || 'advanced'
-        : selectionRawMode || 'advanced';
-
-    if (selectionProductType === 'basic') {
+    if (hasCustomProduct(selection?.productAll)) {
       if (allowWarningMessages) {
         message.warning(
           t(
-            "Can't apply 100% Product selector. Basic products are unavailable for this dashboard",
+            "Can't apply 100% Product selector. Custom products are unavailable for this dashboard",
           ),
           3,
         );
       }
       hasSelection = false;
+    } else {
+      const selectionSource = Array.isArray(selectionSelectedOptions)
+        ? selectionSelectedOptions[0]
+        : (selectionSelectedOptions ??
+          (Array.isArray(selectionOptions)
+            ? selectionOptions[0]
+            : selectionOptions));
+      const selectionRawMode = (selectionSource as any)?.productMode;
+      const selectionProductType: 'basic' | 'advanced' =
+        selectionRawMode === 'dynamic'
+          ? (selectionSource as any)?.dynamicData?.itemsMode || 'advanced'
+          : selectionRawMode || 'advanced';
+
+      if (selectionProductType === 'basic') {
+        if (allowWarningMessages) {
+          message.warning(
+            t(
+              "Can't apply 100% Product selector. Basic products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        }
+        hasSelection = false;
+      }
     }
   }
 
@@ -1253,11 +1379,19 @@ export const handleProductAllSelector = async (
     selectedOptions: resultSelectedOptions,
     valuesTruncated,
     selectedTruncated,
+    unavailableCustomTitles,
   } = await buildProductOptionsAndSelection({
     options: sourceOptions,
     selectedOptions: sourceSelectedOptions,
     selectedLimit: quantity,
   });
+
+  if (unavailableCustomTitles.length > 0) {
+    warnUnavailableCustomProducts(
+      unavailableCustomTitles,
+      hasSelection ? 'selection' : 'storage',
+    );
+  }
 
   if (
     allowWarningMessages &&
@@ -1336,21 +1470,49 @@ export const getChartSwapsUpdateData = (
     }
 
     const newSwaps = chartSwap.swaps.map((swap, index) => {
-      const localSwapId = localChartSwap?.selectedSwapIds?.find(
+      const localSwap = localChartSwap?.selectedSwapIds?.find(
         el => el.id === index,
-      )?.value;
+      );
 
-      if (localSwapId === undefined || swap.selectedSwapId === localSwapId) {
+      if (!localSwap) {
         return swap;
       }
 
-      const availableIds = [
-        ...swap.swapValues.map(el => el.id),
-        swap.defaultValue.id,
-      ];
-      const localValueExist = availableIds.includes(localSwapId);
+      // Восстанавливаем только факты, доступные на текущем ордере: те, у
+      // которых не хватает базовых фактов, помечены `disable` в
+      // `getAvailableSwapsData`
+      const availableIds = (
+        [swap.defaultValue, ...swap.swapValues] as Array<FactColumn | FactGroup>
+      )
+        .filter(value => !value.disable)
+        .map(value => value.id);
 
-      return localValueExist ? { ...swap, selectedSwapId: localSwapId } : swap;
+      // Опции кастомизируемого плейсхолдера восстанавливаем до выбора: именно
+      // они определяют, какие факты вообще доступны в селекторе
+      const localOptions = (localSwap.options ?? []).filter(id =>
+        availableIds.includes(id),
+      );
+      const customizedSwapIds =
+        swap.canCustomize && localOptions.length
+          ? localOptions
+          : swap.customizedSwapIds;
+
+      // Выбор плейсхолдера; `value` — legacy-форма одиночного выбора
+      const localRawValues: (string | undefined)[] = localSwap.values?.length
+        ? localSwap.values
+        : [localSwap.value];
+      const localValues = localRawValues.filter(
+        (id): id is string => id !== undefined && availableIds.includes(id),
+      );
+
+      const nextSwap = {
+        ...swap,
+        ...(customizedSwapIds ? { customizedSwapIds } : {}),
+        ...(localValues.length ? { selectedSwapIds: localValues } : {}),
+      };
+
+      // Выбор мог выпасть из восстановленного списка опций
+      return isEqual(nextSwap, swap) ? swap : clampSwapSelection(nextSwap);
     });
 
     return { ...chartSwap, swaps: newSwaps };
@@ -1414,45 +1576,6 @@ export const ensureSelectedOptions = (
   }
 };
 
-export const getSelectionFirstOptions = (
-  previewValues: string[] | undefined,
-  count: number | string | undefined,
-  mode: SelectionModeType,
-): { items: string[]; count: number | string } => {
-  if (!previewValues) {
-    return { items: [], count: 0 };
-  }
-  if (mode === setSelectionMode.period) {
-    return {
-      items: [
-        `${t('Period')}: ${previewValues[0]}`,
-        `${t('Comparison Period')}: ${previewValues[1]}`,
-      ],
-      count: 0,
-    };
-  }
-
-  if (
-    mode === setSelectionMode.productAll ||
-    mode === setSelectionMode.product
-  ) {
-    return {
-      items: previewValues.map(title =>
-        formatFulldesc(title, {
-          type: 'custom',
-          customLevel: 3,
-        }),
-      ),
-      count: count || 0,
-    };
-  }
-
-  return {
-    items: previewValues,
-    count: count || 0,
-  };
-};
-
 export async function getSelectorsFromStorage(
   userId: number,
   dashboardId: number,
@@ -1495,6 +1618,7 @@ export function configureSelectorsValuesObject({
   groupSwaps,
   lastNOptions,
   productGroupOptions,
+  factFilters,
   limit,
   selectionMode,
 }: {
@@ -1503,6 +1627,12 @@ export function configureSelectorsValuesObject({
   groupSwaps?: GroupSwap[];
   lastNOptions?: LastNOptionsType;
   productGroupOptions?: ProductGroupOption;
+  factFilters?: {
+    // `tempFilters` is rebuilt as a mirror of `filters` on restore.
+    filters: FactFilter[];
+    filtersDisabled?: boolean;
+    filteredProdTags: string[];
+  };
   limit?: number;
   selectionMode?: Exclude<SelectionModeType, 'all'>;
 }) {
@@ -1564,20 +1694,32 @@ export function configureSelectorsValuesObject({
           return { ...rest, dynamicData: restDynamicData };
         };
 
-        // Remove products that are ancestors of dynamic options from selected options
-        const cleanedSelectedOptions = Array.isArray(selectedOptions)
-          ? (selectedOptions as ProductOption[]).filter(
-              opt => !opt?.dynamicParentKey,
-            )
-          : (selectedOptions as ProductOption)?.dynamicParentKey
-            ? null
-            : selectedOptions;
+        // Custom products carry their id in `value` ('custom-<id>'); the actual
+        // contents are reloaded by id on apply/reload, so persist only the
+        // minimal identity: productMode + the id trimmed out of `value`. `title`
+        // is kept as a fallback label for products deleted before the next load.
+        const CUSTOM_PRODUCT_PREFIX = 'custom-';
+        const clearCustomProduct = (item: any) => {
+          if (!item || item.productMode !== 'custom') {
+            return item;
+          }
+          return {
+            productMode: item.productMode,
+            id: Number(String(item.value).slice(CUSTOM_PRODUCT_PREFIX.length)),
+            title: item.title,
+          };
+        };
+
         const cleanedOptions = Array.isArray(options)
-          ? options.map(removeDynamicDataItems)
-          : removeDynamicDataItems(options);
+          ? options.map(removeDynamicDataItems).map(clearCustomProduct)
+          : clearCustomProduct(removeDynamicDataItems(options));
+
+        const cleanedSelected = Array.isArray(selectedOptions)
+          ? selectedOptions.map(clearCustomProduct)
+          : clearCustomProduct(selectedOptions);
 
         result[key] = {
-          selectedValue: cleanedSelectedOptions,
+          selectedValue: cleanedSelected,
           values: cleanedOptions,
         };
       } else {
@@ -1602,10 +1744,17 @@ export function configureSelectorsValuesObject({
     };
   }
 
-  if (!selectionMode && (lastNOptions || productGroupOptions)) {
+  if (!selectionMode && (lastNOptions || productGroupOptions || factFilters)) {
     result.customizeOptions = {
       ...(lastNOptions && { lastN: lastNOptions }),
       ...(productGroupOptions && { productGroupOptions }),
+      ...(factFilters && {
+        factFilters: {
+          filters: factFilters.filters,
+          filtersDisabled: factFilters.filtersDisabled,
+          filteredProdTags: factFilters.filteredProdTags,
+        },
+      }),
     };
   }
 
@@ -1615,7 +1764,8 @@ export function configureSelectorsValuesObject({
       sliceId: chartSwap.sliceId,
       selectedSwapIds: chartSwap.swaps.map((swap, index) => ({
         id: index,
-        value: swap.selectedSwapId,
+        values: swap.selectedSwapIds,
+        options: swap.customizedSwapIds,
       })),
     }));
   }
@@ -1636,6 +1786,11 @@ export async function saveSelectors(
   groupSwaps: GroupSwap[],
   lastNOptions: LastNOptionsType,
   productGroupOptions: ProductGroupOption,
+  factFilters: {
+    filters: FactFilter[];
+    filtersDisabled?: boolean;
+    filteredProdTags: string[];
+  },
   userId: number,
   dashboardId: number,
   orderId: number,
@@ -1653,6 +1808,7 @@ export async function saveSelectors(
     groupSwaps,
     lastNOptions,
     productGroupOptions,
+    factFilters,
     limit: lengthLimit,
   });
 
@@ -1709,4 +1865,119 @@ export async function saveSelectors(
   }
 
   await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+}
+
+/**
+ * Drops a single custom period from the saved dashboard state.
+ *
+ * `saveSelectors` rewrites the whole snapshot, so it would also persist
+ * selections the user has not applied yet. Deleting a custom period has to land
+ * in storage right away, hence this surgical read-modify-write.
+ */
+export async function removeCustomPeriodFromStorage({
+  userId,
+  dashboardId,
+  orderId,
+  companyId,
+  key,
+  value,
+  periodValue,
+  fallbackSelected,
+}: {
+  userId: number;
+  dashboardId: number;
+  orderId: number;
+  companyId: number;
+  key: 'period' | 'comparisonPeriod';
+  value: string;
+  periodValue?: string;
+  fallbackSelected?: PeriodOption;
+}) {
+  if (!userId || !dashboardId || !orderId || !companyId) {
+    return;
+  }
+
+  const storedData = await getFromIDB<StorageSelectorsData>(
+    SELECTORS_STORAGE_KEYS.selectors,
+    [],
+  );
+
+  // If nothing was ever saved for this dashboard — nothing to clean up.
+  const record = storedData
+    .find(user => user.user_id === userId)
+    ?.companies.find(company => company.company_id === companyId)
+    ?.orders.find(order => order.order_id === orderId)
+    ?.dashboards.find(dashboard => dashboard.dashboard_id === dashboardId);
+
+  if (!record) {
+    return;
+  }
+
+  // Periods are always single-valued, so an array here can only mean "not it".
+  const isDeleted = (option: SelectorOption | SelectorOption[]) =>
+    !Array.isArray(option) && option?.value === value;
+
+  if (key === selectorModalType.period) {
+    if (record.period) {
+      record.period.values = (record.period.values || []).filter(
+        option => !isDeleted(option),
+      );
+      if (isDeleted(record.period.selectedValue)) {
+        record.period.selectedValue = fallbackSelected;
+      }
+    }
+    // Custom comparison periods are keyed by the period they belong to,
+    // so they need to be removed also.
+    if (record.comparisonPeriod?.dictionary) {
+      record.comparisonPeriod.dictionary =
+        record.comparisonPeriod.dictionary.filter(
+          entity => entity.period !== value,
+        );
+    }
+  } else if (record.comparisonPeriod) {
+    const entity = record.comparisonPeriod.dictionary?.find(
+      item => item.period === periodValue,
+    );
+    if (entity) {
+      entity.comparisons = entity.comparisons.filter(
+        option => !isDeleted(option),
+      );
+    }
+    if (isDeleted(record.comparisonPeriod.selectedValue)) {
+      record.comparisonPeriod.selectedValue = fallbackSelected;
+    }
+  }
+
+  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+}
+
+/**
+ * Flash the "filters weren't applied" notification when restored/applied fact
+ * filters exist but resolve to no products.
+ */
+export function notifyIfFactFiltersNotApplied(
+  factFilters:
+    | {
+        filters?: FactFilter[];
+        filtersDisabled?: boolean;
+        filteredProdTags?: string[];
+      }
+    | undefined,
+  useFilters: boolean,
+  errorColor: string,
+): void {
+  if (!useFilters || !factFilters) {
+    return;
+  }
+  const hasFilters = (factFilters.filters ?? []).length > 0;
+  const hasResolvedProducts = (factFilters.filteredProdTags ?? []).length > 0;
+  if (!factFilters.filtersDisabled && hasFilters && !hasResolvedProducts) {
+    message.error({
+      content: t(
+        'No products matches filters. Selected filters were not applied',
+      ),
+      duration: 5,
+      style: { color: errorColor },
+    });
+  }
 }

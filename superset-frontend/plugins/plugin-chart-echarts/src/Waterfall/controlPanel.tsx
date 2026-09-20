@@ -20,6 +20,7 @@ import React from 'react';
 import { t } from '@superset-ui/core';
 import {
   ControlPanelConfig,
+  ControlPanelState,
   ControlSubSectionHeader,
   D3_TIME_FORMAT_DOCS,
   DEFAULT_TIME_FORMAT,
@@ -27,6 +28,7 @@ import {
   sharedControls,
 } from '@superset-ui/chart-controls';
 import { showValueControl } from '../controls';
+import { LegendMode } from '../types';
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
@@ -51,11 +53,33 @@ const config: ControlPanelConfig = {
           {
             name: 'show_legend',
             config: {
-              type: 'CheckboxControl',
+              type: 'SelectControl',
+              freeForm: false,
+              clearable: false,
               label: t('Show legend'),
               renderTrigger: true,
-              default: false,
-              description: t('Whether to display a legend for the chart'),
+              choices: [
+                [LegendMode.Shown, t('Show')],
+                [LegendMode.Reserved, t('Reserve space')],
+                [LegendMode.Hidden, t('Hide')],
+              ],
+              default: LegendMode.Hidden,
+              description: t(
+                'Whether to display a legend for the chart, or only reserve space for it',
+              ),
+              mapStateToProps: (state: ControlPanelState) => {
+                const raw = state?.form_data?.show_legend as unknown;
+                let value: LegendMode | undefined;
+                if (raw === true) value = LegendMode.Shown;
+                else if (raw === false) value = LegendMode.Hidden;
+                else if (
+                  raw === LegendMode.Shown ||
+                  raw === LegendMode.Reserved ||
+                  raw === LegendMode.Hidden
+                )
+                  value = raw;
+                return value !== undefined ? { value } : {};
+              },
             },
           },
         ],

@@ -3,6 +3,28 @@ import Icons from 'src/components/Icons';
 
 export const StyledTrashIcon = styled(Icons.Trash)`
   color: ${({ theme }) => theme.colors.grayscale.light3};
+  cursor: pointer;
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
+export const StyledEditIcon = styled(Icons.Edit)`
+  color: ${({ theme }) => theme.colors.grayscale.light3};
+  cursor: pointer;
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
+export const StyledAcceptIcon = styled(Icons.CheckScaled)`
+  color: ${({ theme }) => theme.colors.success.base};
+  cursor: pointer;
+`;
+
+export const StyledCancelIcon = styled(Icons.CancelXScaled)`
+  color: ${({ theme }) => theme.colors.grayscale.base};
+  cursor: pointer;
 `;
 
 export const StyledInfoIcon = styled(Icons.Info)`
@@ -31,6 +53,7 @@ export const Container = styled.div`
 
 export const StyledItemTitle = styled.div`
   ${({ theme }) => `
+      position: relative;
       display: flex;
       align-items: center;
       padding: ${theme.gridUnit * 0.5}px ${theme.gridUnit * 2}px;
@@ -44,12 +67,12 @@ export const StyledItemTitle = styled.div`
         > div > span, > div > .anticon {
           color: ${theme.colors.grayscale.dark1};
         }
+        > div > span, > div > .anticon :hover {
+          color: ${theme.colors.primary.base};
+        }
       }
       &:hover {
         color: ${theme.colors.primary.light1};
-        > div > span, > div > .anticon {
-          color: ${theme.colors.primary.light1};
-        }
       }
       &.errored div, &.errored .warning {
         color: ${theme.colors.error.base};

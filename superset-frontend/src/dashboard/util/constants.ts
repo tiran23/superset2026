@@ -44,6 +44,21 @@ export const GRID_MAX_ROW_UNITS = 100;
 export const GRID_MIN_ROW_HEIGHT = GRID_GUTTER_SIZE;
 export const GRID_DEFAULT_CHART_WIDTH = 8;
 
+/** Chart height sizing mode (view mode; edit always uses grid units) */
+export const CHART_HEIGHT_MODE_GRID = 'grid';
+export const CHART_HEIGHT_MODE_PERCENT = 'percent';
+export const CHART_HEIGHT_PERCENT_DEFAULT = 50;
+/** Vertical gap between stacked charts in view mode (matches theme.gridUnit * 2) */
+export const CHART_VIEW_GAP_SIZE = GRID_GUTTER_SIZE;
+
+/** NativeFilterView (footnote) font fit + default sizing */
+export const NATIVE_FILTER_VIEW_FONT_MAX = 14;
+export const NATIVE_FILTER_VIEW_FONT_MIN = 8;
+export const NATIVE_FILTER_VIEW_HEIGHT_PERCENT_DEFAULT = 10;
+/** Min height in px mode (content-sized, grows with text) */
+export const NATIVE_FILTER_VIEW_MIN_HEIGHT_PX = 48;
+export const NATIVE_FILTER_VIEW_COMPONENT_KEY = 'NativeFilterView';
+
 // Header types
 export const SMALL_HEADER = 'SMALL_HEADER';
 export const MEDIUM_HEADER = 'MEDIUM_HEADER';

@@ -474,6 +474,8 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
     dashboardCustomizerOpen,
     toggleDashboardCustomizerOpen,
     nativeFiltersEnabled,
+    toggleFactFiltersOpen,
+    factFiltersOpen,
   } = useNativeFilters();
 
   const isPanelOpened =
@@ -609,11 +611,13 @@ const DashboardBuilder: FC<DashboardBuilderProps> = () => {
                             selectorsOpen: dashboardSelectorsOpen,
                             customizerOpen: dashboardCustomizerOpen,
                             selectorsSetOpen: dashboardSelectorsSetOpen,
+                            factFiltersOpen,
                             toggleFiltersBar: toggleDashboardFiltersOpen,
                             toggleSelectorsBar: toggleDashboardSelectorsOpen,
                             toggleCustomizerBar: toggleDashboardCustomizerOpen,
                             toggleSelectorsSetBar:
                               toggleDashboardSelectorsSetOpen,
+                            toggleFactFilterBar: toggleFactFiltersOpen,
                             width: filterBarWidth,
                             height: filterBarHeight,
                             offset: filterBarOffset,

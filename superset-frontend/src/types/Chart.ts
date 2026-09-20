@@ -32,6 +32,7 @@ export type ChartLinkedDashboard = {
 
 export interface Chart {
   id: number;
+  uuid?: string;
   url: string;
   viz_type: string;
   slice_name: string;
@@ -65,6 +66,7 @@ export interface Chart {
 export type Slice = {
   id?: number;
   slice_id: number;
+  uuid?: string;
   slice_name: string;
   description: string | null;
   cache_timeout: number | null;

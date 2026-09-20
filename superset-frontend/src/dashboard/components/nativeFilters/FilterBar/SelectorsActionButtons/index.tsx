@@ -23,12 +23,14 @@ import Button from 'src/components/Button';
 import { OPEN_FILTER_BAR_WIDTH } from 'src/dashboard/constants';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import { getFilterBarTestId } from '../utils';
+import SpinLoader from '../../components/SpinLoader';
 
 interface ActionButtonsProps {
   width?: number;
   onApply: () => void;
   onClearAll: () => void;
   isApplyDisabled: boolean;
+  isApplyLoading?: boolean;
   valueChanged: boolean;
   filterBarOrientation?: FilterBarOrientation;
 }
@@ -99,6 +101,7 @@ const SelectorsActionButtons = ({
   onApply,
   onClearAll,
   isApplyDisabled,
+  isApplyLoading = false,
   valueChanged,
   filterBarOrientation = FilterBarOrientation.Vertical,
 }: ActionButtonsProps) => {
@@ -113,17 +116,22 @@ const SelectorsActionButtons = ({
       data-test="filterbar-action-buttons"
     >
       <Button
-        disabled={isApplyDisabled}
+        // The spinner goes through `icon`, not antd's `loading`: `loading`
+        // is mirrored into inner state via useEffect and animated in, so it
+        // only shows up after the heavy apply dispatches unblock the thread.
+        icon={isApplyLoading ? <SpinLoader size="m" /> : undefined}
+        // keep the button primary-styled while the spinner is shown
+        disabled={isApplyDisabled && !isApplyLoading}
         buttonStyle="primary"
         htmlType="submit"
         className="filter-apply-button"
-        onClick={onApply}
+        onClick={isApplyLoading ? undefined : onApply}
         {...getFilterBarTestId('apply-button')}
       >
         {t('Apply')}
       </Button>
       <Button
-        disabled={!valueChanged}
+        disabled={!valueChanged || isApplyLoading}
         buttonStyle="link"
         buttonSize="small"
         className="filter-clear-all-button"

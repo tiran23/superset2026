@@ -32,10 +32,12 @@ import {
   isAdhocColumn,
   isFeatureEnabled,
   isPhysicalColumn,
+  makeFactStarDecorator,
   NumberFormatter,
   styled,
   t,
   useTheme,
+  applyFactLimitsToPivotRows,
 } from '@superset-ui/core';
 import { setChartSetting } from 'src/dashboard/reducers/customizeSlice';
 import { aggregatorTemplates, PivotTable, sortAs } from './react-pivottable';
@@ -174,9 +176,13 @@ export default function PivotTableChart(props: PivotTableProps) {
     colsToDrop,
     columnIndexConfig,
     textColumnIndexConfig,
+    disableLineWrap,
     sliceId,
     vizType,
     sortKeys,
+    factRowLimit,
+    starredFactLabels,
+    rotateHeadersStartIndex,
   } = props;
 
   const theme = useTheme();
@@ -198,6 +204,29 @@ export default function PivotTableChart(props: PivotTableProps) {
       }).format(value),
     [],
   );
+
+  // Звёздочка для фактов из estimatedFacts. Вешаем на dateFormatters, а не на
+  // namesMapping: headerCellFormattedValue уходит и в видимый текст заголовка,
+  // и в его native-тултип (title), а namesMapping читает только первый.
+  // METRIC_KEY добавляем отдельно - оси «Метрика» нет в colnames, поэтому
+  // transformProps форматтер для неё не строит.
+  const starredDateFormatters = useMemo(() => {
+    if (!starredFactLabels?.length) {
+      return dateFormatters;
+    }
+    const factStar = makeFactStarDecorator(new Set(starredFactLabels));
+    const withStar: typeof dateFormatters = {
+      [METRIC_KEY]: (value: any) => factStar(value),
+    };
+    Object.entries(dateFormatters).forEach(([col, formatter]) => {
+      // undefined сохраняем как есть: TableRenderers считает «есть функция»
+      // за «использовать её результат» и иначе затрёт значение заголовка
+      withStar[col] = formatter
+        ? (value: any) => factStar(formatter(value))
+        : formatter;
+    });
+    return withStar;
+  }, [dateFormatters, starredFactLabels]);
   const defaultTooltipFormatter = useMemo(() => {
     const effectiveFormat = tooltipValueFormat || '~g';
     if (effectiveFormat === '~g') {
@@ -228,6 +257,13 @@ export default function PivotTableChart(props: PivotTableProps) {
       ],
     [unsortedData],
   );
+  const hasColumnIndexDefaultSort = useMemo(
+    () =>
+      (columnIndexConfig ?? []).some(
+        config => config.defaultSort === 'asc' || config.defaultSort === 'desc',
+      ),
+    [columnIndexConfig],
+  );
 
   const [selectedSort, setSelectedSort] = useState<
     | undefined
@@ -238,7 +274,7 @@ export default function PivotTableChart(props: PivotTableProps) {
         metricName: string;
       }
   >(
-    firstColumn && market100 && firstMetric
+    !hasColumnIndexDefaultSort && firstColumn && market100 && firstMetric
       ? {
           columnName: firstColumn,
           columnValue: market100,
@@ -247,10 +283,18 @@ export default function PivotTableChart(props: PivotTableProps) {
         }
       : undefined,
   );
+  const defaultSortResolvedRef = useRef(false);
 
   const defaultSortDispatched = useRef(false);
   useEffect(() => {
-    if (!defaultSortDispatched.current && sliceId && firstColumn && market100 && firstMetric) {
+    if (
+      !hasColumnIndexDefaultSort &&
+      !defaultSortDispatched.current &&
+      sliceId &&
+      firstColumn &&
+      market100 &&
+      firstMetric
+    ) {
       defaultSortDispatched.current = true;
       dispatch(
         setChartSetting({
@@ -270,7 +314,15 @@ export default function PivotTableChart(props: PivotTableProps) {
         }),
       );
     }
-  }, [sliceId, firstColumn, market100, firstMetric, vizType, dispatch]);
+  }, [
+    hasColumnIndexDefaultSort,
+    sliceId,
+    firstColumn,
+    market100,
+    firstMetric,
+    vizType,
+    dispatch,
+  ]);
 
   const customFormatsArray = useMemo(
     () =>
@@ -406,34 +458,24 @@ export default function PivotTableChart(props: PivotTableProps) {
 
     const setData = [...new Set(data)];
 
-    const sortedData = sortPivotData(
+    // Limit by original ranking first, then sort only within that top-N set.
+    const rowGroupKeys = groupbyRowsRaw.map(getColumnLabel);
+    const limitedData = applyFactLimitsToPivotRows(
       setData,
+      factRowLimit,
+      rowGroupKeys,
+    );
+    const sortedData = sortPivotData(
+      limitedData,
       selectedSort?.columnName,
       selectedSort?.metricName,
       selectedSort?.columnValue,
       selectedSort?.sortOrder,
     );
-    // Старая реализация
-    // const resultData = ((selectedSort ? sortedData : data) || []).reduce(
-    //   (acc: Record<string, any>[], record: Record<string, any>) => [
-    //     ...acc,
-    //     ...metricNames.flatMap((name: string) =>
-    //       record[name] !== null
-    //         ? {
-    //             ...record,
-    //             [METRIC_KEY]: name,
-    //             value: record[name],
-    //           }
-    //         : [],
-    //     ),
-    //   ],
-    //   [],
-    // );
-
-    const sourceData = (selectedSort ? sortedData : data) || [];
+    const limitedSourceData = (selectedSort ? sortedData : limitedData) || [];
     const resultData: Record<string, any>[] = [];
 
-    for (const record of sourceData) {
+    for (const record of limitedSourceData) {
       for (const name of metricNames) {
         const value = record[name];
         if (value !== null && value !== undefined) {
@@ -450,7 +492,14 @@ export default function PivotTableChart(props: PivotTableProps) {
     console.log(`[unpivotedData] Time: ${end - start}ms`);
 
     return resultData;
-  }, [unsortedData, metricNames, selectedSort, showItems]);
+  }, [
+    unsortedData,
+    metricNames,
+    selectedSort,
+    showItems,
+    factRowLimit,
+    groupbyRowsRaw,
+  ]);
 
   const groupbyRows = useMemo(
     () => groupbyRowsRaw.map(getColumnLabel),
@@ -814,12 +863,51 @@ export default function PivotTableChart(props: PivotTableProps) {
     ],
   );
 
+  const handleResolveDefaultSort = useCallback(
+    (nextSort: {
+      columnValue: string;
+      columnName: string;
+      sortOrder: 'desc' | 'asc';
+      metricName: string;
+    }) => {
+      if (defaultSortResolvedRef.current) {
+        return;
+      }
+      defaultSortResolvedRef.current = true;
+      setSelectedSort(nextSort);
+      // Сохраняем состояние сортировки в customChartSettings
+      if (sliceId) {
+        dispatch(
+          setChartSetting({
+            sliceId,
+            vizType: vizType || 'custom_pivot_table',
+            settings: {
+              sortColumns: nextSort
+                ? [
+                    {
+                      column: nextSort.metricName,
+                      order: nextSort.sortOrder,
+                      columnName: nextSort.columnName,
+                      columnValue: nextSort.columnValue,
+                    },
+                  ]
+                : [],
+            },
+            immediate: true,
+          }),
+        );
+      }
+    },
+    [sliceId],
+  );
+
   const tableOptions = useMemo(
     () => ({
       clickRowHeaderCallback: toggleFilter,
       clickColumnHeaderCallback: toggleFilter,
       pinFirstRow,
       pinFirstCol,
+      disableLineWrap,
       colTotals,
       colSubTotals,
       rowTotals,
@@ -831,15 +919,16 @@ export default function PivotTableChart(props: PivotTableProps) {
       highlightedHeaderCells: selectedFilters,
       omittedHighlightHeaderGroups: [METRIC_KEY],
       cellColorFormatters: { [METRIC_KEY]: metricColorFormatters },
-      dateFormatters,
+      dateFormatters: starredDateFormatters,
       defaultTooltipFormatter,
     }),
     [
       pinFirstRow,
       pinFirstCol,
+      disableLineWrap,
       colTotals,
       colSubTotals,
-      dateFormatters,
+      starredDateFormatters,
       defaultTooltipFormatter,
       emitCrossFilters,
       metricColorFormatters,
@@ -944,6 +1033,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           rowOrder={rowOrder}
           sorters={sorters}
           selectedSort={selectedSort}
+          onResolveDefaultSort={handleResolveDefaultSort}
           maxValuesMap={maxValuesMap}
           tableOptions={tableOptions}
           subtotalOptions={subtotalOptions}
@@ -959,6 +1049,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           columnIndexConfig={columnIndexConfig}
           textColumnIndexConfig={textColumnIndexConfig}
           sortKeys={sortKeys}
+          rotateHeadersStartIndex={rotateHeadersStartIndex}
         />
       </PivotTableWrapper>
     </Styles>

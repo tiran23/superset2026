@@ -6,25 +6,30 @@ import React, {
   SetStateAction,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { Popconfirm } from 'antd';
 import { DataNode } from 'antd/es/tree';
 import { isEqual } from 'lodash';
 import ProductTitlePane from './ProductTitlePane';
-import { calcSecondColWidth, filterTree } from '../utils';
+import { calcSecondColWidth } from '../utils';
 import { SelectionInfoType } from '../../../types';
 import { selectorModalType } from '../../../../../constants';
 import {
   ProductDictOption,
   ProductOption,
 } from '../../../../../../../features/selectors/types';
+import CustomProductsList from './CustomProductsList';
 import BasicHierarchy from './hierarchy/BasicHierarchy';
 import AdvancedHierarchy from './hierarchy/AdvancedHierarchy';
 import ProductTree from './ProductTree';
-import { LevelOption } from '../../../../../../../reducers/customizeSlice';
+import ShareCustomProductsModal from './ShareCustomProductsModal';
 import { ProductHierarchiesApiType } from '../../../../../FilterBar/types';
+import { ShareTypeValue } from '../../../../SelectorsSet/types';
+import Icons from '../../../../../../../../components/Icons';
+import { Tooltip } from '../../../../../../../../components/Tooltip';
+import { SortPopoverHandle } from './SortPopover';
+import { SortData } from './SortPopover/types';
 
 const Container = styled.div`
   display: flex;
@@ -44,39 +49,46 @@ const ContentHolder = styled.div<{
 
 const TitlesContainer = styled.div`
   width: 100%;
+  min-width: 0;
 `;
 
 const StyledTabTitle = styled.div`
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 600;
-  border-bottom: 1px solid ${({ theme }) => theme.colors.grayscale.light2};
   ${({ theme }) => `
-  color: ${theme.colors.grayscale.dark1};
-  font-size: ${theme.typography.sizes.m}px;
-  padding: ${theme.gridUnit * 3}px;
-`}
+    height: ${theme.gridUnit * 12}px;
+    color: ${theme.colors.grayscale.dark1};
+    border-bottom: 1px solid ${theme.colors.grayscale.light2};
+    font-size: ${theme.typography.sizes.m}px;
+    font-weight: ${theme.typography.weights.bold};
+    padding: ${theme.gridUnit * 3}px;
+  `}
 `;
 
 const StyledBtnTabTitle = styled.button<{
   isActive: boolean;
   onlyAdvancedMode?: boolean;
+  disabled?: boolean;
 }>`
   width: 50%;
   border: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  ${({ theme, isActive, onlyAdvancedMode }) => `
-  cursor: ${onlyAdvancedMode && !isActive ? 'not-allowed' : 'pointer'};
+  ${({ theme, isActive, onlyAdvancedMode, disabled }) => `
+  cursor: ${
+    disabled || (onlyAdvancedMode && !isActive) ? 'not-allowed' : 'pointer'
+  };
+  opacity: ${disabled ? 0.4 : 1};
   color: ${
     isActive ? theme.colors.grayscale.dark1 : theme.colors.grayscale.base
   };
   background-color: ${theme.colors.grayscale.light5};
   &:hover {
     color: ${
-      !isActive && !onlyAdvancedMode
+      !isActive && !onlyAdvancedMode && !disabled
         ? theme.colors.primary.base
         : theme.colors.grayscale.base
     };
@@ -105,6 +117,21 @@ const StyledError = styled.div`
   justify-content: center;
 `;
 
+const StyledShareIconWrapper = styled.div`
+  position: absolute;
+  right: ${({ theme }) => theme.gridUnit * 3}px;
+  display: flex;
+  align-items: center;
+`;
+
+const StyledShareIcon = styled(Icons.Full)`
+  cursor: pointer;
+  color: ${({ theme }) => theme.colors.grayscale.base};
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
 interface ConstructorProps {
   className?: string;
   formatTitle: (value: any, options?: any) => any;
@@ -113,8 +140,6 @@ interface ConstructorProps {
   mode: 'basic' | 'advanced';
   setMode: (nextMode: 'basic' | 'advanced') => void;
   treeData: ProductDictOption[];
-  filteredTreeData: ProductDictOption[];
-  setFilteredTreeData: Dispatch<SetStateAction<ProductDictOption[]>>;
   treeId: number | string;
   setTreeId: Dispatch<SetStateAction<number | string>>;
   currentProductId: string;
@@ -138,14 +163,17 @@ interface ConstructorProps {
     };
   };
   initialCheckedData: ProductOption[];
-  lastNOptions: LevelOption;
   isDefaultSelection: boolean;
   onlyAdvancedMode: boolean;
   isTreeLoading?: boolean;
   setIsTreeLoading: Dispatch<SetStateAction<boolean>>;
   isFilterLoading: boolean;
   setIsFilterLoading: Dispatch<SetStateAction<boolean>>;
-  getItemFilters: (item: string) => Promise<string[]>;
+  getItemFilters: (
+    item: string,
+    search?: string,
+    controller?: AbortController,
+  ) => Promise<string[]>;
   // плавающие характеристики
   availableSoftChars: Record<string, string[]>;
   setAvailableSoftChars: Dispatch<SetStateAction<Record<string, string[]>>>;
@@ -156,6 +184,40 @@ interface ConstructorProps {
     startProductTag?: string,
   ) => boolean;
   selectedDataCount: number;
+  onSortApply: (data: SortData) => void;
+  // Lets the constructor modal reach the sort popover to close it on Esc
+  sortRef?: React.Ref<SortPopoverHandle>;
+  isSorting: boolean;
+  editingDynamicId: string | null;
+  editingDynamicName: string;
+  onStartEditDynamic: (id: string) => void | Promise<void>;
+  onCancelEditDynamic: () => void;
+  onAcceptEditDynamic: () => void;
+  onEditingNameChange: (name: string) => void;
+  // Custom product props
+  canEditCustom: boolean;
+  canCreateCustom: boolean;
+  isCustomMode: boolean;
+  customProductName: string;
+  onCustomProductNameChange: (name: string) => void;
+  onEnterCustomMode: () => void;
+  editingCustomId: string | null;
+  showCustomProducts: boolean;
+  onToggleShowCustomProducts: (show: boolean) => void;
+  myCustomProducts: ProductOption[];
+  commonCustomProducts: ProductOption[];
+  customProductsLoading: boolean;
+  onEnsureCustomProductLoaded: (
+    product: ProductOption,
+  ) => Promise<ProductOption>;
+  onEditCustomProduct: (product: ProductOption) => void;
+  onCopyCustomProduct: (product: ProductOption) => void;
+  onDeleteCustomProduct: (product: ProductOption) => void;
+  onShareCustomProduct: (product: ProductOption, type: ShareTypeValue) => void;
+  onShareCustomProducts: (ids: number[], type: ShareTypeValue) => void;
+  onUnshareCustomProduct: (product: ProductOption) => void;
+  onSharedSaveCustomProduct: (product: ProductOption) => void;
+  isExternalUser: boolean;
 }
 
 export const Constructor = memo(
@@ -164,8 +226,6 @@ export const Constructor = memo(
     modalType,
     quantity,
     treeData,
-    filteredTreeData,
-    setFilteredTreeData,
     treeId,
     setTreeId,
     currentProductId,
@@ -183,7 +243,6 @@ export const Constructor = memo(
     availableHierarchies,
     chosenHierarchy,
     initialCheckedData,
-    lastNOptions,
     isDefaultSelection,
     onlyAdvancedMode,
     mode,
@@ -198,6 +257,37 @@ export const Constructor = memo(
     chosenSoftChars,
     setChosenSoftChars,
     selectedDataCount,
+    onSortApply,
+    sortRef,
+    isSorting,
+    editingDynamicId,
+    editingDynamicName,
+    onStartEditDynamic,
+    onCancelEditDynamic,
+    onAcceptEditDynamic,
+    onEditingNameChange,
+    // Custom product props
+    canEditCustom,
+    canCreateCustom,
+    isCustomMode,
+    customProductName,
+    onCustomProductNameChange,
+    onEnterCustomMode,
+    editingCustomId,
+    showCustomProducts,
+    onToggleShowCustomProducts,
+    myCustomProducts,
+    commonCustomProducts,
+    customProductsLoading,
+    onEnsureCustomProductLoaded,
+    onEditCustomProduct,
+    onCopyCustomProduct,
+    onDeleteCustomProduct,
+    onShareCustomProduct,
+    onShareCustomProducts,
+    onUnshareCustomProduct,
+    onSharedSaveCustomProduct,
+    isExternalUser,
   }: ConstructorProps) => {
     const {
       value: initialTreeId,
@@ -205,59 +295,32 @@ export const Constructor = memo(
       chosenFilters: initialChosenFilters,
     } = chosenHierarchy;
 
-    const hasInitialized = useRef(false);
-
     const [firstColWidth, setFirstColWidth] = useState(33);
+    const [shareModalOpen, setShareModalOpen] = useState(false);
 
-    const [isSelectVisible, setIsSelectVisible] = useState<{
+    const [openedFilters, setOpenedFilters] = useState<{
       [key: string]: boolean;
     }>({});
 
-    useEffect(() => {
-      if (!hasInitialized.current && initialCheckedData.length > 0) {
-        setCheckedData(initialCheckedData);
-        hasInitialized.current = true;
-        const initialProductMode = initialCheckedData[0]?.productMode;
-        const preferredMode =
-          initialProductMode === 'dynamic'
-            ? initialCheckedData[0]?.dynamicData?.itemsMode
-            : initialProductMode;
-        setMode((preferredMode as 'basic' | 'advanced') || 'advanced');
-      }
-    }, [initialCheckedData]);
+    const isEditMode = editingDynamicId !== null;
+    const isModeSwitchDisabled = isEditMode || isCustomMode;
+
+    const showCustomProductsToggle =
+      !onlyAdvancedMode &&
+      !isCustomMode &&
+      editingCustomId === null &&
+      !isEditMode;
 
     useEffect(() => {
-      setTreeId(initialTreeId);
+      // When the chosen hierarchy has no value fall back to the first available
+      const matchedHierarchy =
+        availableHierarchies.find(tree => tree.value === initialTreeId) ||
+        availableHierarchies[0];
+      setTreeId(matchedHierarchy?.value ?? initialTreeId);
       setChosenItems(initialChosenItems);
       setChosenFilters(initialChosenFilters);
-      const initialHierarchy = availableHierarchies.find(
-        tree => tree.value === initialTreeId,
-      );
-      setItemsList(initialHierarchy?.items || []);
+      setItemsList(matchedHierarchy?.items || []);
     }, [initialTreeId, initialChosenItems, initialChosenFilters]);
-
-    useEffect(() => {
-      let availableItems: string[] = [];
-      if (mode === 'basic' && chosenItems.includes('ITEM')) {
-        availableItems = ['ITEM'];
-      } else {
-        availableItems = [...chosenItems];
-      }
-      if (!isTreeLoading) {
-        setFilteredTreeData(
-          mode === 'basic' ? filterTree(treeData, availableItems) : treeData,
-        );
-      }
-    }, [
-      chosenItems,
-      chosenFilters,
-      itemsList,
-      treeId,
-      treeData,
-      lastNOptions,
-      isTreeLoading,
-      mode,
-    ]);
 
     const countInfo = useMemo(
       () => ({
@@ -276,8 +339,8 @@ export const Constructor = memo(
       }
     };
 
-    const toggleIsSelectVisible = (key: string) => {
-      setIsSelectVisible(prevState => {
+    const toggleOpenedFilters = (key: string) => {
+      setOpenedFilters(prevState => {
         const newState = Object.keys(prevState).reduce((acc, curr) => {
           acc[curr] = false;
           return acc;
@@ -290,10 +353,15 @@ export const Constructor = memo(
     };
 
     const handleModeChange = (newMode: typeof mode) => () => {
+      if (isModeSwitchDisabled) return;
       setChosenFilters({});
-      setIsSelectVisible({});
+      setOpenedFilters({});
       setChosenItems([]);
       setCheckedData([]);
+      // Custom products are unavailable in basic mode
+      if (newMode === 'basic' && showCustomProducts) {
+        onToggleShowCustomProducts(false);
+      }
       setMode(newMode);
     };
 
@@ -301,7 +369,7 @@ export const Constructor = memo(
       value: string | number,
       options: DataNode & { items: string[] },
     ) => {
-      setFilteredTreeData([]);
+      setOpenedFilters({});
       setChosenItems([]);
       setTreeId(value);
       setItemsList(options.items);
@@ -309,6 +377,7 @@ export const Constructor = memo(
     };
 
     const handleFilterClear = () => {
+      setOpenedFilters({});
       setChosenFilters({});
       setChosenSoftChars({});
     };
@@ -332,6 +401,7 @@ export const Constructor = memo(
       dragIndex: number,
       targetIndex: number,
     ) => {
+      if (isEditMode) return;
       const newOrderedCheckedData = [...checkedData];
       const removed = newOrderedCheckedData.splice(dragIndex, 1)[0];
       newOrderedCheckedData.splice(targetIndex, 0, removed);
@@ -362,12 +432,16 @@ export const Constructor = memo(
       return { show: true, available, all };
     }, [checkedData]);
 
-    const selectionInfo: SelectionInfoType = {
-      selectedDataCount,
-      maxQuantity,
-    };
+    const selectionInfo: SelectionInfoType = isCustomMode
+      ? { selectedDataCount: checkedData.length, maxQuantity: Infinity }
+      : { selectedDataCount, maxQuantity };
 
     const emptyHierarchyList = availableHierarchies.length === 0;
+
+    const isDefaultCheckedData = useMemo(
+      () => isDefaultSelection && isEqual(checkedData, initialCheckedData),
+      [isDefaultSelection, checkedData, initialCheckedData],
+    );
 
     return (
       <Container>
@@ -401,11 +475,10 @@ export const Constructor = memo(
               </StyledBtnContainer>
             ) : (
               <StyledBtnContainer>
-                {(isDefaultSelection &&
-                  isEqual(checkedData, initialCheckedData)) ||
-                checkedData.length === 0 ? (
+                {isDefaultCheckedData || checkedData.length === 0 ? (
                   <StyledBtnTabTitle
                     isActive={mode === 'basic'}
+                    disabled={isModeSwitchDisabled}
                     onClick={handleModeChange('basic')}
                   >
                     {t('Basic Mode')}
@@ -419,11 +492,11 @@ export const Constructor = memo(
                     cancelText={t('Cancel')}
                     okButtonProps={{ type: 'link' }}
                     cancelButtonProps={{ type: 'link', danger: true }}
-                    disabled={mode === 'basic'}
+                    disabled={mode === 'basic' || isModeSwitchDisabled}
                   >
                     <StyledBtnTabTitle
                       isActive={mode === 'basic'}
-                      // disabled //remove when dev add when stage
+                      disabled={isModeSwitchDisabled}
                     >
                       {t('Basic Mode')}
                     </StyledBtnTabTitle>
@@ -432,6 +505,7 @@ export const Constructor = memo(
                 {isDefaultSelection && checkedData.length === 0 ? (
                   <StyledBtnTabTitle
                     isActive={mode === 'advanced'}
+                    disabled={isModeSwitchDisabled}
                     onClick={handleModeChange('advanced')}
                   >
                     {t('Advanced Mode')}
@@ -445,10 +519,12 @@ export const Constructor = memo(
                     cancelText={t('Cancel')}
                     okButtonProps={{ type: 'link' }}
                     cancelButtonProps={{ type: 'link', danger: true }}
-                    disabled={mode === 'advanced'}
-                    // disabled //remove when dev add when stage
+                    disabled={mode === 'advanced' || isModeSwitchDisabled}
                   >
-                    <StyledBtnTabTitle isActive={mode === 'advanced'}>
+                    <StyledBtnTabTitle
+                      isActive={mode === 'advanced'}
+                      disabled={isModeSwitchDisabled}
+                    >
                       {t('Advanced Mode')}
                     </StyledBtnTabTitle>
                   </Popconfirm>
@@ -471,15 +547,18 @@ export const Constructor = memo(
                 setChosenItems={setChosenItems}
                 chosenFilters={chosenFilters}
                 setChosenFilters={setChosenFilters}
-                isSelectVisible={isSelectVisible}
+                openedFilters={openedFilters}
                 countInfo={countInfo}
                 handleItemsClear={handleItemsClear}
                 handleFilterClear={handleFilterClear}
-                toggleIsSelectVisible={toggleIsSelectVisible}
+                toggleOpenedFilters={toggleOpenedFilters}
                 getItemFilters={getItemFilters}
                 setIsTreeLoading={setIsTreeLoading}
                 isFilterLoading={isFilterLoading}
                 setIsFilterLoading={setIsFilterLoading}
+                showCustomProducts={showCustomProducts}
+                onToggleShowCustomProducts={onToggleShowCustomProducts}
+                showCustomProductsToggle={showCustomProductsToggle}
               />
             ) : (
               <AdvancedHierarchy
@@ -493,11 +572,11 @@ export const Constructor = memo(
                 setChosenItems={setChosenItems}
                 chosenFilters={chosenFilters}
                 setChosenFilters={setChosenFilters}
-                isSelectVisible={isSelectVisible}
+                openedFilters={openedFilters}
                 countInfo={countInfo}
                 handleSelectAllHierarchyChange={handleSelectAllHierarchyChange}
                 handleFilterClear={handleFilterClear}
-                toggleIsSelectVisible={toggleIsSelectVisible}
+                toggleOpenedFilters={toggleOpenedFilters}
                 getItemFilters={getItemFilters}
                 isFilterLoading={isFilterLoading}
                 setIsFilterLoading={setIsFilterLoading}
@@ -506,6 +585,9 @@ export const Constructor = memo(
                 setAvailableSoftChars={setAvailableSoftChars}
                 chosenSoftChars={chosenSoftChars}
                 setChosenSoftChars={setChosenSoftChars}
+                showCustomProducts={showCustomProducts}
+                onToggleShowCustomProducts={onToggleShowCustomProducts}
+                showCustomProductsToggle={showCustomProductsToggle}
               />
             )}
           </ContentHolder>
@@ -520,20 +602,69 @@ export const Constructor = memo(
           }}
         >
           <ContentHolder>
-            <StyledTabTitle>{t('Preview')}</StyledTabTitle>
-            <ProductTree
-              selectionInfo={selectionInfo}
-              mode={mode}
+            <StyledTabTitle>
+              {showCustomProducts && !isCustomMode ? (
+                <>
+                  {t('Custom products')}
+                  {canEditCustom && (
+                    <StyledShareIconWrapper>
+                      <Tooltip title={t('Share custom products')}>
+                        <StyledShareIcon
+                          iconSize="l"
+                          onClick={() => setShareModalOpen(true)}
+                        />
+                      </Tooltip>
+                    </StyledShareIconWrapper>
+                  )}
+                </>
+              ) : (
+                t('Preview')
+              )}
+            </StyledTabTitle>
+            <ShareCustomProductsModal
+              isOpen={shareModalOpen}
+              onClose={() => setShareModalOpen(false)}
+              products={myCustomProducts}
               formatTitle={formatTitle}
-              filteredTreeData={filteredTreeData}
-              setCurrentProductId={setCurrentProductId}
-              checkedData={checkedData}
-              setCheckedData={setCheckedData}
-              chosenItems={chosenItems}
-              searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-              isLoading={isTreeLoading}
+              onEnsureLoaded={onEnsureCustomProductLoaded}
+              onApply={onShareCustomProducts}
+              isExternalUser={isExternalUser}
             />
+            {showCustomProducts && !isCustomMode ? (
+              <CustomProductsList
+                canEditCustom={canEditCustom}
+                myCustomProducts={myCustomProducts}
+                commonCustomProducts={commonCustomProducts}
+                checkedData={checkedData}
+                setCheckedData={setCheckedData}
+                selectionInfo={selectionInfo}
+                formatTitle={formatTitle}
+                loading={customProductsLoading}
+                onEnsureLoaded={onEnsureCustomProductLoaded}
+                onCopy={onCopyCustomProduct}
+                onEdit={onEditCustomProduct}
+                onDelete={onDeleteCustomProduct}
+                onShare={onShareCustomProduct}
+                onUnshare={onUnshareCustomProduct}
+                onSharedSave={onSharedSaveCustomProduct}
+                isExternalUser={isExternalUser}
+              />
+            ) : (
+              <ProductTree
+                selectionInfo={selectionInfo}
+                mode={mode}
+                formatTitle={formatTitle}
+                treeData={treeData}
+                setCurrentProductId={setCurrentProductId}
+                checkedData={checkedData}
+                setCheckedData={setCheckedData}
+                chosenItems={chosenItems}
+                searchQuery={searchQuery}
+                setSearchQuery={setSearchQuery}
+                isLoading={isTreeLoading}
+                isEditMode={isEditMode}
+              />
+            )}
           </ContentHolder>
         </Resizable>
 
@@ -546,9 +677,29 @@ export const Constructor = memo(
             clearAll={() => setCheckedData([])}
             maxQuantity={maxQuantity}
             onRearrange={handleSelectedProductRearrange}
+            onSortApply={onSortApply}
+            sortRef={sortRef}
+            isSorting={isSorting}
             formatTitle={formatTitle}
             selectionInfo={selectionInfo}
             dynamicWarning={dynamicWarning}
+            editingDynamicId={editingDynamicId}
+            editingDynamicName={editingDynamicName}
+            onStartEditDynamic={onStartEditDynamic}
+            onCancelEditDynamic={onCancelEditDynamic}
+            onAcceptEditDynamic={onAcceptEditDynamic}
+            onEditingNameChange={onEditingNameChange}
+            mode={mode}
+            // Custom product props
+            onlyAdvancedMode={onlyAdvancedMode}
+            canEditCustom={canEditCustom}
+            canCreateCustom={canCreateCustom}
+            isCustomMode={isCustomMode}
+            customProductName={customProductName}
+            onCustomProductNameChange={onCustomProductNameChange}
+            onEnterCustomMode={onEnterCustomMode}
+            onStartEditCustom={onEditCustomProduct}
+            onEnsureCustomLoaded={onEnsureCustomProductLoaded}
           />
         </TitlesContainer>
       </Container>

@@ -63,6 +63,12 @@ ENV LANG=C.UTF-8 \
     SUPERSET_PORT=8088 \
     PUPPETEER_SKIP_DOWNLOAD=true
 
+# ВРЕМЕННО: с билд-раннера не открывается pypi.org (обрыв на TLS, фильтрация по SNI),
+# при этом files.pythonhosted.org доступен. Берём индекс с зеркала GitVerse.
+# Откатить, когда сетевики вернут доступ к pypi.org: удалить ARG/ENV ниже.
+ARG PIP_INDEX_URL=https://pypi-mirror.gitverse.ru/simple/
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
+
 COPY CertChain.crt /usr/local/share/ca-certificates/CertChain.crt
 RUN mkdir -p ${PYTHONPATH} superset/static superset-frontend apache_superset.egg-info requirements \
     && useradd --user-group -d ${SUPERSET_HOME} -m --no-log-init --shell /bin/bash superset \

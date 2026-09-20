@@ -23,15 +23,18 @@ import {
   GenericDataType,
   getMetricLabel,
   getNumberFormatter,
+  getStarredFactLabels,
   getTimeFormatter,
   getTimeFormatterForGranularity,
   getXAxisCategoryFormatter,
+  makeFactStarDecorator,
   NumberFormats,
   QueryMode,
   smartDateFormatter,
   t,
   TimeFormats,
   TimeFormatter,
+  getFactLimit,
 } from '@superset-ui/core';
 import {
   ColorFormatters,
@@ -95,11 +98,24 @@ const processColumns = function processColumns(
       metrics: metrics_,
       percent_metrics: percentMetrics_,
       column_config: columnConfig = {},
+      show_product_attribute_columns: showProductAttributeColumns = false,
+      additional_product_levels: additionalProductLevels = [],
     },
     queriesData,
   } = props;
+  const additionalProductLevelSet = new Set<string>(
+    showProductAttributeColumns ? additionalProductLevels : [],
+  );
   const granularity = extractTimegrain(props.rawFormData);
   const { data: records, colnames, coltypes } = queriesData[0] || {};
+  // Звёздочку ставим только в заголовках колонок: значения ячеек размерностей
+  // идут через тот же getXAxisCategoryFormatter, их помечать нельзя
+  const factStar = makeFactStarDecorator(
+    getStarredFactLabels(
+      (queriesData[0] as any)?.estimatedFacts,
+      props.rawFormData?.customizeOptions?.externalCodes,
+    ),
+  );
   // convert `metrics` and `percentMetrics` to the key names in `data.records`
   const metrics = (metrics_ ?? []).map(getMetricLabel);
   const rawPercentMetrics = (percentMetrics_ ?? []).map(getMetricLabel);
@@ -173,16 +189,24 @@ const processColumns = function processColumns(
           : getNumberFormatter(numberFormat);
       }
 
+      const isAdditionalProductColumn = additionalProductLevelSet.has(key);
+
       return {
         key,
-        label: getXAxisCategoryFormatter(true, chartLevel)
-          ? getXAxisCategoryFormatter(true, chartLevel)?.(label)
-          : label,
+        label: factStar(
+          isAdditionalProductColumn
+            ? label
+            : getXAxisCategoryFormatter(true, chartLevel)
+              ? getXAxisCategoryFormatter(true, chartLevel)?.(label)
+              : label,
+        ),
         dataType,
         isNumeric: dataType === GenericDataType.Numeric,
         isMetric,
         isPercentMetric,
-        formatter: formatter || getXAxisCategoryFormatter(true, chartLevel),
+        formatter: isAdditionalProductColumn
+          ? getXAxisCategoryFormatter(true, { type: 'short' })
+          : formatter || getXAxisCategoryFormatter(true, chartLevel),
         config,
       };
     });
@@ -265,12 +289,15 @@ const transformProps = (
     allow_rearrange_columns: allowRearrangeColumns,
     pin_first_row: pinFirstRow,
     pin_first_col: pinFirstCol,
+    disable_line_wrap: disableLineWrap,
     groupby = [],
     all_columns: allColumns = [],
     colsToDrop = [],
     column_index_config: columnIndexConfig = [],
     table_value_format: tableValueFormat,
     table_tooltip_value_format: tableTooltipValueFormat,
+    show_product_attribute_columns: showProductAttributeColumns = false,
+    additional_product_levels: additionalProductLevels = [],
   } = formData;
 
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {
@@ -303,7 +330,7 @@ const transformProps = (
   const columnColorFormatters =
     getColorFormatters(conditionalFormatting, data) ?? defaultColorFormatters;
   if (sortDesc) {
-    data = data.reverse();
+    data = [...data].reverse();
   }
 
   // При подмене фактов, неправиль высчитывается тип колонки для фактов, поэтому ручками меняем тип колонки на числовой (для корректной сортировки)
@@ -332,6 +359,8 @@ const transformProps = (
     //   : columns,
     columns,
     columnIndexConfig,
+    showProductAttributeColumns,
+    additionalProductLevels,
     serverPagination,
     metrics,
     percentMetrics,
@@ -356,11 +385,13 @@ const transformProps = (
     allowRearrangeColumns,
     pinFirstRow,
     pinFirstCol,
+    disableLineWrap,
     onContextMenu,
     tableValueFormatter: getNumberFormatter(tableValueFormat || ''),
     tableTooltipFormatter: getTooltipFormatter(tableTooltipValueFormat),
     sliceId: formData.slice_id,
     vizType: formData.viz_type,
+    factRowLimit: getFactLimit(formData),
   };
 };
 

@@ -98,6 +98,13 @@ from superset.constants import (
     PROD_LEVEL_RAW_COLUMN,
     PROD_ORDER_RAW_COLUMN,
     PRODUCT_HIERARCHIES_RAW_TO_ALIAS,
+    PRODUCT_ORDER_SELECTOR_COLUMNS,
+    PRODUCT_ORDER_HIERARCHIES_COLUMNS,
+    PRODUCT_ORDER_TABLE_NAME,
+    MARKET_ORDER_SELECTOR_COLUMNS,
+    MARKET_ORDER_TABLE_NAME,
+    PERIOD_ORDER_TABLE_NAME,
+    PERIOD_ORDER_SELECTOR_COLUMNS,
 )
 from superset.korus_plugin.korus_helper import KorusHelper
 from superset.utils.core import apply_max_row_limit, DatasourceType
@@ -1513,34 +1520,55 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     def generate_period_selector(
         self,
-        column_names: list[str],
-        limit: int = None,
-        denormalize_columns: bool = False,
         rls_restriction: dict = None,
+        period_df: pd.DataFrame = None,
     ) -> utils.Selector:
         """
-        Generate a selector based on periods from a specified column.
-
-        :param period_column: The name of the column containing period values.
-        :param column_names: List of column names to fetch.
-        :param rls_restriction: Dictionary containing rls_restriction.
-        :return: A Selector object.
+        Generate a selector based on periods.
+        Direct SQLAlchemy select from physical table period_order.
         """
-        # ограничение доступа к данным селекторов по order_id при наличии rls_restriction
-        rls_column = None
-        rls_value = None
-        if rls_restriction and isinstance(rls_restriction, dict):
-            rls_column = rls_restriction.get("column")
-            rls_value = rls_restriction.get("value")
+        if period_df is not None:
+            df = period_df
+        else:
+            # ограничение доступа к данным селекторов по order_id при наличии rls_restriction
+            rls_column = None
+            rls_value = None
+            if rls_restriction and isinstance(rls_restriction, dict):
+                rls_column = rls_restriction.get("column")
+                rls_value = rls_restriction.get("value")
 
-        filters = {rls_column: rls_value} if (rls_column and rls_value) else None
+            period_order_tbl = sa.table(PERIOD_ORDER_TABLE_NAME)
+            period_order_tbl.schema = self.schema
 
-        df = self.data_for_columns_upper(
-            column_names=column_names,
-            filters=filters,
-            limit=limit,
-            denormalize_columns=denormalize_columns,
-        )
+            res_columns = [
+                sa.column(col).label(col.upper()) for col in PERIOD_ORDER_SELECTOR_COLUMNS
+            ]
+
+            if rls_column and rls_value:
+                filter_col = sa.column(rls_column)
+                if isinstance(rls_value, (list, tuple, set)):
+                    rls_filter = filter_col.in_(rls_value)
+                else:
+                    rls_filter = filter_col == rls_value
+            else:
+                rls_filter = sa.true()
+
+            qry = (
+                sa.select(*res_columns)
+                .select_from(period_order_tbl)
+                .where(rls_filter)
+            )
+
+            with self.database.get_sqla_engine_with_context() as engine:
+                logger.info("generate_period_selector: %s", qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+                with engine.connect() as conn:
+                    res = conn.execute(qry)
+                    df = pd.DataFrame(
+                        res.fetchall(),
+                        columns=[col.upper() for col in PERIOD_ORDER_SELECTOR_COLUMNS],
+                    )
+
+            df = df.replace({np.nan: None})
 
         if df is None or df.empty:
             logger.warning(
@@ -1569,11 +1597,37 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             period_type=period_type
         )
 
-        selected_period = "last_52_week" if period_type == "W" else "last_12_month"
-
         # sort periods by date in ascending order
         df["parsed_date"] = df[PERIOD_COLUMN_NAME.upper()].apply(self.parse_timestamp)
         df = df.sort_values(by="parsed_date")
+
+        default_period = "last_52_week" if period_type == "W" else "last_12_month"
+        fallback_period = "last_week" if period_type == "W" else "last_month"
+
+        # проверяем доступность дефолтного периода в options
+        is_default_available = False
+        for period_option in options:
+            if period_option["value"] == default_period and period_option["available"]:
+                is_default_available = True
+                break
+
+        # если дефолтный период доступен — проверяем, есть ли для него хотя бы один период сравнения
+        is_comparison_available = False
+        if is_default_available:
+            parsed_dates = df["parsed_date"].dropna()
+            available_comparison_periods = self._build_available_comparison_periods(
+                df=df,
+                latest_period=parsed_dates.max(),
+                earliest_period=parsed_dates.min(),
+                period_type=period_type,
+            )
+            for comparison_period in available_comparison_periods:
+                if comparison_period["period"] == default_period:
+                    # проверяем только PREVIOUS [1], так как он ближе и нужен хотя бы один из 2х периодов сравнения
+                    is_comparison_available = comparison_period["comparisons"][1]["available"]
+                    break
+
+        selected_period = default_period if (is_default_available and is_comparison_available) else fallback_period
 
         periods = df[PERIOD_COLUMN_NAME.upper()].dropna().unique().tolist()
 
@@ -1589,6 +1643,51 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             custom_periods=converted_periods,
             rls_restriction=rls_restriction # на время, чтобы понимать, какой одер принимается из сессии
         )
+
+    def _fetch_from_physical_table(
+        self,
+        table_name: str,
+        column_names: list[str],
+        filters: dict = None,
+        order_by: str = None,
+        order_ascending: bool = True,
+        schema: str = None,
+    ) -> pd.DataFrame:
+        """Прямой select из физической таблицы ClickHouse, без метаданных датасета."""
+        tbl = sa.table(table_name)
+        tbl.schema = schema if schema else self.schema
+
+        res_columns = [sa.column(col.lower()).label(col.upper()) for col in column_names]
+
+        qry = sa.select(*res_columns).select_from(tbl)
+
+        if filters:
+            for col, val in filters.items():
+                filter_col = sa.column(col.lower())
+                if isinstance(val, (list, tuple, set)):
+                    qry = qry.where(filter_col.in_(val))
+                else:
+                    qry = qry.where(filter_col == val)
+
+        if order_by:
+            order_col = sa.column(order_by.lower())
+            qry = qry.order_by(order_col.asc() if order_ascending else order_col.desc())
+
+        with self.database.get_sqla_engine_with_context() as engine:
+            logger.info(
+                "_fetch_from_physical_table[%s]: %s",
+                table_name,
+                qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}),
+            )
+            with engine.connect() as conn:
+                res = conn.execute(qry)
+                df = pd.DataFrame(
+                    res.fetchall(),
+                    columns=[col.upper() for col in column_names],
+                )
+
+        df = df.replace({np.nan: None})
+        return df
 
     def data_for_columns_upper(
         self,
@@ -1698,35 +1797,54 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     def generate_comparison_period_selector(
         self,
-        column_names: list[str],
-        limit: int = None,
-        denormalize_columns: bool = False,
         rls_restriction: dict = None,
+        period_df: pd.DataFrame = None,
     ) -> utils.Selector:
         """
-        Generate a selector based on market data from specified columns.
-
-        :param column_names: List of column names to fetch.
-        :param limit: Maximum number of rows to fetch.
-        :param denormalize_columns: Whether to denormalize column names.
-        :param rls_restriction: Dictionary containing rls_restriction.
-        :return: A Selector object.
+        Generate a selector based on market data.
+        Direct SQLAlchemy select from physical table period_order.
         """
-        
-        rls_column = None
-        rls_value = None
-        if rls_restriction and isinstance(rls_restriction, dict):
-            rls_column = rls_restriction.get("column")
-            rls_value = rls_restriction.get("value")
+        if period_df is not None:
+            df = period_df
+        else:
+            rls_column = None
+            rls_value = None
+            if rls_restriction and isinstance(rls_restriction, dict):
+                rls_column = rls_restriction.get("column")
+                rls_value = rls_restriction.get("value")
 
-        filters = {rls_column: rls_value} if (rls_column and rls_value) else None
+            period_order_tbl = sa.table(PERIOD_ORDER_TABLE_NAME)
+            period_order_tbl.schema = self.schema
 
-        df = self.data_for_columns_upper(
-            column_names=column_names,
-            filters=filters,
-            limit=limit,
-            denormalize_columns=denormalize_columns
-        )
+            res_columns = [
+                sa.column(col).label(col.upper()) for col in PERIOD_ORDER_SELECTOR_COLUMNS
+            ]
+
+            if rls_column and rls_value:
+                filter_col = sa.column(rls_column)
+                if isinstance(rls_value, (list, tuple, set)):
+                    rls_filter = filter_col.in_(rls_value)
+                else:
+                    rls_filter = filter_col == rls_value
+            else:
+                rls_filter = sa.true()
+
+            qry = (
+                sa.select(*res_columns)
+                .select_from(period_order_tbl)
+                .where(rls_filter)
+            )
+
+            with self.database.get_sqla_engine_with_context() as engine:
+                logger.info("generate_comparison_perios_selector: %s", qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+                with engine.connect() as conn:
+                    res = conn.execute(qry)
+                    df = pd.DataFrame(
+                        res.fetchall(),
+                        columns=[col.upper() for col in PERIOD_ORDER_SELECTOR_COLUMNS],
+                    )
+
+            df = df.replace({np.nan: None})
 
         if df is None or df.empty:
             logger.warning(
@@ -1747,6 +1865,44 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         except (IndexError, KeyError, TypeError) as e:
             raise ValueError(f"Unable to determine period type from column {PER_TAG_COLUMN}: {e}")
 
+        # if period_type == "W":
+        #     ANALOGOUS_PERIOD = ANALOGOUS_PERIOD_WEEKS
+        #     COMPARISON_PERIOD_DEFINITIONS = COMPARISON_PERIOD_DEFINITIONS_W
+        #     time_unit = "weeks"
+        # else:
+        #     ANALOGOUS_PERIOD = ANALOGOUS_PERIOD_MONTHS
+        #     COMPARISON_PERIOD_DEFINITIONS = COMPARISON_PERIOD_DEFINITIONS_M
+        #     time_unit = "months"
+
+        # список дат в формате: [Timestamp('2023-10-01 00:00:00'), Timestamp('2023-11-01 00:00:00')...]
+        periods = sorted(set(filter(None, map(self.parse_timestamp, df[PERIOD_COLUMN_NAME.upper()].to_list()))))
+
+        # минимальная и максимальная даты в списке
+        earliest_period = min(periods)
+        latest_period = max(periods)
+
+        available_comparison_period = self._build_available_comparison_periods(
+            df=df,
+            latest_period=latest_period,
+            earliest_period=earliest_period,
+            period_type=period_type,
+        )
+
+        return utils.Selector(
+            type_selector="Comparison_period",
+            label_selector="Период Сравнения",
+            selected_comparison_period = "analogous_period_last_year",
+            available_comparison_period=available_comparison_period,
+        )
+
+    def _build_available_comparison_periods(
+        self,
+        df: pd.DataFrame,
+        latest_period: datetime,
+        earliest_period: datetime,
+        period_type: str,
+    ) -> list[dict]:
+
         if period_type == "W":
             ANALOGOUS_PERIOD = ANALOGOUS_PERIOD_WEEKS
             COMPARISON_PERIOD_DEFINITIONS = COMPARISON_PERIOD_DEFINITIONS_W
@@ -1755,13 +1911,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             ANALOGOUS_PERIOD = ANALOGOUS_PERIOD_MONTHS
             COMPARISON_PERIOD_DEFINITIONS = COMPARISON_PERIOD_DEFINITIONS_M
             time_unit = "months"
-
-        # список дат в формате: [Timestamp('2023-10-01 00:00:00'), Timestamp('2023-11-01 00:00:00')...]
-        periods = sorted(set(filter(None, map(self.parse_timestamp, df[PERIOD_COLUMN_NAME.upper()].to_list()))))
-
-        # минимальная и максимальная даты в списке
-        earliest_period = min(periods)
-        latest_period = max(periods)
 
         # словарь с датами для проверки
         date_checks = {}
@@ -1787,7 +1936,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     year_periods = df[
                         df[PERIOD_COLUMN_NAME.upper()].str.startswith(f'W {year}')
                     ][PERIOD_COLUMN_NAME.upper()].tolist()
-                    
+
                     if year_periods:
                         try:
                             # Находим период с минимальным номером недели
@@ -1804,7 +1953,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     else:
                         # Если нет периодов текущего года, используем 1 января
                         ytd_start = datetime(year, 1, 1)
-                    
+
                     time_passed = (latest_period - ytd_start).days // 7 # сколько недель прошло в текущем году
                     kwargs_previous = {"weeks": time_passed + 1} # начало предыдущего периода
                     kwargs_analogous = {"weeks": ANALOGOUS_PERIOD} # начало аналогичного периода
@@ -1825,8 +1974,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     'analogous': ytd_start - relativedelta(**kwargs_analogous) # начало аналогичного периода
                 }
 
-
-        avaliable_comparison_period = []
+        available_comparison_period = []
         for key, offset in COMPARISON_PERIOD_DEFINITIONS.items():
             if key != "YTD":
                 dates = date_checks[offset]
@@ -1840,7 +1988,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             # если "Период" больше или равен минимальной дате, то добавляем в список
             if dates['base'] >= earliest_period:
-                avaliable_comparison_period.append({
+                available_comparison_period.append({
                     "period": key,
                     "comparisons": [
                         {
@@ -1854,29 +2002,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     ]
                 })
 
-        return utils.Selector(
-            type_selector="Comparison_period",
-            label_selector="Период Сравнения",
-            selected_comparison_period = "analogous_period_last_year",
-            available_comparison_period=avaliable_comparison_period
-        )
+        return available_comparison_period
 
     def generate_market_selector(
         self,
-        column_names: list[str],
-        limit: int = None,
-        denormalize_columns: bool = False,
         rls_restriction: dict = None,
         requested_selectors: list[str] = None,
     ) -> utils.Selector:
         """
-        Generate a data for two market selectors based on market data from specified columns.
-
-        :param column_names: List of column names to fetch.
-        :param limit: Maximum number of rows to fetch.
-        :param denormalize_columns: Whether to denormalize column names.
-        :param rls_restriction: Dictionary containing rls_restriction.
-        :return: A Selector object.
+        Generate a data for two market selectors based on market data.
+        Direct SQLAlchemy select from physical table market_order.
         """
 
         # Получаем данные для заданных колонок, сортируем по display_order в SQL
@@ -1886,17 +2021,40 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             rls_column = rls_restriction.get("column")
             rls_value = rls_restriction.get("value")
 
-        filters = {rls_column: rls_value} if (rls_column and rls_value) else None
+        # Прямая ссылка на физическую таблицу
+        market_order_tbl = sa.table(MARKET_ORDER_TABLE_NAME)
+        market_order_tbl.schema = self.schema
 
-        # Загружаем данные с сортировкой в SQL
-        df_market = self.data_for_columns_upper(
-            column_names=column_names,
-            filters=filters,
-            limit=None,  # Не ограничиваем здесь, так как нужны все данные для фильтрации и дедупликации
-            denormalize_columns=denormalize_columns,
-            order_by=MKT_DISPLAY_ORDER_COLUMN,
-            order_ascending=True,
+        res_columns = [
+            sa.column(col).label(col.upper()) for col in MARKET_ORDER_SELECTOR_COLUMNS
+        ]
+
+        if rls_column and rls_value:
+            filter_col = sa.column(rls_column)
+            if isinstance(rls_value, (list, tuple, set)):
+                rls_filter = filter_col.in_(rls_value)
+            else:
+                rls_filter = filter_col == rls_value
+        else:
+            rls_filter = sa.true()
+
+        qry = (
+            sa.select(*res_columns)
+            .select_from(market_order_tbl)
+            .where(rls_filter)
+            .order_by(sa.asc(sa.column("mkt_display_order")))
         )
+
+        with self.database.get_sqla_engine_with_context() as engine:
+            logger.info("generate_market_selector: %s", qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+            with engine.connect() as conn:
+                res = conn.execute(qry)
+                df_market = pd.DataFrame(
+                    res.fetchall(),
+                    columns=[col.upper() for col in MARKET_ORDER_SELECTOR_COLUMNS],
+                )
+
+        df_market = df_market.replace({np.nan: None})
 
         df_market_filtered = df_market
 
@@ -1987,71 +2145,57 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if rls_restriction and isinstance(rls_restriction, dict):
             rls_value = rls_restriction.get("value")
 
-        schema = self.schema
-
         # Прямые ссылки на физические таблицы — без виртуального датасета и его JOIN
-        product_tbl = sa.table(PRODUCT_TABLE_NAME)
-        product_tbl.schema = schema
-        order_tbl = sa.table(ORDER_TABLE_NAME)
-        order_tbl.schema = schema
+        product_order_tbl = sa.table(PRODUCT_ORDER_TABLE_NAME)
+        product_order_tbl.schema = self.schema
 
-        # SELECT с алиасами, совместимыми с PRODUCT_SELECTOR_COLUMNS и остальным кодом
+        # SELECT с алиасами, совместимыми с PRODUCT_ORDER_SELECTOR_COLUMNS и остальным кодом
         res_columns = [
-            sa.column(raw).label(alias)
-            for raw, alias in PRODUCT_COLUMNS_RAW_TO_ALIAS.items()
+            sa.column(col).label("prod_hier_level") if col == "hier_num" else sa.column(col)
+            for col in PRODUCT_ORDER_SELECTOR_COLUMNS
         ]
 
         # Подзапрос: iddb из orders по order_id — возвращает маленький список
         if rls_value is not None:
-            iddb_values = rls_value if isinstance(rls_value, (list, tuple, set)) else [rls_value]
-            iddb_subq = (
-                sa.select(sa.literal_column("CAST(iddb AS UInt64)").label("iddb"))
-                .select_from(order_tbl)
-                .where(sa.column("ord_id").in_(iddb_values))
-            )
-            iddb_filter = sa.column("iddb").in_(iddb_subq)
+            order_id_values = rls_value if isinstance(rls_value, (list, tuple, set)) else [rls_value]
+            order_id_filter = sa.column("order_id").in_(order_id_values)
         else:
-            iddb_filter = sa.true()
+            order_id_filter = sa.true()
 
         # Добавляем столбец _source для идентификации источника запроса
         res_columns_q1 = res_columns + [sa.literal(1).label("_source")]
         res_columns_q2 = res_columns + [sa.literal(2).label("_source")]
-        
+
         # Создаем оптимизированный запрос с UNION для получения всех нужных данных за один раз
         # Запрос 1: первые 3 строки по display_order (для 100% Продукт и fallback)
         qry1 = (
             sa.select(*res_columns_q1)
-            .select_from(product_tbl)
-            .where(iddb_filter)
-            .order_by(sa.asc(sa.column(PROD_ORDER_RAW_COLUMN)))
+            .select_from(product_order_tbl)
+            .where(order_id_filter)
+            .order_by(sa.asc(sa.column(PROD_DISPLAY_ORDER_COLUMN.lower())))
             .limit(3)
         )
 
         # Запрос 2: продукты 2-го уровня первой иерархии (для селектора Продукт)
         qry2 = (
             sa.select(*res_columns_q2)
-            .select_from(product_tbl)
-            .where(iddb_filter)
-            .where(sa.column(PROD_LEVEL_RAW_COLUMN) == 2)   
-            .where(sa.column(HIER_NUM_COLUMN.lower()) == 1) 
-            .order_by(sa.asc(sa.column(PROD_ORDER_RAW_COLUMN)))
+            .select_from(product_order_tbl)
+            .where(order_id_filter)
+            .where(sa.column(PROD_LEVEL_COLUMN.lower()) == 2)
+            .where(sa.column(HIER_NUM_COLUMN.lower()) == 1)
+            .order_by(sa.asc(sa.column(PROD_DISPLAY_ORDER_COLUMN.lower())))
             .limit(2)
         )
 
         # Объединяем запросы через UNION ALL
         combined_qry = sa.union_all(qry1, qry2)
-        
+
         result = []
         with self.database.get_sqla_engine_with_context() as engine:
             #logger.info("combined_qry: %s", combined_qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
             with engine.connect() as conn:
                 res = conn.execute(combined_qry)
                 result = [dict(row) for row in res]
-
-        # переименовываем колонку HIER_NUM в PROD_HIER_LEVEL
-        for row_dict in result:
-            if HIER_NUM_COLUMN.lower() in row_dict:
-                row_dict[PROD_HIER_LEVEL_COLUMN.lower()] = row_dict.pop(HIER_NUM_COLUMN.lower())
 
         # Определяем, какие селекторы запрашиваются
         has_product = requested_selectors and "Product" in requested_selectors
@@ -2166,40 +2310,30 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if rls_restriction and isinstance(rls_restriction, dict):
             rls_value = rls_restriction.get("value")
 
-        product_tbl = sa.table(PRODUCT_TABLE_NAME)
-        product_tbl.schema = self.schema
-        order_tbl = sa.table(ORDER_TABLE_NAME)
-        order_tbl.schema = self.schema
+        product_order_tbl = sa.table(PRODUCT_ORDER_TABLE_NAME)
+        product_order_tbl.schema = self.schema
 
         # iddb фильтр через subquery — то же что в generate_product_selector
         if rls_value is not None:
-            iddb_values = rls_value if isinstance(rls_value, (list, tuple, set)) else [rls_value]
-            iddb_subq = (
-                sa.select(sa.literal_column("CAST(iddb AS UInt64)").label("iddb"))
-                .select_from(order_tbl)
-                .where(sa.column("ord_id").in_(iddb_values))
-            )
-            iddb_filter = sa.column("iddb").in_(iddb_subq)
+            order_id_values = rls_value if isinstance(rls_value, (list, tuple, set)) else [rls_value]
+            order_id_filter = sa.column("order_id").in_(order_id_values)
         else:
-            iddb_filter = sa.true()
+            order_id_filter = sa.true()
 
-        base_columns = [
-            sa.column(raw).label(alias)
-            for raw, alias in PRODUCT_HIERARCHIES_RAW_TO_ALIAS.items()
-        ]
+        base_columns = [sa.column(col) for col in PRODUCT_ORDER_HIERARCHIES_COLUMNS]
 
         base_columns.extend([
-            sa.case([(sa.column(PROD_LEVEL_RAW_COLUMN) == 1, sa.column("fulldesc"))],
-                    else_=sa.column("hier_level_name")).label(PROD_LEVEL_NAME_MOD),
-            sa.case([(sa.column(PROD_LEVEL_RAW_COLUMN) == 1, sa.column("fulldesc"))],
+            sa.case([(sa.column(PROD_LEVEL_COLUMN.lower()) == 1, sa.column(PROD_NAME_COLUMN.lower()))],
+                    else_=sa.column(PROD_LEVEL_NAME_COLUMN.lower())).label(PROD_LEVEL_NAME_MOD),
+            sa.case([(sa.column(PROD_LEVEL_COLUMN.lower()) == 1, sa.column(PROD_NAME_COLUMN.lower()))],
                     else_=sa.null()).label(PROD_NAME_MOD),
         ])
 
         # Формируем основу SQLAlchemy запроса
         base_qry = (
             sa.select(*base_columns)
-            .select_from(product_tbl)
-            .where(iddb_filter)
+            .select_from(product_order_tbl)
+            .where(order_id_filter)
         )
 
         # создаем CTE
@@ -2260,6 +2394,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 items_cte,
                 labels_cte.c[HIER_NUM_COLUMN.lower()] == items_cte.c[HIER_NUM_COLUMN.lower()]
             )
+            .order_by(sa.asc(labels_cte.c[HIER_NUM_COLUMN.lower()]))
         )
 
         # выполняем запрос
@@ -2270,6 +2405,115 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 product_hierarchies = [dict(row) for row in res]
 
         return product_hierarchies
+
+    def get_product_attributes(
+        self,
+        products: list[dict],
+        levels: list[str],
+        rls_restriction: dict = None,
+    ) -> list[dict]:
+        """
+        Для каждого продукта (prod_tag, hier_num) возвращает значения его предков
+        на запрошенных уровнях иерархии, поднимаясь по parent_tag вверх.
+
+        products: [{"prod_tag": "T1", "hier_num": 1}, ...]
+        levels:   ["BRAND", "MANUFACTURER"]
+        returns:  [{"fulldesc": "...", "BRAND": "...", "MANUFACTURER": None}, ...]
+        """
+        if not products or not levels:
+            return []
+
+        # имена уровней в SQL не попадают (сравниваются в памяти с hier_level_name),
+        # поэтому достаточно санитарной проверки, что это непустые строки разумной длины
+        for lvl in levels:
+            if not isinstance(lvl, str) or not lvl.strip() or len(lvl) > 200:
+                raise ValueError(f"Недопустимое имя уровня: {lvl!r}")
+
+        schema = self.schema
+        tbl = f"`{schema}`.`{PRODUCT_TABLE_NAME}`" if schema else f"`{PRODUCT_TABLE_NAME}`"
+        order_tbl_ref = f"`{schema}`.`{ORDER_TABLE_NAME}`" if schema else f"`{ORDER_TABLE_NAME}`"
+
+        # фильтр по заказу (RLS)
+        rls_value = None
+        if rls_restriction and isinstance(rls_restriction, dict):
+            rls_value = rls_restriction.get("value")
+
+        if rls_value is not None:
+            iddb_values = rls_value if isinstance(rls_value, (list, tuple, set)) else [rls_value]
+            iddb_list = ", ".join(str(int(v)) for v in iddb_values)
+            rls_where = (
+                f"p0.iddb IN (SELECT CAST(iddb AS UInt64) FROM {order_tbl_ref} "
+                f"WHERE ord_id IN ({iddb_list}))"
+            )
+        else:
+            rls_where = "1=1"
+
+        # выбранные продукты как пары (hier_num, tag), без дублей
+        selected = []
+        seen_selected = set()
+        for p in products:
+            if p.get("prod_tag") is None or p.get("hier_num") is None:
+                continue
+            key = (int(p["hier_num"]), str(p["prod_tag"]))
+            if key not in seen_selected:
+                seen_selected.add(key)
+                selected.append(key)
+        if not selected:
+            return []
+
+        # Грузим дерево одним плоским SELECT-ом и поднимаемся по parent_tag уже в памяти,
+        # вместо 8 hash-join в CH (как в korus_utils_no_joins). Минус тянем все узлы
+        # нужных hier_num. Если упрёмся в память то можно не грузить всё дерево, а тянуть
+        # только выбранные продукты и их предков батчами вверх (ценой нескольких запросов).
+        hier_nums = sorted({hn for hn, _ in selected})
+        hier_in = ", ".join(str(h) for h in hier_nums)
+        load_sql = (
+            f"SELECT p0.tag AS tag, p0.parent_tag AS parent_tag, p0.hier_num AS hier_num, "
+            f"p0.hier_level_name AS hier_level_name, p0.fulldesc AS fulldesc\n"
+            f"FROM {tbl} AS p0\n"
+            f"WHERE {rls_where} AND p0.hier_num IN ({hier_in})"
+        )
+
+        # node[(hier_num, tag)] = (parent_tag, hier_level_name, fulldesc)
+        nodes = {}
+        with self.database.get_sqla_engine_with_context() as engine:
+            with engine.connect() as conn:
+                for row in conn.execute(sa.text(load_sql)):
+                    r = dict(row)
+                    key = (int(r["hier_num"]), str(r["tag"]))
+                    if key not in nodes:
+                        nodes[key] = (
+                            str(r["parent_tag"] or ""),
+                            r["hier_level_name"],
+                            r["fulldesc"],
+                        )
+
+        level_set = set(levels)
+        result = []
+        for hier_num, prod_tag in selected:
+            start = nodes.get((hier_num, prod_tag))
+            if start is None:
+                continue
+            row = {"prod_tag": prod_tag, "fulldesc": start[2], "hier_num": hier_num}
+            for lvl in levels:
+                row[lvl] = None
+            # подъём от самого узла вверх; на каждый уровень берём ближайшее совпадение
+            cur_key = (hier_num, prod_tag)
+            visited = set()
+            while cur_key is not None and cur_key not in visited:
+                visited.add(cur_key)
+                node = nodes.get(cur_key)
+                if node is None:
+                    break
+                parent_tag, level_name, fulldesc = node
+                if level_name in level_set and row[level_name] is None:
+                    row[level_name] = fulldesc
+                if not parent_tag:
+                    break
+                cur_key = (hier_num, parent_tag)
+            result.append(row)
+
+        return result
 
     def generate_raiting_product_debug(
         self,
@@ -2894,8 +3138,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             with self.database.get_sqla_engine_with_context() as engine:
                 compile_opts = {'literal_binds': True}
-                logger.info(f"product_tags_query: {product_tags_query.compile(engine, compile_kwargs=compile_opts)}")
-                logger.info(f"--------------------------------")
+                # logger.info(f"product_tags_query: {product_tags_query.compile(engine, compile_kwargs=compile_opts)}")
+                # logger.info(f"--------------------------------")
 
             # Use product_tags_query to filter the available products
             product_tags_subquery = product_tags_query.subquery('product_tags')
@@ -2930,75 +3174,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             formatted_sql = sqlparse.format(str(sql), reindent=True)
 
         return formatted_sql
-
-
-    def generate_product_raiting(
-        self,
-        column_names: list[str],
-        prod_level_names: list[str],
-        limit: int = None,
-        denormalize_columns: bool = False,
-        rls_restriction: dict = None,
-    ) -> utils.Selector:
-        """
-        Generate two selectors based on product data from specified columns.
-
-        :param column_names: List of column names to fetch.
-        :param limit: Maximum number of rows to fetch.
-        :param denormalize_columns: Whether to denormalize column names.
-        :param rls_restriction: Dictionary containing rls_restriction.
-        :return: A Selector object.
-        """
-        # Получаем данные для заданных колонок
-        df_product = self.data_for_columns_upper(
-            column_names=column_names,
-            limit=limit,
-            denormalize_columns=denormalize_columns,
-        )
-
-        df_product_filtered = df_product
-
-        if rls_restriction and isinstance(rls_restriction, dict):
-            try:
-                rls_column = rls_restriction.get("column")
-                rls_value = rls_restriction.get("value")
-
-                if rls_column and rls_value:
-                    # есть ли колонка order_id в датасете
-                    if rls_column.upper() not in df_product.columns:
-                        raise ValueError(f"Column {rls_column.upper()} not found in dataset for Product selector")
-
-                    # есть ли значения order_id в списке ордеров датасета
-                    valid_values = set(df_product[rls_column.upper()].values)
-                    if rls_value not in valid_values:
-                        raise ValueError(f"Value '{rls_value}' not found in column {rls_column.upper()} of a Product dataset. Valid values are: {valid_values}")
-
-                    # Фильтруем данные по order_id
-                    df_product_filtered = df_product[df_product[rls_column.upper()] == rls_value]
-
-            except (IndexError, KeyError, TypeError) as e:
-                raise ValueError(f"Invalid RLS configuration: {str(e)}")
-
-        # Определяем список колонок для селектора, которые передадутся на фронт
-        OUTPUT_COLUMNS = [col for col in df_product_filtered.columns if col != PROD_DISPLAY_ORDER_COLUMN and col != rls_column.upper()]
-
-        # Удаляем дубликаты по всем колонкам Продукта, кроме prod_name и prod_level_name
-        columns_to_exclude = [PROD_NAME_COLUMN, PROD_LEVEL_NAME_COLUMN, rls_column.upper()]
-
-        df_product_no_dupes = df_product_filtered.drop_duplicates(
-            subset=[col for col in df_product_filtered.columns if col not in columns_to_exclude]
-        )
-
-        # Оставляем только строки с нужными prod_level_name
-        mask = df_product_no_dupes[PROD_LEVEL_NAME_COLUMN].isin(prod_level_names)
-        filtered = df_product_no_dupes[mask]
-
-        # Берём prod_tag из этих строк (уникальные, без NaN)
-        prod_tags = []
-        if 'PROD_TAG' in filtered.columns:
-            prod_tags = filtered['PROD_TAG'].dropna().unique().tolist()
-
-        return prod_tags
 
     def values_for_column(
         self,
@@ -3103,7 +3278,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         selected_periods,
         period_column_name: str,
         selector_filters: Optional[list[dict]] = None,
-        column_to_return: Optional[str] = None
+        column_to_return: Optional[str] = None,
+        period_df: pd.DataFrame = None,
     ) -> list[str]:
         """
         Получает периоды для аналогичного периода прошлого года, если они есть в датасете.
@@ -3140,13 +3316,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             rls_value = selector_filters[0]["val"]
             sql_filters = {rls_column: rls_value}
 
-        # Загружаем данные с сортировкой в SQL по периоду
-        df = self.data_for_columns_upper(
-            column_names=columns,
-            order_by=period_column_name,
-            order_ascending=True,
-            filters=sql_filters,
-        )
+        if period_df is not None:
+            df = period_df
+        else:
+            # Загружаем данные с сортировкой в SQL по периоду
+            df = self._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=columns,
+                order_by=period_column_name,
+                order_ascending=True,
+                filters=sql_filters,
+            )
 
         if df is None or df.empty:
             raise ValueError(f"No data returned for columns: {period_column_name}")
@@ -3176,7 +3356,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         period_column_name: str,
         selector_filters: Optional[list[dict]] = None,
         column_to_return: Optional[str] = None,
-        group_by_period: bool = False
+        group_by_period: bool = False,
+        period_df: pd.DataFrame = None,
     ):
         """
         Получает предыдущий аналогичный период относительно переданных дат.
@@ -3206,13 +3387,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             rls_value = selector_filters[0]["val"]
             sql_filters = {rls_column: rls_value}
 
-        # Загружаем данные с сортировкой в SQL по периоду
-        df = self.data_for_columns_upper(
-            column_names=columns,
-            order_by=period_column_name,
-            order_ascending=True,
-            filters=sql_filters,
-        )
+        if period_df is not None:
+            df = period_df
+        else:
+            # Загружаем данные с сортировкой в SQL по периоду
+            df = self._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=columns,
+                order_by=period_column_name,
+                order_ascending=True,
+                filters=sql_filters,
+            )
 
         if df is None or df.empty:
             raise ValueError(f"No data returned for columns: {period_column_name}")
@@ -3224,7 +3409,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not group_by_period:
             prev_periods_list: list[str] = []
             prev_periods_df_list: list[pd.DataFrame] = []
-            
+
             # Получаем уникальные периоды (данные уже отсортированы в SQL)
             all_periods_df = df.drop_duplicates(subset=period_column_name)
             period_to_idx = {
@@ -3232,7 +3417,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 for idx, period_value in enumerate(all_periods_df[period_column_name].tolist())
             }
             all_periods_list = all_periods_df[period_column_name].tolist()
-            
+
             for period in selected_periods:
                 current_idx = period_to_idx.get(period)
                 if current_idx is None or current_idx == 0:
@@ -3240,17 +3425,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 prev_idx = current_idx - 1
                 previous_period = all_periods_list[prev_idx]
                 prev_periods_list.append(previous_period)
-                
+
                 if column_to_return:
                     prev_periods_df_list.append(all_periods_df.iloc[[prev_idx]])
-            
+
             if column_to_return:
                 if prev_periods_df_list:
                     prev_periods_df = pd.concat(prev_periods_df_list, ignore_index=True)
                     # Данные уже отсортированы в SQL, дополнительная сортировка не нужна
                     return prev_periods_df[[period_column_name, column_to_return]]
                 return pd.DataFrame(columns=[period_column_name, column_to_return])
-            
+
             return prev_periods_list
 
         # Старая логика для group_by_period = True (вычисляет диапазон предыдущих периодов)
@@ -3314,7 +3499,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         selected_period: str,
         period_column_name: str,
         selector_filters: Optional[list[dict]] = None,
-        column_to_return: Optional[str] = None
+        column_to_return: Optional[str] = None,
+        period_df: pd.DataFrame = None,
     ) -> list:
         """
         Returns periods based on predefined period selections.
@@ -3341,13 +3527,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             rls_value = selector_filters[0]["val"]
             sql_filters = {rls_column: rls_value}
 
-        # Загружаем данные с сортировкой в SQL по периоду
-        df = self.data_for_columns_upper(
-            column_names=columns,
-            order_by=period_column_name,
-            order_ascending=True,
-            filters=sql_filters,
-        )
+        if period_df is not None:
+            df = period_df
+        else:
+            # Загружаем данные с сортировкой в SQL по периоду
+            df = self._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=columns,
+                order_by=period_column_name,
+                order_ascending=True,
+                filters=sql_filters,
+            )
 
         df["parsed_date"] = df[period_column_name].apply(self.parse_timestamp)
 
@@ -3364,7 +3554,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         selected_period: str,
         period_column_name: str,
         selector_filters: Optional[list[dict]] = None,
-        column_to_return: Optional[str] = None
+        column_to_return: Optional[str] = None,
+        period_df: pd.DataFrame = None,
     ) -> list:
         """
         Returns periods within specified date range.
@@ -3388,13 +3579,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             rls_value = selector_filters[0]["val"]
             sql_filters = {rls_column: rls_value}
 
-        # Загружаем данные с сортировкой в SQL по периоду
-        df = self.data_for_columns_upper(
-            column_names=columns,
-            order_by=period_column_name,
-            order_ascending=True,
-            filters=sql_filters,
-        )
+        if period_df is not None:
+            df = period_df
+        else:
+            # Загружаем данные с сортировкой в SQL по периоду
+            df = self._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=columns,
+                order_by=period_column_name,
+                order_ascending=True,
+                filters=sql_filters,
+            )
 
         df["parsed_date"] = df[period_column_name].apply(self.parse_timestamp)
 
@@ -3485,18 +3680,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         (df["parsed_date"] >= start_of_year) &
                         (df["parsed_date"] <= last_date)
                     ]
-            
+
             # Определяем гранулярность по первому символу периода
             # Если период начинается с 'W' - это недели, иначе месяцы
             first_period = df[actual_period_column].iloc[0] if not df.empty else None
             is_week_granularity = first_period and str(first_period).startswith('W')
-            
+
             if is_week_granularity:
                 # Для недель находим первую неделю года из доступных периодов
                 year = last_date.year
                 # Фильтруем периоды текущего года
                 year_periods = df[df[actual_period_column].str.startswith(f'W {year}')]
-                
+
                 if not year_periods.empty:
                     # Находим период с минимальным номером недели
                     # Формат: "W YYYY NN", где NN - номер недели
@@ -3513,7 +3708,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 # Для месяцев используем 1 января как обычно
                 start_of_year = pd.Timestamp(year=last_date.year, month=1, day=1)
-            
+
             # Данные уже отсортированы в SQL, дополнительная сортировка не нужна
             return df[
                 (df["parsed_date"] >= start_of_year) &
@@ -3726,6 +3921,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         korus_export_info: Optional[utils.KorusExportInfo] = None,
         rls_restriction: Optional[list[dict]] = None,
         group_by_period: Optional[bool] = False,
+        use_comparison_period_prev: Optional[bool] = False,
+        fixed_period: dict[str, Any] = None,
         from_dttm: Optional[datetime] = None,
         granularity: Optional[str] = None,
         groupby: Optional[list[Column]] = None,
@@ -3816,48 +4013,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not metrics and not columns and not groupby:
             raise QueryObjectValidationError(_("Empty query?"))
 
-        if selectors:
-            for selector in selectors:
-                if selector['type_selector'] == "Fact":
-                    selected_fact = selector.get("selected_fact", None)
-                    if not selected_fact or selected_fact == NO_SELECTOR:
-                        continue
-                    sql_expression, label = self.get_fact_from_datasource(
-                        datasource_id=selected_fact['datasource_id'],
-                        datasource_type=selected_fact['datasource_type'],
-                        row_id=selected_fact['row_id'],
-                        column=selected_fact['column']
+        for selector in selectors:
+            if selector['type_selector'] == "Fact":
+                selected_fact = selector.get("selected_fact", None)
+                if not selected_fact or selected_fact == NO_SELECTOR:
+                    continue
+                sql_expression, label = self.get_fact_from_datasource(
+                    datasource_id=selected_fact['datasource_id'],
+                    datasource_type=selected_fact['datasource_type'],
+                    row_id=selected_fact['row_id'],
+                    column=selected_fact['column']
+                )
+                if metrics:
+                    metrics = []
+                    metrics.append(
+                        AdhocMetric(
+                            aggregate=None,
+                            column=None,
+                            expressionType="SQL",
+                            hasCustomLabel=True,
+                            label=label,
+                            sqlExpression=sql_expression
+                        )
                     )
-                    if metrics:
-                        metrics = []
-                        metrics.append(
-                            AdhocMetric(
-                                aggregate=None,
-                                column=None,
-                                expressionType="SQL",
-                                hasCustomLabel=True,
-                                label=label,
-                                sqlExpression=sql_expression
-                            )
+                    orderby = []
+                    orderby.append(
+                        tuple(
+                            [
+                                AdhocMetric(
+                                    aggregate=None,
+                                    column=None,
+                                    expressionType="SQL",
+                                    hasCustomLabel=True,
+                                    label=label,
+                                    sqlExpression=sql_expression
+                                ),
+                                False
+                            ]
                         )
-                        orderby = []
-                        orderby.append(
-                            tuple(
-                                [
-                                    AdhocMetric(
-                                        aggregate=None,
-                                        column=None,
-                                        expressionType="SQL",
-                                        hasCustomLabel=True,
-                                        label=label,
-                                        sqlExpression=sql_expression
-                                    ),
-                                    False
-                                ]
-                            )
-                        )
-                    else:
-                        raise ValueError(f"impossible to apply a fact selector, because the original chart has more or less one FACT")
+                    )
+                else:
+                    raise ValueError(f"impossible to apply a fact selector, because the original chart has more or less one FACT")
 
         metrics_exprs: list[ColumnElement] = []
         for metric in metrics:
@@ -4250,102 +4446,97 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         is_base_product_constructor = False
 
         #TODO: figure out GenericDataType.STRING
-        if selectors:
-            for selector in selectors:
-                if selector['type_selector'] == "Period":
-                    selected_period = selector.get("selected_period", None)
-                    if not selected_period or selected_period == NO_SELECTOR:
-                        continue
-                    if PERIOD_COLUMN_NAME in columns_by_name:
-                        period_col_obj = columns_by_name.get(cast(str, PERIOD_COLUMN_NAME))
-                        period_col_type = period_col_obj.type if period_col_obj else None
-                        period_col = self.convert_tbl_column_to_sqla_col(
-                            tbl_column=period_col_obj, template_processor=template_processor
-                        )
-                        period_op = utils.FilterOperator.IN.value
-                        period_target_generic_type = GenericDataType.STRING
-                        period_is_list_target = period_op in (
-                            utils.FilterOperator.IN.value,
-                            utils.FilterOperator.NOT_IN.value,
-                        )
-                        period_values = self.get_period_values(
-                            selector=selector,
-                            period_column_name=PERIOD_COLUMN_NAME,
-                            from_table=tbl,
-                        )
-                        temp_eq = self.filter_values_handler(
-                            values=period_values,
-                            operator=period_op,
-                            target_generic_type=period_target_generic_type,
-                            target_native_type=period_col_type,
-                            is_list_target=period_is_list_target,
-                            db_engine_spec=db_engine_spec,
-                        )
-                        where_clause_and.append(period_col.in_(temp_eq))
-                    # попробуем не выводить ошибку, если нужного столбца для селектора нет (мы же юзаем джинджу)
-                    #else:
-                    #    raise QueryObjectValidationError(
-                    #            _(f'Invalid selector option: period column "{PERIOD_COLUMN_NAME}" does not exsist in selected datasource')
-                    #        )
-                if selector['type_selector'] == "Market":
-                    selected_markets = selector.get("selected_markets", [])
-                    if not selected_markets or selected_markets[0] == NO_SELECTOR:
-                        continue
-                    market_col_obj = columns_by_name.get(cast(str, MARKET_COLUMN))
-                    if not market_col_obj:
-                        continue
-                    market_col_type = market_col_obj.type
-                    market_col = self.convert_tbl_column_to_sqla_col(
-                            tbl_column=market_col_obj, template_processor=template_processor
+        for selector in selectors:
+            if selector['type_selector'] == "Period":
+                selected_period = selector.get("selected_period", None)
+                if not selected_period or selected_period == NO_SELECTOR:
+                    continue
+                if PERIOD_COLUMN_NAME in columns_by_name:
+                    period_col_obj = columns_by_name.get(cast(str, PERIOD_COLUMN_NAME))
+                    period_col_type = period_col_obj.type if period_col_obj else None
+                    period_col = self.convert_tbl_column_to_sqla_col(
+                        tbl_column=period_col_obj, template_processor=template_processor
                     )
-                    market_op = utils.FilterOperator.IN.value
-                    market_target_generic_type = GenericDataType.STRING
-                    market_is_list_target = market_op in (
+                    period_op = utils.FilterOperator.IN.value
+                    period_target_generic_type = GenericDataType.STRING
+                    period_is_list_target = period_op in (
                         utils.FilterOperator.IN.value,
                         utils.FilterOperator.NOT_IN.value,
                     )
+                    period_values = self.get_period_values(
+                        selector=selector,
+                        period_column_name=PERIOD_COLUMN_NAME,
+                        from_table=tbl,
+                    )
                     temp_eq = self.filter_values_handler(
-                        values=selected_markets,
-                        operator=market_op,
-                        target_generic_type=market_target_generic_type,
-                        target_native_type=market_col_type,
-                        is_list_target=market_is_list_target,
+                        values=period_values,
+                        operator=period_op,
+                        target_generic_type=period_target_generic_type,
+                        target_native_type=period_col_type,
+                        is_list_target=period_is_list_target,
                         db_engine_spec=db_engine_spec,
                     )
-                    where_clause_and.append(market_col.in_(temp_eq))
+                    where_clause_and.append(period_col.in_(temp_eq))
+                # попробуем не выводить ошибку, если нужного столбца для селектора нет (мы же юзаем джинджу)
+                #else:
+                #    raise QueryObjectValidationError(
+                #            _(f'Invalid selector option: period column "{PERIOD_COLUMN_NAME}" does not exsist in selected datasource')
+                #        )
+            if selector['type_selector'] == "Market":
+                selected_markets = selector.get("selected_markets", [])
+                if not selected_markets or selected_markets[0] == NO_SELECTOR:
+                    continue
+                market_col_obj = columns_by_name.get(cast(str, MARKET_COLUMN))
+                market_col_type = market_col_obj.type if market_col_obj else None
+                market_col = self.convert_tbl_column_to_sqla_col(
+                        tbl_column=market_col_obj, template_processor=template_processor
+                )
+                market_op = utils.FilterOperator.IN.value
+                market_target_generic_type = GenericDataType.STRING
+                market_is_list_target = market_op in (
+                    utils.FilterOperator.IN.value,
+                    utils.FilterOperator.NOT_IN.value,
+                )
+                temp_eq = self.filter_values_handler(
+                    values=selected_markets,
+                    operator=market_op,
+                    target_generic_type=market_target_generic_type,
+                    target_native_type=market_col_type,
+                    is_list_target=market_is_list_target,
+                    db_engine_spec=db_engine_spec,
+                )
+                where_clause_and.append(market_col.in_(temp_eq))
 
-                if selector['type_selector'] == "Product":
-                    selected_products = selector.get("selected_products", [])
-                    if not selected_products or selected_products[0] == NO_SELECTOR:
-                        continue
-                    # для случаев jinja LIKE, если selected_products = [[]], то не добавлять во WHERE product и product100
-                    if isinstance(selected_products[0], list):
-                        is_base_product_constructor = True
-                        continue
-                    # process list of lists in selected_products
-                    selected_products = flatten_and_unique(selected_products)
-                    product_col_obj = columns_by_name.get(cast(str, PRODUCT_COLUMN))
-                    if not product_col_obj:
-                        continue
-                    product_col_type = product_col_obj.type
-                    product_col = self.convert_tbl_column_to_sqla_col(
-                            tbl_column=product_col_obj, template_processor=template_processor
-                    )
-                    product_op = utils.FilterOperator.IN.value
-                    product_target_generic_type = GenericDataType.STRING
-                    product_is_list_target = product_op in (
-                        utils.FilterOperator.IN.value,
-                        utils.FilterOperator.NOT_IN.value,
-                    )
-                    temp_eq = self.filter_values_handler(
-                        values=selected_products,
-                        operator=product_op,
-                        target_generic_type=product_target_generic_type,
-                        target_native_type=product_col_type,
-                        is_list_target=product_is_list_target,
-                        db_engine_spec=db_engine_spec,
-                    )
-                    where_clause_and.append(product_col.in_(temp_eq))
+            if selector['type_selector'] == "Product":
+                selected_products = selector.get("selected_products", [])
+                if not selected_products or selected_products[0] == NO_SELECTOR:
+                    continue
+                # для случаев jinja LIKE, если selected_products = [[]], то не добавлять во WHERE product и product100
+                if isinstance(selected_products[0], list):
+                    is_base_product_constructor = True
+                    continue
+                # process list of lists in selected_products
+                selected_products = flatten_and_unique(selected_products)
+                product_col_obj = columns_by_name.get(cast(str, PRODUCT_COLUMN))
+                product_col_type = product_col_obj.type if product_col_obj else None
+                product_col = self.convert_tbl_column_to_sqla_col(
+                        tbl_column=product_col_obj, template_processor=template_processor
+                )
+                product_op = utils.FilterOperator.IN.value
+                product_target_generic_type = GenericDataType.STRING
+                product_is_list_target = product_op in (
+                    utils.FilterOperator.IN.value,
+                    utils.FilterOperator.NOT_IN.value,
+                )
+                temp_eq = self.filter_values_handler(
+                    values=selected_products,
+                    operator=product_op,
+                    target_generic_type=product_target_generic_type,
+                    target_native_type=product_col_type,
+                    is_list_target=product_is_list_target,
+                    db_engine_spec=db_engine_spec,
+                )
+                where_clause_and.append(product_col.in_(temp_eq))
 
         if extras:
             where = extras.get("where")

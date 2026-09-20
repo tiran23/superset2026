@@ -31,6 +31,7 @@ import { selectorName } from '../../constants';
 import SwapsConfigurationLink from '../../SelectorsBar/SwapsModal/SwapsConfigurationLink';
 import { RecommendationInfo } from './RecommendationInfo';
 import { theme } from '../../../../../preamble';
+import { FactFilterConfigurationLink } from '../../SelectorsBar/FactFiltersModal';
 
 const StyledLabel = styled.span`
   color: ${({ theme }) => theme.colors.grayscale.base};
@@ -419,6 +420,22 @@ const SelectorsConfigForm = ({
           />
         </CollapsibleControl>
 
+        <CollapsibleControl
+          checked={config.factsFiltersEnabled}
+          title={t('Filters')}
+          onChange={value =>
+            dispatch({
+              type: 'SET_FACTS_FILTERS_ENABLED',
+              value,
+            })
+          }
+        >
+          <FactFilterConfigurationLink>
+            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
+              {t('facts filters edit')}
+            </Button>
+          </FactFilterConfigurationLink>
+        </CollapsibleControl>
         <CollapsibleControl
           checked={config.facts.isActive}
           title={t('Facts')}

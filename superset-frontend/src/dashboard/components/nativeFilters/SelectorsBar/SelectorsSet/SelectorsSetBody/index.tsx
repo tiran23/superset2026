@@ -9,6 +9,8 @@ import NewSetInput from './ui/NewSetInput';
 import { ShareType } from '../constants';
 import NotFound from './ui/NotFound';
 import {
+  COPY_TYPE,
+  CopyType,
   CreateSelectorsSet,
   SelectionModeType,
   ShareTypeValue,
@@ -17,8 +19,12 @@ import {
 } from '../types';
 import {
   checkIsExternalUser,
+  copySelectionSet,
+  copySet,
   createSelectionSet,
   createSet,
+  deepCopySelectionSet,
+  deepCopySet,
   deleteSelectionSets,
   deleteSets,
   getAllSets,
@@ -47,16 +53,19 @@ import {
   ensureSelectedOptions,
   getAvailableSavedMarketAllOption,
   getAvailableSavedMarketOption,
-  getSelectionFirstOptions,
+  hasCustomProduct,
   isCustomPeriodAvailable,
   normalizeProductOptions,
+  notifyIfFactFiltersNotApplied,
   saveSelectors,
   getChartSwapsUpdateData,
   getGroupSwapsUpdateData,
+  warnUnavailableCustomProducts,
 } from '../../../FilterBar/utils';
 import { updateSelectorByKey } from '../../../../../features/selectors/selectorsSlice';
 import {
   applyConfig,
+  restoreFactFilters,
   setProductGroupOptions,
 } from '../../../../../reducers/customizeSlice';
 import {
@@ -103,6 +112,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   const [canCreate, setCanCreate] = useState<boolean>(false);
   const [createdCount, setCreatedCount] = useState<number>(0);
   const [limit, setLimit] = useState<number>(0);
+  const [availableCustomCount, setAvailableCustomCount] = useState<number>(0);
   const [isExternalUser, setIsExternalUser] = useState(false);
   const [addMode, setAddMode] = useState(false);
   const [selectedSets, setSelectedSets] = useState<number[]>([]);
@@ -143,10 +153,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   const { selectors }: InitialState = useSelector(
     (state: RootState) => state.selectors,
   );
-  const { tempChartSwaps, tempGroupSwaps, hasMissingBaseFacts } = useSelector(
+  const { tempChartSwaps, tempGroupSwaps } = useSelector(
     (state: RootState) => state.facts,
   );
-  const { tempLastNOptions, productGroupOptions } = useSelector(
+  const { tempLastNOptions, productGroupOptions, factFilters } = useSelector(
     (state: RootState) => state.customizeOptions,
   );
 
@@ -162,11 +172,30 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
     roles,
   );
 
+  const canEditCustom = findPermission(
+    'can_edit_custom_products',
+    'CustomProductsList',
+    roles,
+  );
+
   const canEdit = isSelectionMode ? canEditSelections : canEditSets;
 
   const activeSelectorKeys = Object.entries(selectors)
     .filter(([, selector]) => selector.isActive)
     .map(([key]) => key);
+
+  // In selection mode the preview only covers the selector for the current
+  // mode (plus comparisonPeriod when editing a period selection).
+  const previewSelectorKeys = isSelectionMode
+    ? [mode, ...(mode === setSelectionMode.period ? ['comparisonPeriod'] : [])]
+    : activeSelectorKeys;
+
+  const loadPreviewValue = async (setId: number) => {
+    const { selectorsValue } = isSelectionMode
+      ? await getSelectionSetValue(setId)
+      : await getSetValue(setId);
+    return selectorsValue;
+  };
 
   const filteredMySets = mySets.filter(set =>
     set.name.toLowerCase().includes(searchTerm.toLowerCase()),
@@ -214,23 +243,30 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   };
 
   const fetchSets = useCallback(async () => {
-    const { mySets, sharedSets, canCreate, limit, createdCount } =
-      isSelectionMode
-        ? await getSelectionSets(
-            company?.id as number,
-            order?.id as number,
-            selectionTypeMap[mode],
-          )
-        : await getAllSets(
-            dashboardId,
-            company?.id as number,
-            order?.id as number,
-          );
+    const {
+      mySets,
+      sharedSets,
+      canCreate,
+      limit,
+      createdCount,
+      availableCustomCount,
+    } = isSelectionMode
+      ? await getSelectionSets(
+          company?.id as number,
+          order?.id as number,
+          selectionTypeMap[mode],
+        )
+      : await getAllSets(
+          dashboardId,
+          company?.id as number,
+          order?.id as number,
+        );
     setMySets(mySets);
     setSharedSets(sharedSets);
     setCanCreate(canCreate);
     setCreatedCount(createdCount);
     setLimit(limit);
+    setAvailableCustomCount(availableCustomCount);
   }, [dashboardId, company, order, mode]);
 
   const fetchIsExternalUser = useCallback(async () => {
@@ -260,22 +296,20 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           selectors.market.rawDictOptions,
         );
         if (canUseSetData) {
+          const constructorLimit = selectors.market?.constructorQuantity || 10;
+          const dashboardLimit = selectors.market?.dashboardQuantity || 1;
+          const hasSetWarning =
+            setOptions.length > constructorLimit ||
+            setSelected.length > dashboardLimit;
           dispatch(
             updateSelectorByKey({
               key: 'market',
               updates: {
-                options: setOptions.slice(
-                  0,
-                  selectors.market?.constructorQuantity || 10,
-                ),
-                selectedOptions: setSelected.slice(
-                  0,
-                  selectors.market?.dashboardQuantity || 1,
-                ),
-                initialSelectedOptions: setSelected.slice(
-                  0,
-                  selectors.market?.dashboardQuantity || 1,
-                ),
+                options: setOptions.slice(0, constructorLimit),
+                selectedOptions: setSelected.slice(0, dashboardLimit),
+                initialSelectedOptions: setSelected.slice(0, dashboardLimit),
+                hasSelectionWarning: hasSetWarning,
+                optionsSource: 'set',
               },
             }),
           );
@@ -299,6 +333,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                 options: setOptions,
                 selectedOptions: setSelected,
                 initialSelectedOptions: setSelected,
+                hasSelectionWarning: false,
               },
             }),
           );
@@ -308,10 +343,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       if (setData.product) {
         const savedProductSource = Array.isArray(setData.product?.selectedValue)
           ? setData.product?.selectedValue?.[0]
-          : setData.product?.selectedValue ??
+          : (setData.product?.selectedValue ??
             (Array.isArray(setData.product?.values)
               ? setData.product?.values?.[0]
-              : setData.product?.values);
+              : setData.product?.values));
         const savedRawMode = savedProductSource?.productMode;
         const savedProductType: 'basic' | 'advanced' =
           savedRawMode === 'dynamic'
@@ -319,6 +354,16 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             : savedRawMode || 'advanced';
 
         if (
+          selectors.product.onlyAdvancedMode &&
+          hasCustomProduct(setData.product)
+        ) {
+          message.warning(
+            t(
+              "Can't apply Product selector. Custom products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        } else if (
           savedProductType === 'basic' &&
           selectors.product.onlyAdvancedMode
         ) {
@@ -356,12 +401,18 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             const {
               options: builtOptions,
               selectedOptions: builtSelectedOptions,
+              valuesTruncated,
+              selectedTruncated,
+              unavailableCustomTitles,
             } = await buildProductOptionsAndSelection({
               options: setOptions,
               selectedOptions: setSelected,
               valuesLimit: constructorQuantity as number,
               selectedLimit: dashboardQuantity,
             });
+            if (unavailableCustomTitles.length > 0) {
+              warnUnavailableCustomProducts(unavailableCustomTitles, 'set');
+            }
             resultOptions = builtOptions;
             dispatch(
               updateSelectorByKey({
@@ -376,6 +427,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                   },
                   options: resultOptions,
                   optionsSource: 'set',
+                  hasSelectionWarning: valuesTruncated || selectedTruncated,
                 },
               }),
             );
@@ -395,10 +447,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           setData.productAll?.selectedValue,
         )
           ? setData.productAll?.selectedValue?.[0]
-          : setData.productAll?.selectedValue ??
+          : (setData.productAll?.selectedValue ??
             (Array.isArray(setData.productAll?.values)
               ? setData.productAll?.values?.[0]
-              : setData.productAll?.values);
+              : setData.productAll?.values));
         const savedAllRawMode = savedProductAllSource?.productMode;
         const savedProductAllType: 'basic' | 'advanced' =
           savedAllRawMode === 'dynamic'
@@ -406,6 +458,16 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             : savedAllRawMode || 'advanced';
 
         if (
+          selectors.productAll.onlyAdvancedMode &&
+          hasCustomProduct(setData.productAll)
+        ) {
+          message.warning(
+            t(
+              "Can't apply 100% Product selector. Custom products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        } else if (
           savedProductAllType === 'basic' &&
           selectors.productAll.onlyAdvancedMode
         ) {
@@ -435,11 +497,17 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             const {
               options: resultOptions,
               selectedOptions: builtSelectedOptions,
+              valuesTruncated,
+              selectedTruncated,
+              unavailableCustomTitles,
             } = await buildProductOptionsAndSelection({
               options: setOptions,
               selectedOptions: setSelected,
               selectedLimit: dashboardQuantity,
             });
+            if (unavailableCustomTitles.length > 0) {
+              warnUnavailableCustomProducts(unavailableCustomTitles, 'set');
+            }
 
             dispatch(
               updateSelectorByKey({
@@ -460,6 +528,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                   },
                   options: resultOptions,
                   optionsSource: 'set',
+                  hasSelectionWarning: valuesTruncated || selectedTruncated,
                 },
               }),
             );
@@ -596,6 +665,34 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           }),
         );
       }
+      if (selectorsValue.customizeOptions?.factFilters) {
+        const setFilters =
+          selectorsValue.customizeOptions.factFilters.filters ?? [];
+        dispatch(
+          restoreFactFilters({
+            filters: setFilters,
+            filtersDisabled:
+              selectorsValue.customizeOptions.factFilters.filtersDisabled,
+            filteredProdTags:
+              selectorsValue.customizeOptions.factFilters.filteredProdTags ??
+              [],
+          }),
+        );
+        notifyIfFactFiltersNotApplied(
+          selectorsValue.customizeOptions.factFilters,
+          factFilters.useFilters,
+          theme.colors.error.dark1,
+        );
+      } else {
+        // The set has no fact filters — reset to defaults
+        dispatch(
+          restoreFactFilters({
+            filters: [],
+            filtersDisabled: undefined,
+            filteredProdTags: [],
+          }),
+        );
+      }
 
       const updatedChartSwaps = getChartSwapsUpdateData(
         selectorsValue.factsChartSwaps,
@@ -605,10 +702,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
         selectorsValue.factsGroupSwaps,
         tempGroupSwaps,
       );
-      if (
-        !hasMissingBaseFacts &&
-        (selectorsValue.factsChartSwaps || selectorsValue.factsGroupSwaps)
-      ) {
+      if (selectorsValue.factsChartSwaps || selectorsValue.factsGroupSwaps) {
         dispatch(updateAllGroupSwaps({ groupSwaps: updatedGroupSwaps }));
         dispatch(updateAllChartSwaps({ swaps: updatedChartSwaps }));
       }
@@ -628,6 +722,21 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
               hasChanges: false,
             }
           : productGroupOptions,
+        selectorsValue.customizeOptions?.factFilters
+          ? {
+              filters:
+                selectorsValue.customizeOptions.factFilters.filters ?? [],
+              filtersDisabled:
+                selectorsValue.customizeOptions.factFilters.filtersDisabled,
+              filteredProdTags:
+                selectorsValue.customizeOptions.factFilters.filteredProdTags ??
+                [],
+            }
+          : {
+              filters: [],
+              filtersDisabled: undefined,
+              filteredProdTags: [],
+            },
         user?.userId as number,
         dashboardId,
         order?.id as number,
@@ -635,8 +744,6 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       );
     } catch (err) {
       message.warning(t('Failed to apply set'));
-    } finally {
-      setApplyingId(null);
     }
   };
 
@@ -661,20 +768,21 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           setData.market,
           selectors.market.rawDictOptions,
         );
-        const selectedOptions = setSelected.slice(
-          0,
-          selectors.market?.dashboardQuantity || 1,
-        );
+        const constructorLimit = selectors.market?.constructorQuantity || 10;
+        const dashboardLimit = selectors.market?.dashboardQuantity || 1;
+        const selectedOptions = setSelected.slice(0, dashboardLimit);
+        const hasSelectionWarning =
+          setOptions.length > constructorLimit ||
+          setSelected.length > dashboardLimit;
         ensureSelectedOptions(selectedOptions, selectorName.market);
         dispatch(
           updateSelectorByKey({
             key: 'market',
             updates: {
-              options: setOptions.slice(
-                0,
-                selectors.market?.constructorQuantity || 10,
-              ),
+              options: setOptions.slice(0, constructorLimit),
               selectedOptions,
+              hasSelectionWarning,
+              optionsSource: 'selection',
             },
           }),
         );
@@ -695,6 +803,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             updates: {
               options: setOptions,
               selectedOptions: setSelected,
+              hasSelectionWarning: false,
             },
           }),
         );
@@ -703,16 +812,26 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       if (setData.product) {
         const savedProductSource = Array.isArray(setData.product?.selectedValue)
           ? setData.product?.selectedValue?.[0]
-          : setData.product?.selectedValue ??
+          : (setData.product?.selectedValue ??
             (Array.isArray(setData.product?.values)
               ? setData.product?.values?.[0]
-              : setData.product?.values);
+              : setData.product?.values));
         const savedRawMode = savedProductSource?.productMode;
         const savedProductType: 'basic' | 'advanced' =
           savedRawMode === 'dynamic'
             ? savedProductSource?.dynamicData?.itemsMode || 'advanced'
             : savedRawMode || 'advanced';
         if (
+          selectors.product.onlyAdvancedMode &&
+          hasCustomProduct(setData.product)
+        ) {
+          message.warning(
+            t(
+              "Can't apply. Custom products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        } else if (
           savedProductType === 'basic' &&
           selectors.product.onlyAdvancedMode
         ) {
@@ -739,12 +858,18 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           const {
             options: resultOptions,
             selectedOptions: resultSelectedOptions,
+            valuesTruncated,
+            selectedTruncated,
+            unavailableCustomTitles,
           } = await buildProductOptionsAndSelection({
             options: setOptions,
             selectedOptions: setSelected,
             valuesLimit: constructorQuantity as number,
             selectedLimit: dashboardQuantity,
           });
+          if (unavailableCustomTitles.length > 0) {
+            warnUnavailableCustomProducts(unavailableCustomTitles, 'selection');
+          }
           ensureSelectedOptions(resultSelectedOptions, selectorName.product);
 
           dispatch(
@@ -759,6 +884,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                 },
                 options: resultOptions,
                 optionsSource: 'selection',
+                hasSelectionWarning: valuesTruncated || selectedTruncated,
               },
             }),
           );
@@ -770,10 +896,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           setData.productAll?.selectedValue,
         )
           ? setData.productAll?.selectedValue?.[0]
-          : setData.productAll?.selectedValue ??
+          : (setData.productAll?.selectedValue ??
             (Array.isArray(setData.productAll?.values)
               ? setData.productAll?.values?.[0]
-              : setData.productAll?.values);
+              : setData.productAll?.values));
         const savedAllRawMode = savedProductAllSource?.productMode;
         const savedProductAllType: 'basic' | 'advanced' =
           savedAllRawMode === 'dynamic'
@@ -781,6 +907,16 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             : savedAllRawMode || 'advanced';
 
         if (
+          selectors.productAll.onlyAdvancedMode &&
+          hasCustomProduct(setData.productAll)
+        ) {
+          message.warning(
+            t(
+              "Can't apply. Custom products are unavailable for this dashboard",
+            ),
+            3,
+          );
+        } else if (
           savedProductAllType === 'basic' &&
           selectors.productAll.onlyAdvancedMode
         ) {
@@ -805,11 +941,17 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           const {
             options: resultOptions,
             selectedOptions: resultSelectedOptions,
+            valuesTruncated,
+            selectedTruncated,
+            unavailableCustomTitles,
           } = await buildProductOptionsAndSelection({
             options: setOptions,
             selectedOptions: setSelected,
             selectedLimit: dashboardQuantity,
           });
+          if (unavailableCustomTitles.length > 0) {
+            warnUnavailableCustomProducts(unavailableCustomTitles, 'selection');
+          }
           ensureSelectedOptions(resultSelectedOptions, selectorName.productAll);
 
           dispatch(
@@ -827,6 +969,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                 },
                 options: resultOptions,
                 optionsSource: 'selection',
+                hasSelectionWarning: valuesTruncated || selectedTruncated,
               },
             }),
           );
@@ -949,6 +1092,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   };
 
   const handleApply = async (id: number) => {
+    setApplyingId(id);
     if (isSelectionMode) {
       try {
         const { selectorsValue } = await getSelectionSetValue(id);
@@ -958,13 +1102,28 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       }
     } else {
       try {
-        setApplyingId(id);
         const { selectorsValue } = await getSetValue(id);
         applySet(selectorsValue);
       } catch (err) {
         message.warning(t('Failed to load set selectors value'));
       }
     }
+    setApplyingId(null);
+  };
+
+  const hasEmptyActiveSelectors = () => {
+    const selectorsToValidate = isSelectionMode
+      ? [
+          mode,
+          ...(mode === setSelectionMode.period ? ['comparisonPeriod'] : []),
+        ]
+      : Object.keys(selectors).filter(item => item !== 'facts');
+    return selectorsToValidate.some(
+      selectorKey =>
+        selectors[selectorKey]?.isActive &&
+        (selectors[selectorKey].selectedOptions?.length === 0 ||
+          !selectors[selectorKey].selectedOptions),
+    );
   };
 
   const handleCreate = useCallback(
@@ -981,20 +1140,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
         return;
       }
 
-      const selectorsToValidate = isSelectionMode
-        ? [
-            mode,
-            ...(mode === setSelectionMode.period ? ['comparisonPeriod'] : []),
-          ]
-        : Object.keys(selectors).filter(item => item !== 'facts');
-      if (
-        selectorsToValidate.some(
-          selectorKey =>
-            selectors[selectorKey]?.isActive &&
-            (selectors[selectorKey].selectedOptions?.length === 0 ||
-              !selectors[selectorKey].selectedOptions),
-        )
-      ) {
+      if (hasEmptyActiveSelectors()) {
         message.warning({
           content: t('All saved selectors must have selected values'),
           duration: 3,
@@ -1011,6 +1157,11 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             groupSwaps: tempGroupSwaps,
             lastNOptions: tempLastNOptions,
             productGroupOptions,
+            factFilters: {
+              filters: factFilters.filters,
+              filtersDisabled: factFilters.filtersDisabled,
+              filteredProdTags: factFilters.filteredProdTags,
+            },
             selectionMode: isSelectionMode ? mode : undefined,
           });
         }
@@ -1052,60 +1203,92 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       createdCount,
       limit,
       mode,
+      // configureSelectorsValuesObject reads these from the closure — without
+      // them handleCreate captures stale values (e.g. factFilters.filters stays
+      // [] after an apply) and persists them into the new set.
+      factFilters,
+      tempChartSwaps,
+      tempGroupSwaps,
+      tempLastNOptions,
+      productGroupOptions,
     ],
   );
 
+  const warnLimitExceeded = useCallback(() => {
+    message.warning({
+      content: `${t(
+        isSelectionMode
+          ? 'The maximum number of saved selections for the company has been exceeded.'
+          : 'The maximum number of favourite sets for the company has been exceeded.',
+      )} ${t('To continue, delete at least')} ${createdCount - limit + 1}`,
+      duration: 5,
+    });
+  }, [isSelectionMode, createdCount, limit]);
+
+  // Regular copy: the backend clones the set/selection itself and keeps the
+  // references to the original custom products.
   const handleCopy = useCallback(
-    async (title: string, itemId: number) => {
+    async (id: number, copyType: CopyType) => {
       if (!canCreate) {
-        message.warning({
-          content: `${t(
-            isSelectionMode
-              ? 'The maximum number of saved selections for the company has been exceeded.'
-              : 'The maximum number of favourite sets for the company has been exceeded.',
-          )} ${t('To continue, delete at least')} ${createdCount - limit + 1}`,
-          duration: 5,
-        });
+        warnLimitExceeded();
         return;
       }
-      let newName = `${title}_copy`;
-      const existingNames = mySets.map(set => set.name);
-
-      if (existingNames.includes(newName)) {
-        let counter = 2;
-        const regName = newName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const pattern = new RegExp(`^${regName}\\((\\d+)\\)$`);
-
-        existingNames.forEach(name => {
-          const match = name.match(pattern);
-          if (match) {
-            const num = parseInt(match[1], 10);
-            if (num >= counter) {
-              counter = num + 1;
-            }
-          }
-        });
-
-        newName = `${newName}(${counter})`;
-      }
-
+      setLoading(true);
       try {
-        const { selectorsValue: copiedSelectorsValue } = isSelectionMode
-          ? await getSelectionSetValue(itemId)
-          : await getSetValue(itemId);
-
-        await handleCreate(newName, copiedSelectorsValue);
+        if (isSelectionMode) {
+          await copySelectionSet(id, copyType);
+        } else {
+          await copySet(id, copyType);
+        }
+        await fetchSets();
       } catch (err) {
         message.warning(
-          t(
-            isSelectionMode
-              ? 'Failed to load saved selection value'
-              : 'Failed to load set selectors value',
-          ),
+          err instanceof Error
+            ? err.message
+            : t(
+                isSelectionMode
+                  ? 'Failed to copy selection'
+                  : 'Failed to copy set',
+              ),
         );
+      } finally {
+        setLoading(false);
       }
     },
-    [mySets, handleCreate, canCreate, createdCount, limit, isSelectionMode],
+    [canCreate, warnLimitExceeded, isSelectionMode, fetchSets],
+  );
+
+  // Deep copy: the backend additionally clones the nested custom products and
+  // points the new set/selection at those copies.
+  const handleDeepCopy = useCallback(
+    async (id: number, copyType: CopyType) => {
+      if (!canCreate) {
+        warnLimitExceeded();
+        return;
+      }
+      setLoading(true);
+      try {
+        if (isSelectionMode) {
+          await deepCopySelectionSet(id, copyType);
+        } else {
+          await deepCopySet(id, copyType);
+        }
+        await fetchSets();
+      } catch (err) {
+        message.warning(
+          err instanceof Error
+            ? err.message
+            : t(
+                isSelectionMode
+                  ? 'Failed to copy selection'
+                  : 'Failed to copy set',
+              ),
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [canCreate, warnLimitExceeded, isSelectionMode, fetchSets],
   );
 
   const handleUpdate = useCallback(
@@ -1245,33 +1428,28 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   };
 
   const overwriteCurrentSet = async (id: number) => {
+    if (hasEmptyActiveSelectors()) {
+      message.warning({
+        content: t('All saved selectors must have selected values'),
+        duration: 3,
+      });
+      return;
+    }
     const currentSelectorsValue = configureSelectorsValuesObject({
       selectors,
       chartSwaps: tempChartSwaps,
       groupSwaps: tempGroupSwaps,
       lastNOptions: tempLastNOptions,
       productGroupOptions,
+      factFilters: {
+        filters: factFilters.filters,
+        filtersDisabled: factFilters.filtersDisabled,
+        filteredProdTags: factFilters.filteredProdTags,
+      },
       selectionMode: isSelectionMode ? mode : undefined,
     });
     await handleUpdate(id, { selectors_value: currentSelectorsValue });
     setPreviewVersion(prev => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
-  };
-
-  const saveShared = async (title: string, id: number) => {
-    try {
-      const { selectorsValue } = isSelectionMode
-        ? await getSelectionSetValue(id)
-        : await getSetValue(id);
-      await handleCreate(title, selectorsValue);
-    } catch (err) {
-      message.warning(
-        t(
-          isSelectionMode
-            ? 'Failed to load saved selection value'
-            : 'Failed to load set selectors value',
-        ),
-      );
-    }
   };
 
   useEffect(() => {
@@ -1374,32 +1552,21 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
             isExternalUser={isExternalUser}
             isSelectionMode={isSelectionMode}
             isApplying={set.id === applyingId}
-            firstOptions={getSelectionFirstOptions(
-              set.values_preview,
-              set.value_count,
-              mode,
-            )}
             isSharedAll={set.is_shared}
             isSharedInternal={set.is_shared_internal}
             onApply={() => handleApply(set.id)}
             onRename={() => showRenameInput(set.id)}
-            onCopy={() => handleCopy(set.name, set.id)}
+            onCopy={() => handleCopy(set.id, COPY_TYPE.mine)}
             onOverwrite={() => overwriteCurrentSet(set.id)}
             onShare={shareType => handleShare([set.id], shareType)}
             onUnshare={() =>
               handleUnshare([set.id], !!set.is_shared, !!set.is_shared_internal)
             }
             onDelete={() => handleDelete([set.id])}
-            onPreviewLoad={
-              !isSelectionMode
-                ? async () => {
-                    const { selectorsValue } = await getSetValue(set.id);
-                    return selectorsValue;
-                  }
-                : undefined
-            }
-            activeSelectors={!isSelectionMode ? activeSelectorKeys : undefined}
+            onPreviewLoad={() => loadPreviewValue(set.id)}
+            activeSelectors={previewSelectorKeys}
             previewVersion={previewVersion[set.id] || 0}
+            containDynamic={set.contain_dynamic}
           />
         ),
       )}
@@ -1429,24 +1596,17 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           searchTerm={searchTerm}
           isSelectionMode={isSelectionMode}
           isApplying={set.id === applyingId}
-          firstOptions={getSelectionFirstOptions(
-            set.values_preview,
-            set.value_count,
-            mode,
-          )}
           isSharedAll={set.is_shared}
           isSharedInternal={set.is_shared_internal}
-          onSharedSave={(title: string) => saveShared(title, set.id)}
+          customProductIds={set.custom_product_ids}
+          availableCustomCount={availableCustomCount}
+          canEditCustom={canEditCustom}
+          onCopy={() => handleCopy(set.id, COPY_TYPE.shared)}
+          onDeepCopy={() => handleDeepCopy(set.id, COPY_TYPE.shared)}
           onApply={() => handleApply(set.id)}
-          onPreviewLoad={
-            !isSelectionMode
-              ? async () => {
-                  const { selectorsValue } = await getSetValue(set.id);
-                  return selectorsValue;
-                }
-              : undefined
-          }
-          activeSelectors={!isSelectionMode ? activeSelectorKeys : undefined}
+          onPreviewLoad={() => loadPreviewValue(set.id)}
+          activeSelectors={previewSelectorKeys}
+          containDynamic={set.contain_dynamic}
         />
       ))}
     </Wrapper>

@@ -2,6 +2,21 @@
  * Извлекает значения селекторов из Redux state для формирования formData.
  * Повторяет логику ChartHolder.tsx, но без привязки к React-рендеру.
  */
+import { applyHundredPercentSelectorFallback } from '@superset-ui/core';
+import { getProductDataTag } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
+
+const CUSTOM_PRODUCT_PREFIX = 'custom-';
+const getCustomProductId = (option: any) =>
+  Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
+
+const toProductOptionsArray = (opts: any) =>
+  Array.isArray(opts) ? opts : opts ? [opts] : [];
+
+const extractCustomProductIds = (opts: any): number[] =>
+  toProductOptionsArray(opts)
+    .filter((option: any) => option?.productMode === 'custom')
+    .map(getCustomProductId)
+    .filter((id): id is number => !Number.isNaN(id));
 
 function extractOptionValues(selector: any): string[] {
   if (!selector?.isActive) return ['No selector'];
@@ -37,8 +52,7 @@ function extractKeyLabels(
   if (!selector?.isActive) return [];
   const opts = selector.selectedOptions;
   if (!opts) return [];
-  const getLabel = (o: any) =>
-    useTitle ? o.title || o.label : o.label;
+  const getLabel = (o: any) => (useTitle ? o.title || o.label : o.label);
   if (Array.isArray(opts)) {
     return opts.map((o: any) => ({ key: o.value, label: getLabel(o) }));
   }
@@ -49,10 +63,16 @@ export interface SelectorValues {
   selectedPeriod: { value: string; type: string; label: string };
   selectedMarket: string[];
   selectedProducts: string[];
+  customSelectedProducts: number[];
   selectedComparisonPeriod: { value: string; type: string; label: string };
   selected100Markets: string[];
   selected100Products: string[];
+  customSelected100Products: number[];
   selectedFact: 'No selector';
+  selectedMarketLabels: (string | undefined)[];
+  selected100MarketLabels: (string | undefined)[];
+  selectedProductLabels: (string | undefined)[];
+  selected100ProductLabels: (string | undefined)[];
   basicSelectedProducts: any[];
   basicSelected100Products: any[];
   filteredSelectorsState: any;
@@ -64,7 +84,6 @@ export interface SelectorValues {
   };
 }
 
-
 /**
  * Извлекает значения селекторов из Redux state, как это делает ChartHolder.
  * Учитывает фиксированные периоды конкретного чарта.
@@ -72,6 +91,7 @@ export interface SelectorValues {
 export default function extractSelectorValues(
   selectorsState: any,
   chartFormData: any,
+  customizeOptions: any = {},
 ): SelectorValues {
   const selectors = selectorsState.selectors || {};
 
@@ -123,25 +143,66 @@ export default function extractSelectorValues(
   const selectedMarket = extractOptionValues(selectors.market);
   const selected100Markets = extractOptionValues(selectors.marketAll);
 
+  // если включены кастомные фильтры фотавляем только те что проходят по условиям
+  const isFiltersUsed =
+    customizeOptions.factFilters.useFilters &&
+    !customizeOptions.factFilters.filtersDisabled &&
+    customizeOptions.factFilters.tempFilters.length > 0 &&
+    customizeOptions.factFilters.filteredProdTags.length > 0;
+
   const productOpts = selectors.product?.isActive
-    ? selectors.product.selectedOptions
+    ? isFiltersUsed
+      ? selectors.product.selectedOptions.filter(option =>
+          customizeOptions.factFilters.filteredProdTags.includes(
+            getProductDataTag(option),
+          ),
+        )
+      : selectors.product.selectedOptions
     : null;
   const product100Opts = selectors.productAll?.isActive
     ? selectors.productAll.selectedOptions
     : null;
 
-  const toValues = (opts: any) =>
-    Array.isArray(opts)
-      ? opts.map((o: any) => o.value)
-      : opts
-        ? [opts.value]
-        : ['No selector'];
+  const CUSTOM_PRODUCT_PREFIX = 'custom-';
+  const getCustomProductId = (option: any) =>
+    Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
+  const toArray = (opts: any) =>
+    Array.isArray(opts) ? opts : opts ? [opts] : [];
 
-  const selectedProducts = toValues(productOpts);
-  const selected100Products = toValues(product100Opts);
+  const productOptsArray = toArray(productOpts);
+  const product100OptsArray = toArray(product100Opts);
+
+  const selectedProducts = productOpts
+    ? productOptsArray
+        .filter((o: any) => o?.productMode !== 'custom')
+        .map((o: any) => o.value)
+    : ['No selector'];
+  const selected100Products = product100Opts
+    ? product100OptsArray
+        .filter((o: any) => o?.productMode !== 'custom')
+        .map((o: any) => o.value)
+    : ['No selector'];
 
   const basicSelectedProducts = extractBasicProducts(productOpts);
   const basicSelected100Products = extractBasicProducts(product100Opts);
+  const customSelectedProducts = extractCustomProductIds(productOpts);
+  const customSelected100Products = extractCustomProductIds(product100Opts);
+
+  const {
+    selectedMarket: requestSelectedMarket,
+    selectedProducts: requestSelectedProducts,
+    basicSelectedProducts: requestBasicSelectedProducts,
+    customSelectedProducts: requestCustomSelectedProducts,
+  } = applyHundredPercentSelectorFallback({
+    selectedMarket,
+    selectedProducts,
+    selected100Markets,
+    selected100Products,
+    basicSelectedProducts,
+    basicSelected100Products,
+    customSelectedProducts,
+    customSelected100Products,
+  });
 
   const filteredSelectors: Record<string, any> = {};
   Object.entries(selectors).forEach(([key, value]: [string, any]) => {
@@ -160,15 +221,47 @@ export default function extractSelectorValues(
     markets_100: { items: extractKeyLabels(selectors.marketAll) },
   };
 
+  // подписи для заголовка графика — правила как в ChartHolder.tsx
+  // (без гейта на isActive, продукты с учётом факт-фильтров и fullTitle)
+  const productHeaderLabel = (option: any) =>
+    option?.productMode === 'basic'
+      ? option?.label || option?.fullTitle
+      : option?.fullTitle || option?.label;
+
+  const headerProductOptions = isFiltersUsed
+    ? toArray(selectors.product?.selectedOptions).filter((option: any) =>
+        customizeOptions.factFilters.filteredProdTags.includes(
+          getProductDataTag(option),
+        ),
+      )
+    : toArray(selectors.product?.selectedOptions);
+
+  const selectedMarketLabels = toArray(selectors.market?.selectedOptions).map(
+    (option: any) => option?.label,
+  );
+  const selected100MarketLabels = toArray(
+    selectors.marketAll?.selectedOptions,
+  ).map((option: any) => option?.label);
+  const selectedProductLabels = headerProductOptions.map(productHeaderLabel);
+  const selected100ProductLabels = toArray(
+    selectors.productAll?.selectedOptions,
+  ).map(productHeaderLabel);
+
   return {
     selectedPeriod,
-    selectedMarket,
-    selectedProducts,
+    selectedMarket: requestSelectedMarket,
+    selectedProducts: requestSelectedProducts,
+    customSelectedProducts: requestCustomSelectedProducts,
     selectedComparisonPeriod,
     selected100Markets,
     selected100Products,
+    customSelected100Products,
     selectedFact: 'No selector',
-    basicSelectedProducts,
+    selectedMarketLabels,
+    selected100MarketLabels,
+    selectedProductLabels,
+    selected100ProductLabels,
+    basicSelectedProducts: requestBasicSelectedProducts,
     basicSelected100Products,
     filteredSelectorsState: { ...selectorsState, selectors: filteredSelectors },
     selectedSelectors,

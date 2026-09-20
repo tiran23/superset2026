@@ -23,6 +23,7 @@ import {
 } from '@superset-ui/core';
 import {
   LegendFormData,
+  LegendModeInput,
   BaseTransformedProps,
   CrossFilterTransformedProps,
 } from '../types';
@@ -38,6 +39,8 @@ export type EchartsBubbleFormData = QueryFormData &
     xAxisBounds: [number | undefined | null, number | undefined | null];
     yAxisBounds: [number | undefined | null, number | undefined | null];
     xAxisLabel?: string;
+    useFactDictXAxis?: boolean;
+    useFactDictYAxis?: boolean;
     colorScheme?: string;
     defaultValue?: string[] | null;
     dateFormat: string;
@@ -55,30 +58,40 @@ export interface EchartsBubbleChartProps
 
 export type customLegend = {
   legendData: {
-    showLegend: boolean;
-    size: string,
-    yAxisValue: string,
-    xAxisValue: string,
-  }
-}
+    showLegend: LegendModeInput;
+    size: string;
+    yAxisValue: string;
+    xAxisValue: string;
+    xyAxis: boolean;
+  };
+};
 export type customHeadersForSwot = {
   headersData: {
-    showSwotHeaders: boolean,
-    textTooltipForHeader1: string,
-    textTooltipForHeader2: string,
-    textTooltipForHeader3: string,
-    textTooltipForHeader4: string,
-    showDataZoomX: boolean,
-    showDataZoomY: boolean,
-  }
-}
+    showSwotHeaders: boolean;
+    textTooltipForHeader1: string;
+    textTooltipForHeader2: string;
+    textTooltipForHeader3: string;
+    textTooltipForHeader4: string;
+    showDataZoomX: boolean;
+    showDataZoomY: boolean;
+  };
+};
 
 export type BubbleChartTransformedProps =
-  BaseTransformedProps<EchartsBubbleFormData> & CrossFilterTransformedProps & customLegend & customHeadersForSwot;
+  BaseTransformedProps<EchartsBubbleFormData> &
+    CrossFilterTransformedProps &
+    customLegend &
+    customHeadersForSwot;
 
 export type IQuadrant = {
   id: number;
   title: string;
   position: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
   tooltip: string;
+};
+
+export type ExternalCode = {
+  ext_code: string;
+  sdesc_ru: string;
+  [key: string]: unknown;
 };

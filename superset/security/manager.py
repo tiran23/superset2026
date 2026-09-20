@@ -259,6 +259,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_grant_guest_token",
         "can_set_embedded",
         "can_warm_up_cache",
+        # AI-анализ не раздаём ролям автоматически: право навешивает МУП
+        "can_ai_analysis",
     }
 
     READ_ONLY_PERMISSION = {
@@ -280,10 +282,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "database_access",
         "schema_access",
         "datasource_access",
-        "can_download_as_csv",
-        "can_download_as_excel",
-        "can_download_as_image",
-        "can_download_as_pdf",
     }
 
     ACCESSIBLE_PERMS = {"can_userinfo", "resetmypassword", "can_recent_activity"}
@@ -817,14 +815,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         self.add_permission_view_menu("can_sqllab", "Superset")
         self.add_permission_view_menu("can_view_query", "Dashboard")
         self.add_permission_view_menu("can_view_chart_as_table", "Dashboard")
-        self.add_permission_view_menu("can_download_as_csv", "Chart")
-        self.add_permission_view_menu("can_download_as_excel", "Chart")
-        self.add_permission_view_menu("can_download_as_image", "Chart")
-        self.add_permission_view_menu("can_download_as_pdf", "Chart")
-        self.add_permission_view_menu("can_download_as_csv", "Dashboard")
-        self.add_permission_view_menu("can_download_as_excel", "Dashboard")
-        self.add_permission_view_menu("can_download_as_image", "Dashboard")
-        self.add_permission_view_menu("can_download_as_pdf", "Dashboard")
+        for action in (
+            "can_download_as_csv",
+            "can_download_as_excel",
+            "can_download_as_pdf",
+            "can_download_as_image",
+        ):
+            for resource in ("Chart", "Dashboard"):
+                self.add_permission_view_menu(action, resource)
 
     def create_missing_perms(self) -> None:
         """

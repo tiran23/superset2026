@@ -6,6 +6,7 @@ from sqlglot.expressions import false
 class CompanyResponseSchema(Schema):
     id = Integer()
     name = String()
+    is_favorite = Boolean()
 
 class UserCompaniesResponseSchema(Schema):
     user_id = Integer()
@@ -18,6 +19,8 @@ order_by_company_user_param_schema = {
         "dashboard_id": {"type": "integer", "description": "ID дашборда для фильтрации ордеров"},
         "s": {"type": "string", "default": "",
               "description": "Поиск по подстроке в названии компании",},
+        "favorites_only": {"type": "boolean", "default": False,
+                           "description": "Показывать только избранные ордера"},
     }
 }
 
@@ -25,6 +28,7 @@ class OrderResponseSchema(Schema):
     id = Integer()
     name = String()
     on_hold = Boolean()
+    is_favorite = Boolean()
 
 class OrdersByCompanyUserResponseSchema(Schema):
     user_id = Integer()
@@ -43,6 +47,7 @@ class DashboardInTreeSchema(Schema):
     """Дашборд внутри главы"""
     id = Integer()
     dashboard_title = String()
+    slug = String(allow_none=True)
     url = String()
     thumbnail_url = String(allow_none=True)
     dashboard_description = String(allow_none=True)

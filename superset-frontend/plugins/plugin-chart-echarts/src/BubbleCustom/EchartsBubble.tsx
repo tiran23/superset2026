@@ -28,8 +28,9 @@ import {
 } from 'src/dashboard/reducers/customizeSlice';
 import { BubbleChartTransformedProps } from './types';
 import Echart from '../components/Echart';
+import { isLegendShown } from '../utils/series';
 import { BubbleLegend } from './components/BubbleLegend/BubbleLegend';
-import { MINIMUM_BUBBLE_SIZE } from './constants';
+import { MINIMUM_BUBBLE_SIZE, XY_AXIS_SERIES_NAME } from './constants';
 import { sortBubbles } from './utils';
 // import { styled, t } from '@superset-ui/core';
 // import { SelectItem } from './components/SelectItem/SelectItem';
@@ -136,9 +137,13 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
   }
 
   const updatedChartOptions = useMemo(() => {
-    const series = normalizeSymbolSize(echartOptions.series, maxBubbleSize);
-    const xValues = series.map(el => el?.data[0][0]);
-    const yValues = series.map(el => el?.data[0][1]);
+    const allSeries = echartOptions.series as ScatterSeriesOption[];
+    const bubbleSeries = allSeries.filter(s => s.name !== XY_AXIS_SERIES_NAME);
+    const xySeries = allSeries.filter(s => s.name === XY_AXIS_SERIES_NAME);
+
+    const normalizedBubbles = normalizeSymbolSize(bubbleSeries, maxBubbleSize);
+    const xValues = normalizedBubbles.map(el => el?.data[0][0]);
+    const yValues = normalizedBubbles.map(el => el?.data[0][1]);
 
     const minX = Math.min(...xValues);
     const maxX = Math.max(...xValues);
@@ -156,7 +161,7 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     return {
       ...echartOptions,
       // @ts-ignore
-      series,
+      series: [...normalizedBubbles, ...xySeries],
       xAxis: {
         ...echartOptions.xAxis,
         min: minX - paddingX,
@@ -170,13 +175,21 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     };
   }, [maxBubbleSize, rowLimit, echartOptions]);
 
-  const slicedChartOptions = {
-    ...echartOptions,
-    series: sortBubbles(
-      [...(echartOptions.series as ScatterSeriesOption[])],
-      formData.bubbleSortOrder,
-    ).slice(0, formData.rowLimit),
-  };
+  const slicedChartOptions = (() => {
+    const allSeries = echartOptions.series as ScatterSeriesOption[];
+    const bubbleSeries = allSeries.filter(s => s.name !== XY_AXIS_SERIES_NAME);
+    const xySeries = allSeries.filter(s => s.name === XY_AXIS_SERIES_NAME);
+    return {
+      ...echartOptions,
+      series: [
+        ...sortBubbles([...bubbleSeries], formData.bubbleSortOrder).slice(
+          0,
+          formData.rowLimit,
+        ),
+        ...xySeries,
+      ],
+    };
+  })();
 
   const showSelect = window.location.pathname.includes('dashboard');
   const SELECTS_HEIGHT = 42;
@@ -269,7 +282,9 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
         />
       </div>
 
-      {legendData.showLegend && <BubbleLegend ref={ref} data={legendData} />}
+      {isLegendShown(legendData.showLegend) && (
+        <BubbleLegend ref={ref} data={legendData} />
+      )}
     </div>
   );
 }

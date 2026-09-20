@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import time
 import uuid
 from typing import Any, Optional
@@ -5,6 +7,11 @@ from collections import defaultdict
 
 import sqlalchemy as sa
 from sqlalchemy.sql import Select, column
+from sqlalchemy.sql.selectable import Select, CTE
+
+from dataclasses import dataclass, field
+
+import re
 
 from superset.korus_plugin.korus_utils import (
     KorusUtils,
@@ -14,13 +21,152 @@ from superset.korus_plugin.korus_utils import (
     CHAR_SOFT_EMPTY,
     logger
 )
-from superset.constants import CHARS_SELECTOR_NAME
+from superset.constants import CHARS_SELECTOR_NAME, SOFT_CHARS_ORDER_TABLE
 
+# флаг для отключения плавающих на stage и prod. на время, пока там не появится soft_chars_order
+_soft_chars_available: bool = True
+
+@dataclass
+class ProductSearchExpression:
+    """Разобранное выражение поиска продуктов."""
+    operation: str                        # "contains" | "starts_with" | "not_contains" | "or" | "wildcard"
+    term: str = ""                        # для contains, starts_with
+    terms: list[str] = field(default_factory=list)  # для or
+
+def _parse_product_search(raw_search: str) -> ProductSearchExpression | None:
+    """
+    Разбирает строку поиска в структурированное выражение поиска продуктов.
+
+    Поддерживаются форматы:
+    - foa          — поиск подстроки (обычное поведение)
+    - "foa"        — поиск подстроки, кавычки просто убираются
+    - !foa / $foa  — продукт должен начинаться с этой подстроки
+    - -foa         — вернуть всё, где term отсутствует (обратный поиск)
+    - foa * mon    — между словами хотя бы одно слово, порядок важен
+    - foa | mon    — совпадение по любому из перечисленных слов
+
+    Parameters
+    ----------
+    raw_search: str
+        Сырая строка поиска, как она пришла с фронта (может быть с лишними пробелами)
+
+    Returns
+    -------
+    ProductSearchExpression | None
+        Разобранное выражение поиска, либо None если строка пустая
+    """
+    # Обрезаем пробелы
+    cleaned = raw_search.strip()
+    if not cleaned:
+        return None
+
+    # "foa" → кавычки просто убираем, дальше обычный поиск подстроки
+    if cleaned.startswith('"') and cleaned.endswith('"') and len(cleaned) > 2:
+        return ProductSearchExpression(
+            operation="contains",
+            term=cleaned[1:-1].lower(),
+        )
+
+    # !foa или $foa → продукт должен начинаться с этой подстроки
+    if cleaned[0] in ("!", "$"):
+        return ProductSearchExpression(
+            operation="starts_with",
+            term=cleaned[1:].lower(),
+        )
+
+    # -foa → вернуть всё, где term отсутствует (обратный поиск)
+    if cleaned[0] == "-" and len(cleaned) > 1:
+        return ProductSearchExpression(
+            operation="not_contains",
+            term=cleaned[1:].lower(),
+        )
+
+    # foa * mon → между словами должно быть хотя бы одно слово.
+    # Порядок слов важен, позиция первого слова в строке — нет.
+    # Например: "salon foa extra mon" → совпадёт,
+    #           "foa mon" → не совпадёт (ноль слов между, нужно хотя бы одно)
+    if "*" in cleaned:
+        parts = []
+        for part in cleaned.split("*"):
+            part = part.strip().lower()
+            if part:
+                parts.append(part)
+        # Нужно минимум два непустых слова вокруг *, иначе выражение
+        # бессмысленно — проваливаемся в обычный contains ниже
+        if len(parts) >= 2:
+            # Собираем регулярку: mon\s+\S+.*?professional
+            # \s+\S+ гарантирует хотя бы одно слово между частями.
+            # re.escape защищает от спецсимволов в именах (точки, скобки и т.д.)
+            regex = r"\s+\S+.*?".join(re.escape(part) for part in parts)
+            return ProductSearchExpression(
+                operation="wildcard",
+                term=regex,
+            )
+
+    # foa | mon → совпадение по любому из слов через ИЛИ
+    if "|" in cleaned:
+        terms = []
+        for part in cleaned.split("|"):
+            part = part.strip().lower()
+            if part:
+                terms.append(part)
+
+        if terms:
+            return ProductSearchExpression(operation="or", terms=terms)
+
+    # foa → обычный поиск подстроки, поведение по умолчанию
+    return ProductSearchExpression(operation="contains", term=cleaned.lower())
+
+def _matches_product_name(prod_name: str, expression: ProductSearchExpression) -> bool:
+    """
+    Проверяет, совпадает ли имя продукта с выражением поиска.
+
+    Поиск идёт только по последнему сегменту prod_name (после последнего '|-|'),
+    т.е. по собственному имени узла, а не по всему пути от корня.
+
+    Parameters
+    ----------
+    prod_name: str
+        Полное имя продукта с путём от корня, сегменты разделены '|-|'
+    expression: ProductSearchExpression
+        Разобранное выражение поиска (см. _parse_product_search)
+
+    Returns
+    -------
+    bool
+        True, если последний сегмент имени совпадает с выражением поиска
+    """
+    # Берём только собственное имя узла, а не весь путь от корня.
+    last_segment = prod_name.split("|-|")[-1].lower()
+
+    # foa, "foa" → обычный поиск подстроки
+    if expression.operation == "contains":
+        return expression.term in last_segment
+
+    # -foa → совпадение, если term НЕ содержится в имени
+    if expression.operation == "not_contains":
+        return expression.term not in last_segment
+
+    # !foa, $foa → имя должно начинаться с term, а не просто содержать его
+    if expression.operation == "starts_with":
+        return last_segment.startswith(expression.term)
+
+    # foa * mon → поиск по регулярке, term содержит паттерн вида "foa\s+\S+.*?mon"
+    if expression.operation == "wildcard":
+        return bool(re.search(expression.term, last_segment))
+
+    # foa | mon → достаточно совпадения хотя бы с одним словом из списка
+    if expression.operation == "or":
+        return any(term in last_segment for term in expression.terms)
+
+    # Неизвестная операция — считаем, что совпадения нет
+    return False
 
 def _apply_search_with_ancestors(
     products: list[dict[str, Any]],
     search: str,
     selected_levels: list[int],
+    filter_levels: Optional[set[int]] = None,
 ) -> list[dict[str, Any]]:
     """
     Применяет фильтрацию по поисковой строке только на выбранных уровнях иерархии.
@@ -48,9 +194,19 @@ def _apply_search_with_ancestors(
         return products
 
     # Приводим поисковую строку к нижнему регистру для case-insensitive поиска
-    search_lower = search.lower()
+    #search_lower = search.lower()
+
+    # Разбираем строку поиска в структурированное выражение.
+    # Например: "foa" → contains, "!foa" → starts_with, "foa | mon" → or.
+    # Если строка пустая или невалидная (например "|") — возвращаем все продукты без фильтрации
+    expression = _parse_product_search(search)
+    if expression is None:
+        return products
+
     selected_levels_set = set(selected_levels)
-    max_selected = max(selected_levels)
+    max_keep_level = max(selected_levels)
+    if filter_levels:
+        max_keep_level = max(max_keep_level, max(filter_levels))
 
     # Создаём индекс продуктов по (order_id, prod_tag) для быстрого доступа O(1)
     # Это нужно, чтобы быстро находить родителей по prod_parent_tag
@@ -64,15 +220,40 @@ def _apply_search_with_ancestors(
             children_by_parent[(int(p["order_id"]), parent_tag)].append(p)
 
 
-    # Находим все продукты, где prod_name содержит поисковую строку
+    # Находим все продукты, чьё имя совпадает с выражением поиска.
+    # Для всех операторов, кроме "starts_with", матчим по склеенному пути всех выбранных уровней вдоль ветки
+    # Проверяем только продукты на выбранных уровнях (selected_levels),
+    # чтобы не матчить промежуточные уровни, которые пользователь не выбирал
     matched_keys: set[tuple[int, str]] = set()
     for p in products:
         if int(p.get("prod_level", 0)) not in selected_levels_set:
             continue
-        name = str(p.get("prod_name", ""))
-        last_part = name.split("|-|")[-1] if "|-|" in name else name
-        if search_lower in last_part.lower():
-            matched_keys.add((int(p["order_id"]), str(p["prod_tag"])))
+
+        if expression.operation != "starts_with":
+            # Собираем сегменты выбранных уровней, поднимаясь от текущего узла к корню.
+            # Например: узел уровня 3 → поднимаемся до уровня 2 →  до уровня 1,
+            # но в segments попадут только те, чей уровень в selected_levels_set
+            segments = []
+            node = p
+            while node:
+                if int(node["prod_level"]) in selected_levels_set:
+                    segments.append(node["prod_name"].split("|-|")[-1])
+                parent_tag = node.get("prod_parent_tag") or ""
+                if not parent_tag:
+                    break
+                node = products_index.get((int(node["order_id"]), parent_tag))
+
+            # segments собраны снизу вверх — разворачиваем в порядке уровней
+            segments.reverse()
+            combined = " ".join(segments)
+            if _matches_product_name(combined, expression):
+                matched_keys.add((int(p["order_id"]), str(p["prod_tag"])))
+        else:
+            name = str(p.get("prod_name", ""))
+            #last_part = name.split("|-|")[-1] if "|-|" in name else name
+            #if search_lower in last_part.lower():
+            if _matches_product_name(name, expression):
+                matched_keys.add((int(p["order_id"]), str(p["prod_tag"])))
 
     if not matched_keys:
         return []
@@ -106,7 +287,7 @@ def _apply_search_with_ancestors(
         cur_key = stack.pop()
         for child in children_by_parent.get(cur_key, []):
             child_level = int(child.get("prod_level", 0))
-            if child_level > max_selected:
+            if child_level > max_keep_level:
                 continue
             child_key = (int(child["order_id"]), str(child["prod_tag"]))
             if child_key in keep:
@@ -117,6 +298,44 @@ def _apply_search_with_ancestors(
     # Возвращаем только те продукты, которые либо совпали с поиском, либо являются предками совпавших
     return [p for p in products if (int(p["order_id"]), str(p["prod_tag"])) in keep]
 
+def _filter_basic_products(
+    basic_products: dict[str, Any],
+    search: str,
+) -> dict[str, Any]:
+    """
+    Фильтрует basic_products по поисковой строке.
+
+    Поиск идёт по ключам словаря (комбинированным именам),
+    используя тот же парсер и матчер, что и для обычных продуктов.
+    Поскольку ключ не содержит '|-|', _matches_product_name
+    будет искать по всей строке целиком, по продукту "SUPER PREMIUM LAGER".
+
+    Parameters
+    ----------
+    basic_products: dict[str, Any]
+        Словарь базовых продуктов (результат _build_basic_products)
+    search: str
+        Сырая строка поиска с фронта
+
+    Returns
+    -------
+    dict[str, Any]
+        Отфильтрованный словарь
+    """
+    if not search or not basic_products:
+        return basic_products
+
+    expression = _parse_product_search(search)
+    if expression is None:
+        return basic_products
+
+    # Переиспользуем _matches_product_name — для строки без '|-|'
+    # она ищет по всей строке целиком
+    filtered = {}
+    for name, data in basic_products.items():
+        if _matches_product_name(name, expression):
+            filtered[name] = data
+    return filtered
 
 def build_hierarchy_tree(
     products: list[dict],
@@ -152,11 +371,12 @@ def build_hierarchy_tree(
     Returns
     -------
     tuple[dict, dict, list[dict]]
-        (products_tree, filters_dict, levels_list)
+        (products_tree, filters_dict, levels_list, keep_keys).
+        keep_keys — продукты, прошедшие фильтры по уровням (None, если фильтров нет)
     """
     # Если продуктов нет, возвращаем пустые структуры
     if not products:
-        return {}, {}, []
+        return {}, {}, [], None
 
     # Определяем максимальный выбранный уровень (нужно для логики фильтрации)
     max_selected = max(selected_levels) if selected_levels else 0
@@ -543,15 +763,115 @@ def build_hierarchy_tree(
         if level in selected_levels
     ]
     
-    return dict(products_tree), dict(filters_dict), levels_list
+    return dict(products_tree), dict(filters_dict), levels_list, keep_keys
 
+def _build_basic_products(
+    products: list[dict[str, Any]],
+    selected_levels: list[int],
+    prod_hier_level: int,
+) -> dict[str, Any]:
+    """
+    Строит словарь базовых продуктов — комбинаций последних сегментов
+    имён вдоль каждой ветки дерева по выбранным уровням.
+
+    Комбинации строятся строго в рамках одной ветки дерева.
+    Например: выбраны уровни [5, 7], ветка SUPER PREMIUM → LAGER
+    → комбинация "SUPER PREMIUM LAGER".
+
+    Parameters
+    ----------
+    products: list[dict[str, Any]]
+        Плоский список продуктов из БД (до фильтрации по s)
+    selected_levels: list[int]
+        Выбранные уровни иерархии
+    prod_hier_level: int
+        Текущий уровень иерархии продуктов (значение h в ответе)
+
+    Returns
+    -------
+    dict[str, Any]
+        Словарь {комбинация: {"h": ..., "cp": {...}}}
+    """
+    if not products or not selected_levels:
+        return {}
+
+    selected_levels_sorted = sorted(selected_levels)
+    max_selected = max(selected_levels_sorted)
+    selected_set = set(selected_levels_sorted)
+
+    # Строим индексы — тот же паттерн, что в _apply_search_with_ancestors
+    children_by_parent: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    products_index: dict[tuple[int, str], dict[str, Any]] = {}
+
+    for p in products:
+        order_id = int(p["order_id"])
+        tag = str(p["prod_tag"])
+        products_index[(order_id, tag)] = p
+        parent_tag = str(p.get("prod_parent_tag") or "")
+        if parent_tag:
+            children_by_parent[(order_id, parent_tag)].append(p)
+
+    # Находим корневые узлы — продукты, чей родитель не в загруженном наборе.
+    # Это верхние точки входа для обхода дерева
+    roots = []
+    for p in products:
+        order_id = int(p["order_id"])
+        parent_tag = str(p.get("prod_parent_tag") or "")
+        if not parent_tag or (order_id, parent_tag) not in products_index:
+            roots.append(p)
+
+    result: dict[str, Any] = {}
+
+    def _walk(product: dict[str, Any], path: list[tuple[str, int, str]]) -> None:
+        """
+        Рекурсивный обход дерева от корня к листьям.
+        На каждом выбранном уровне добавляем последний сегмент имени в путь.
+        При достижении max(selected_levels) — формируем комбинацию.
+        """
+        level = int(product["prod_level"])
+        order_id = int(product["order_id"])
+        tag = str(product["prod_tag"])
+
+        # Если уровень выбран — добавляем последний сегмент имени в путь
+        if level in selected_set:
+            name = str(product.get("prod_name", ""))
+            last_segment = name.split("|-|")[-1]
+            level_name = str(product.get("prod_level_name", ""))
+            path = path + [(last_segment, level, level_name)]
+
+        # Достигли самого глубокого выбранного уровня — формируем комбинацию
+        if level == max_selected:
+            if path:
+                # Ключ комбинации — конкатенация сегментов через пробел
+                combo_name = " ".join(segment for segment, _, _ in path)
+                # Первый встреченный путь побеждает (дубликаты пропускаем)
+                if combo_name not in result:
+                    cp = []
+                    for segment, lvl, lvl_name in path:
+                        cp.append({"n": segment, "l": lvl, "t": lvl_name})
+                    result[combo_name] = {
+                        "h": prod_hier_level,
+                        "cp": cp,
+                    }
+            return
+
+        # Спускаемся к детям, продолжаем обход до max_selected
+        for child in children_by_parent.get((order_id, tag), []):
+            if int(child["prod_level"]) <= max_selected:
+                _walk(child, path)
+
+    # Запускаем обход от каждого корня
+    for root in roots:
+        _walk(root, [])
+
+    return result
 
 def _build_single_level_result(
     products: list[dict[str, Any]],
     selected_level: int,
     build_filters: bool,
     hierarchy_filters: Optional[list[dict]] = None,
-) -> tuple[dict[str, Any], dict[str, set[str]], list[dict[str, str]]]:
+) -> tuple[dict[str, Any], dict[str, set[str]], list[dict[str, str]], set[tuple[int, str]]]:
     """
     Строит плоское "дерево" для одного выбранного уровня (fast-path оптимизация).
 
@@ -574,12 +894,14 @@ def _build_single_level_result(
     Returns
     -------
     tuple[dict[str, Any], dict[str, set[str]], list[dict[str, str]]]
-        (products_tree, filters_dict, levels_list).
+        (products_tree, filters_dict, levels_list, keep_keys).
+        keep_keys — продукты, прошедшие фильтр по уровню (используется для basic_products)
     """
     # Инициализация структур результата
     products_tree: dict[str, Any] = {}
     filters_dict: dict[str, set[str]] = defaultdict(set) if build_filters else {}
     level_name: str = ""
+    keep_keys: set[tuple[int, str]] = set()
     
     # Извлекаем фильтр для выбранного уровня (если есть)
     level_filter: dict[str, Any] = (
@@ -614,6 +936,7 @@ def _build_single_level_result(
 
         # Добавляем продукт в дерево (плоская структура, без вложенности)
         products_tree[tag] = {"n": name}
+        keep_keys.add((int(prod["order_id"]), tag))
 
         # Сохраняем имя уровня (берём из первого продукта)
         if not level_name:
@@ -627,7 +950,7 @@ def _build_single_level_result(
 
     # Формируем список уровней для ответа
     levels_list = [{"#": str(selected_level), "n": level_name}] if level_name else []
-    return products_tree, dict(filters_dict), levels_list
+    return products_tree, dict(filters_dict), levels_list, keep_keys
 
 
 def _has_soft_filters(soft_chars: dict[str, Any]) -> bool:
@@ -655,7 +978,6 @@ def _has_soft_filters(soft_chars: dict[str, Any]) -> bool:
 
 def _filter_products_by_soft_chars(
     products: list[dict[str, Any]],
-    prod_hier_level: int,
     rls_restriction: dict[str, Any],
     soft_chars: dict[str, list[str]],
     request_id: str,
@@ -675,8 +997,6 @@ def _filter_products_by_soft_chars(
     ----------
     products: list[dict[str, Any]]
         Плоский список продуктов, загруженных из Product selector.
-    prod_hier_level: int
-        Текущий уровень иерархии продуктов.
     rls_restriction: dict[str, Any]
         Ограничение row level security.
     soft_chars: dict[str, list[str]]
@@ -692,8 +1012,17 @@ def _filter_products_by_soft_chars(
     if not products:
         return products
 
-    # Получаем datasource для плавающих характеристик
-    chars_ds, chars_db = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
+    prod_db, schema = KorusUtils.get_product_order_db()
+
+    soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
+    soft_tbl.schema = schema
+
+    # chars_ds = sa.select(
+    #     sa.column("order_id"),
+    #     sa.column("prod_tag"),
+    #     sa.column("char_name"),
+    #     sa.column("char_val_name"),
+    # ).select_from(soft_tbl)
 
     # Применяем фильтры RLS и prod_hier_level к datasource характеристик
     filters: dict[str, Any] = {}
@@ -703,18 +1032,15 @@ def _filter_products_by_soft_chars(
         if rls_column and rls_value:
             filters[rls_column] = rls_value
 
-    if prod_hier_level:
-        filters[HIER_NUM_COLUMN.lower()] = prod_hier_level
+    # # Применяем фильтры к запросу характеристик
+    # for col_name, val in filters.items():
+    #     col_obj = column(col_name)
+    #     if isinstance(val, (list, tuple, set)):
+    #         chars_ds = chars_ds.where(col_obj.in_(val))
+    #     else:
+    #         chars_ds = chars_ds.where(col_obj == val)
 
-    # Применяем фильтры к запросу характеристик
-    for col_name, val in filters.items():
-        col_obj = column(col_name)
-        if isinstance(val, (list, tuple, set)):
-            chars_ds = chars_ds.where(col_obj.in_(val))
-        else:
-            chars_ds = chars_ds.where(col_obj == val)
-
-    tc = chars_ds.cte(name="soft_src")
+    #tc = chars_ds.cte(name="soft_src")
 
     # Формируем условия для фильтрации по характеристикам
     # Логика: продукт подходит, если у него есть хотя бы одна пара (char_name, char_val)
@@ -727,16 +1053,16 @@ def _filter_products_by_soft_chars(
         if ch_name == CHAR_SOFT_EMPTY:
             soft_conditions.append(
                 sa.and_(
-                    tc.c.char_name == '',
-                    tc.c.char_val.in_(list(ch_vals)),
+                    sa.column("char_name") == '',
+                    sa.column("char_val_name").in_(list(ch_vals)),
                 )
             )
         else:
             # Обычный случай: фильтр по конкретному char_name
             soft_conditions.append(
                 sa.and_(
-                    tc.c.char_name == ch_name,
-                    tc.c.char_val.in_(list(ch_vals)),
+                    sa.column("char_name") == ch_name,
+                    sa.column("char_val_name").in_(list(ch_vals)),
                 )
             )
 
@@ -746,18 +1072,25 @@ def _filter_products_by_soft_chars(
     # Выполняем SQL-запрос: находим все продукты, которые имеют подходящие характеристики
     qry = (
         sa.select(
-            tc.c.order_id.label("order_id"),
-            tc.c.prd_tag.label("prod_tag"),
+            sa.column("order_id").label("order_id"),
+            sa.column("prod_tag").label("prod_tag"),
         )
         .distinct()
-        .select_from(tc)
+        .select_from(soft_tbl)
         .where(sa.or_(*soft_conditions))  # OR между всеми условиями
     )
 
-    with chars_db.get_sqla_engine_with_context() as engine:
+    for col_name, val in filters.items():
+        col_obj = column(col_name)
+        if isinstance(val, (list, tuple, set)):
+            qry = qry.where(col_obj.in_(val))
+        else:
+            qry = qry.where(col_obj == val)
+
+    with prod_db.get_sqla_engine_with_context() as engine:
         with engine.connect() as conn:
             sql_str = str(qry.compile(engine, compile_kwargs={"literal_binds": True}))
-            logger.info(f"[SQL][product_set_no_joins][{request_id}][soft_filter] {sql_str}")
+            logger.info(f"[SQL][product_set_no_joins!!!!!!][{request_id}][soft_filter] {sql_str}")
 
             # Выполняем запрос и получаем множество совпавших продуктов
             query_start = time.perf_counter()
@@ -932,6 +1265,7 @@ def get_product_set_no_joins(
     what: dict[str, bool],
     soft_chars: dict[str, Any],
     use_soft_chars: bool = False,
+    mode: str = "advanced", #basic
 ) -> dict[str, Any]:
     """
     Оптимизированная версия get_product_set без множественных JOIN'ов.
@@ -965,27 +1299,33 @@ def get_product_set_no_joins(
     use_soft_chars: bool
         Если False, обработка плавающих характеристик полностью пропускается (нет фильтрации,
         нет получения chars). Если True, soft chars обрабатываются как обычно.
-        
+    mode: str
+        Режим работы конструктора: 'basic' или 'advanced'.
+        При 'basic' дополнительно строится result['basic_products'] —
+        плоские комбинации продуктов по выбранным уровням.
+
     Returns
     -------
     dict[str, Any]
         Словарь с ключами 'products', 'filters', 'levels', 'chars', 'start_tag'
-        готовый для JSON-сериализации
+        и 'basic_products' (только если mode == 'basic')
     """
+    global _soft_chars_available
+
     # Генерируем уникальный ID запроса для логирования
     request_id = uuid.uuid4().hex[:12]
     
-    # Получаем datasource и database для продуктов
-    prod_ds, prod_db = KorusUtils.get_selectable_by_name(
-        SELECTOR_DATASOURCES[PRODUCT_SELECTOR_NAME]
-    )
+    # Получаем database для продуктов
+    prod_db, schema = KorusUtils.get_product_order_db()
     
     # Создаём простой CTE с фильтрами RLS и prod_hier_level
     # Это базовый запрос, к которому мы добавим фильтры по уровням
-    tc: sa.sql.selectable.CTE = KorusUtils.get_product2_cte(
-        prod_ds, rls_restriction, prod_hier_level
+    tc: CTE = KorusUtils.get_product_order_cte(
+        rls_restriction=rls_restriction,
+        prod_hier_level=prod_hier_level,
+        schema=schema,
     )
-    
+
     # ОПТИМИЗАЦИЯ 1: Определяем выбранные уровни ДО выполнения SQL-запроса
     # Это нужно, чтобы добавить WHERE prod_level IN (...) и не загружать лишние данные
     selected_levels = []
@@ -995,14 +1335,17 @@ def get_product_set_no_joins(
     
     # Если нет выбранных уровней, возвращаем пустой результат
     if not selected_levels:
-        return {
+        result = {
             'filters': defaultdict(set) if what.get('filters') else None,
             'products': defaultdict(dict) if what.get('products') else None,
             'levels': None,
             'chars': defaultdict(list),
             'start_tag': None
         }
-    
+        if mode == "basic":
+            result['basic_products'] = {}
+        return result
+
     # ОПТИМИЗАЦИЯ 2: Определяем уровни с фильтрами (даже если они ниже выбранных)
     # Это нужно, чтобы загрузить уровни с фильтрами, даже если они не выбраны для отображения
     # Например: выбран уровень 3, фильтр на уровне 5 -> нужно загрузить уровни 3, 4, 5
@@ -1106,12 +1449,14 @@ def get_product_set_no_joins(
     # Важно: для многоуровневого ответа поиск в SQL ломает результат (теряются родители),
     # потому что если родитель не совпадает с поиском, он не попадает в выборку,
     # и дерево "рвётся". Поэтому для многоуровневых кейсов поиск применяем в Python.
-    if search and can_load_single_level_only:
-        search_lower = search.lower()
+    expression = _parse_product_search(search) if search else None
+    is_simple_contains = expression is not None and expression.operation == "contains"
+
+    if mode != "basic" and is_simple_contains and can_load_single_level_only:
         qry = qry.where(
             sa.func.lowerUTF8(
                 sa.literal_column("splitByString('|-|', src.prod_name)[-1]")
-            ).contains(search_lower)
+            ).contains(expression.term)
         )
     
     # Сортируем по order_id и prod_display_order для правильного порядка отображения
@@ -1145,6 +1490,8 @@ def get_product_set_no_joins(
             
             # Если продуктов нет, возвращаем пустой результат
             if not products:
+                if mode == "basic":
+                    result['basic_products'] = {}
                 return result
 
             # ============================================================
@@ -1160,16 +1507,26 @@ def get_product_set_no_joins(
             # 
             # Решение: находим совпавшие узлы в Python и добавляем их родителей.
             # Для single-level fast-path поиск уже применён в SQL (там родители не нужны).
-            if search and not can_load_single_level_only:
-                search_start = time.perf_counter()
-                products = _apply_search_with_ancestors(products=products, search=search, selected_levels=selected_levels)
-                search_end = time.perf_counter()
-                logger.info(
-                    f"[PERF][product_set_no_joins][{request_id}] Search filtering time: {search_end - search_start:.4f}s, rows: {len(products)}"
-                )
-                if not products:
-                    result["chars"] = {}
-                    return result
+
+            # Пропускаем Python-фильтрацию, если SQL уже отфильтровал (simple contains + single level).
+            # Во всех остальных случаях — фильтруем в Python:
+            # многоуровневый путь, или новые операторы (starts_with, or) даже на одном уровне
+            if mode != "basic":
+                already_filtered_in_sql = is_simple_contains and can_load_single_level_only
+                if search and not already_filtered_in_sql:
+                    search_start = time.perf_counter()
+                    products = _apply_search_with_ancestors(
+                        products=products, 
+                        search=search, 
+                        selected_levels=selected_levels, 
+                        filter_levels=filter_levels)
+                    search_end = time.perf_counter()
+                    logger.info(
+                        f"[PERF][product_set_no_joins][{request_id}] Search filtering time: {search_end - search_start:.4f}s, rows: {len(products)}"
+                    )
+                    if not products:
+                        result["chars"] = {}
+                        return result
 
             # ============================================================
             # ОБРАБОТКА ПЛАВАЮЩИХ ХАРАКТЕРИСТИК (Soft Chars)
@@ -1177,50 +1534,70 @@ def get_product_set_no_joins(
             # Плавающие характеристики - это дополнительные атрибуты продуктов,
             # которые не привязаны к конкретному уровню иерархии.
             # Они используются для дополнительной фильтрации.
-            # 
+            #
             # Обрабатываем их только если use_soft_chars == True (для оптимизации).
             # Если use_soft_chars == False, вся логика пропускается, что ускоряет пайплайн.
-            if use_soft_chars:
-                # Если есть выбранные значения характеристик, фильтруем продукты
-                if _has_soft_filters(soft_chars):
-                    filter_start = time.perf_counter()
-                    # Фильтруем продукты по характеристикам и сохраняем предков
-                    products = _filter_products_by_soft_chars(
-                        products=products,
-                        prod_hier_level=prod_hier_level,
-                        rls_restriction=rls_restriction,
-                        soft_chars=soft_chars,
-                        request_id=request_id,
-                    )
-                    filter_end = time.perf_counter()
-                    logger.info(
-                        f"[PERF][product_set_no_joins][{request_id}] Soft chars filtering time (Python + SQL): {filter_end - filter_start:.4f}s, rows: {len(products)}"
-                    )
+            if use_soft_chars and _soft_chars_available:
+                try:
+                    # Если есть выбранные значения характеристик, фильтруем продукты
+                    if _has_soft_filters(soft_chars):
+                        filter_start = time.perf_counter()
+                        # Фильтруем продукты по характеристикам и сохраняем предков
+                        products = _filter_products_by_soft_chars(
+                            products=products,
+                            rls_restriction=rls_restriction,
+                            soft_chars=soft_chars,
+                            request_id=request_id,
+                        )
+                        filter_end = time.perf_counter()
+                        logger.info(
+                            f"[PERF][product_set_no_joins][{request_id}] Soft chars filtering time (Python + SQL): {filter_end - filter_start:.4f}s, rows: {len(products)}"
+                        )
 
-                    # Если после фильтрации продуктов не осталось, возвращаем пустой результат
-                    if not products:
+                        # Если после фильтрации продуктов не осталось, возвращаем пустой результат
+                        if not products:
+                            result["chars"] = {}
+                            return result
+
+                    # Получаем доступные значения характеристик для отображения в UI
+                    # Это нужно, чтобы пользователь видел, какие значения характеристик доступны
+                    chars_start = time.perf_counter()
+                    prod_tags = [p.get("prod_tag") for p in products if p.get("prod_tag") is not None]
+                    if prod_tags:
+                        #chars_ds, chars_db = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
+
+                        prod_db, schema = KorusUtils.get_product_order_db()
+
+                        soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
+                        soft_tbl.schema = schema
+
+                        chars_ds = sa.select(
+                            sa.column("order_id"),
+                            sa.column("prod_tag"),
+                            sa.column("char_name"),
+                            sa.column("char_val_name"),
+                        ).select_from(soft_tbl)
+
+                        result["chars"] = KorusUtils.get_available_chars(
+                            char_ds=chars_ds,
+                            char_db=prod_db,
+                            rls_restriction=rls_restriction,
+                            prod_hier_level=None,
+                            prod_tags=prod_tags,  # Получаем характеристики только для загруженных продуктов
+                        )
+                    else:
                         result["chars"] = {}
-                        return result
-
-                # Получаем доступные значения характеристик для отображения в UI
-                # Это нужно, чтобы пользователь видел, какие значения характеристик доступны
-                chars_start = time.perf_counter()
-                prod_tags = [p.get("prod_tag") for p in products if p.get("prod_tag") is not None]
-                if prod_tags:
-                    chars_ds, chars_db = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
-                    result["chars"] = KorusUtils.get_available_chars(
-                        char_ds=chars_ds,
-                        char_db=chars_db,
-                        rls_restriction=rls_restriction,
-                        prod_hier_level=prod_hier_level,
-                        prod_tags=prod_tags,  # Получаем характеристики только для загруженных продуктов
+                    chars_end = time.perf_counter()
+                    logger.info(
+                        f"[PERF][product_set_no_joins][{request_id}] Soft chars build time: {chars_end - chars_start:.4f}s"
                     )
-                else:
+                except Exception as ex:
+                    _soft_chars_available = False
+                    logger.warning(
+                        f"[product_set_no_joins][{request_id}] Soft chars отключены, "
+                        f"таблица {SOFT_CHARS_ORDER_TABLE} недоступна: {ex}"
+                    )
                     result["chars"] = {}
-                chars_end = time.perf_counter()
-                logger.info(
-                    f"[PERF][product_set_no_joins][{request_id}] Soft chars build time: {chars_end - chars_start:.4f}s"
-                )
             else:
                 # Если use_soft_chars == False, возвращаем пустой chars (оптимизация)
                 result["chars"] = {}
@@ -1229,21 +1606,21 @@ def get_product_set_no_joins(
             # ПОСТРОЕНИЕ ИЕРАРХИИ В PYTHON
             # ============================================================
             # Это ключевой этап: из плоского списка продуктов строим вложенную структуру дерева.
-            # 
+            #
             # Выбираем способ построения дерева:
             # - Fast-path для одного уровня: просто плоская структура {tag: {n: name}}
             #   Используется когда выбран только один уровень и нет фильтров на других уровнях.
             #   Это значительно быстрее, т.к. не нужно строить полное дерево.
-            # 
+            #
             # - Обычный путь: полное дерево с вложенностью
             #   Используется когда выбрано несколько уровней или есть фильтры.
             #   Строит полное дерево рекурсивно, используя связи parent_tag.
             build_start = time.perf_counter()
             build_filters_flag = bool(what.get("filters"))
-            
+
             if can_load_single_level_only and single_selected_level is not None:
                 # Fast-path: строим плоское дерево для одного уровня
-                products_tree, filters_dict, levels_list = _build_single_level_result(
+                products_tree, filters_dict, levels_list, keep_keys = _build_single_level_result(
                     products=products,
                     selected_level=single_selected_level,
                     build_filters=build_filters_flag,
@@ -1251,7 +1628,7 @@ def get_product_set_no_joins(
                 )
             else:
                 # Обычный путь: строим полное дерево рекурсивно
-                products_tree, filters_dict, levels_list = build_hierarchy_tree(
+                products_tree, filters_dict, levels_list, keep_keys = build_hierarchy_tree(
                     products,
                     selected_levels,
                     hierarchy if hierarchy else None,
@@ -1259,9 +1636,42 @@ def get_product_set_no_joins(
                     min_loaded_level=min(levels_to_load) if levels_to_load else 1,
                 )
             build_end = time.perf_counter()
-            
+
             logger.info(f"[PERF][product_set_no_joins][{request_id}] Tree building time: {build_end - build_start:.4f}s")
-            
+
+            # ============================================================
+            # ПОСТРОЕНИЕ БАЗОВЫХ ПРОДУКТОВ (mode='basic')
+            # ============================================================
+            # Строим basic_products ДО фильтрации по s, потому что поиск
+            # в базовом режиме должен работать по комбинированным строкам
+            # ("SUPER PREMIUM LAGER"), а не по отдельным сегментам дерева.
+            # Фильтрация s применяется к готовым комбинациям отдельным проходом
+            basic_products = None
+            if mode == "basic":
+                basic_start = time.perf_counter()
+
+                filtered_products = products
+                if keep_keys is not None:
+                    filtered_products = [
+                        p for p in products
+                        if (int(p["order_id"]), str(p["prod_tag"])) in keep_keys
+                    ]
+
+                basic_products = _build_basic_products(
+                    products=filtered_products,
+                    selected_levels=selected_levels,
+                    prod_hier_level=prod_hier_level,
+                )
+                if search:
+                    basic_products = _filter_basic_products(basic_products, search)
+                basic_end = time.perf_counter()
+                logger.info(
+                    f"[PERF][product_set_no_joins][{request_id}] "
+                    f"Basic products build+filter time: {basic_end - basic_start:.4f}s, "
+                    f"count: {len(basic_products)}"
+                )
+                result["basic_products"] = basic_products
+
             # ============================================================
             # ЗАПОЛНЕНИЕ РЕЗУЛЬТАТА
             # ============================================================
@@ -1269,7 +1679,7 @@ def get_product_set_no_joins(
             # (флаг what указывает, что нужно вернуть: 'products', 'filters', и т.д.)
             if what.get('products'):
                 result['products'] = products_tree
-            
+
             if what.get('filters'):
                 # Сортируем опции фильтров для стабильного порядка в UI
                 # Это нужно, чтобы опции всегда отображались в одном и том же порядке
@@ -1277,9 +1687,9 @@ def get_product_set_no_joins(
                     header: sorted(options)
                     for header, options in filters_dict.items()
                 }
-            
+
             result['levels'] = levels_list
-            
+
             # Находим start_tag (первый продукт уровня 1) для инициализации UI
             # Это используется фронтендом для определения начальной позиции в дереве
             # (для инициализации UI, чтобы знать, с какого узла начинать отображение)
@@ -1291,5 +1701,8 @@ def get_product_set_no_joins(
                         'tag': first['prod_tag'],
                         'name': first['prod_name']
                     }
-    
+
+    if mode == "basic":
+        result['products'] = None
+
     return result

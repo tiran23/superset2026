@@ -6,9 +6,10 @@ import { StyledButton } from '../style';
 import { Dropdown } from '../../../../../../../components/Dropdown';
 import SetDropdownMenu from './SetDropdownMenu';
 import SetName from './SetName';
+import { SetActionLink } from './SetModal/SetActionLink';
 import { Tooltip } from '../../../../../../../components/Tooltip';
 import { ShareTypeValue } from '../../types';
-import Popover from '../../../../../../../components/Popover';
+import { CopyType, SetActionModalType } from '../../constants';
 import SetPreview from './SetPreview';
 import SpinLoader from '../../../../components/SpinLoader';
 
@@ -20,10 +21,27 @@ const Wrapper = styled.div`
 `;
 
 const ButtonsContainer = styled.div`
+  position: relative;
   display: flex;
   align-items: center;
   gap: ${({ theme }) => theme.gridUnit}px;
   margin-left: ${({ theme }) => theme.gridUnit}px;
+`;
+
+const StyledBarChartTile = styled(Icons.BarChartTile)`
+  margin-left: ${({ theme }) => theme.gridUnit}px;
+  margin-top: ${({ theme }) => -theme.gridUnit * 1.25}px;
+  margin-bottom: ${({ theme }) => -theme.gridUnit}px;
+  vertical-align: middle;
+
+  && svg {
+    width: ${({ theme }) => theme.gridUnit * 6}px;
+    height: ${({ theme }) => theme.gridUnit * 6}px;
+  }
+
+  path {
+    fill: ${({ theme }) => theme.colors.grayscale.light1};
+  }
 `;
 
 const StyledContainer = styled.div`
@@ -52,13 +70,13 @@ interface Props {
   searchTerm: string;
   isSelectionMode: boolean;
   isApplying: boolean;
-  firstOptions: { items: string[]; count: number | string };
   makeCopy?: (title: string) => void;
   handleSelect?: (setId: number, selected: boolean) => void;
   selectedSets?: number[];
   onApply?: () => void;
   onRename?: () => void;
   onCopy?: () => void;
+  onDeepCopy?: () => void;
   onOverwrite?: () => void;
   onShare?: (type: ShareTypeValue) => void;
   onUnshare?: () => void;
@@ -66,10 +84,13 @@ interface Props {
   isExternalUser?: boolean;
   isSharedAll?: boolean;
   isSharedInternal?: boolean;
-  onSharedSave?: (title: string) => void;
+  customProductIds?: number[];
+  availableCustomCount?: number;
+  canEditCustom?: boolean;
   onPreviewLoad?: () => Promise<any>;
   activeSelectors?: string[];
   previewVersion?: number;
+  containDynamic?: boolean;
 }
 
 const SetItem = ({
@@ -84,10 +105,10 @@ const SetItem = ({
   selectedSets,
   isSelectionMode,
   isApplying,
-  firstOptions,
   onApply = () => {},
   onRename = () => {},
   onCopy = () => {},
+  onDeepCopy = () => {},
   onOverwrite = () => {},
   onShare = () => {},
   onUnshare = () => {},
@@ -95,13 +116,17 @@ const SetItem = ({
   isExternalUser = true,
   isSharedAll = false,
   isSharedInternal = false,
-  onSharedSave,
+  customProductIds = [],
+  availableCustomCount = 0,
+  canEditCustom = false,
   onPreviewLoad,
   activeSelectors = [],
   previewVersion = 0,
+  containDynamic = false,
 }: Props) => {
   const theme = useTheme();
   const [menuVisible, setMenuVisible] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   return (
     <Wrapper>
@@ -120,6 +145,7 @@ const SetItem = ({
         >
           <div style={{ margin: `${theme.gridUnit * 1.5}px 0` }}>
             <SetName title={title} searchTerm={searchTerm} />
+            {containDynamic && <StyledBarChartTile />}
             {!isMine && showAuthor && author && (
               <span style={{ color: theme.colors.grayscale.light1 }}>{` (${t(
                 'from',
@@ -146,7 +172,7 @@ const SetItem = ({
           </div>
         </Tooltip>
         <ButtonsContainer>
-          {isApplying && (
+          {(isApplying || previewLoading) && (
             <SpinLoader size="s" style={{ marginRight: theme.gridUnit }} />
           )}
           <StyledButton buttonStyle="link" onClick={onApply}>
@@ -156,49 +182,14 @@ const SetItem = ({
               <Icons.Rocket iconSize="l" />
             )}
           </StyledButton>
-          {isSelectionMode ? (
-            <Popover
-              align={{ offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5] }}
-              content={
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    borderRadius: theme.gridUnit,
-                    gap: theme.gridUnit,
-                  }}
-                >
-                  {firstOptions?.items?.length > 0 ? (
-                    <>
-                      {firstOptions.items.map((option, index) => (
-                        <span key={index}>{option}</span>
-                      ))}
-                      {firstOptions.count > 0 && (
-                        <span>{`... (+${firstOptions.count})`}</span>
-                      )}
-                    </>
-                  ) : (
-                    <span>{t('No options available')}</span>
-                  )}
-                </div>
-              }
-              trigger={['click']}
-              placement="bottomLeft"
-            >
-              <div>
-                <StyledButton buttonStyle="link">
-                  <Icons.Eye iconSize="l" />
-                </StyledButton>
-              </div>
-            </Popover>
-          ) : (
-            onPreviewLoad && (
-              <SetPreview
-                key={previewVersion}
-                onLoad={onPreviewLoad}
-                activeSelectors={activeSelectors}
-              />
-            )
+          {onPreviewLoad && (
+            <SetPreview
+              key={previewVersion}
+              onLoad={onPreviewLoad}
+              activeSelectors={activeSelectors}
+              isSelectionMode={isSelectionMode}
+              onLoadingChange={setPreviewLoading}
+            />
           )}
           {canEdit && isMine && selectedSets?.length === 0 && (
             <Dropdown
@@ -221,22 +212,37 @@ const SetItem = ({
               arrow
               visible={menuVisible}
               onVisibleChange={flag => setMenuVisible(flag)}
+              getPopupContainer={trigger =>
+                trigger.parentElement || document.body
+              }
+              align={{ offset: [-theme.gridUnit * 1.5, theme.gridUnit * 0.2] }}
             />
           )}
-          {canEdit && !isMine && onSharedSave && (
-            <StyledButton
-              buttonStyle="link"
-              style={{ marginRight: theme.gridUnit }}
-              onClick={() => {
-                const editedTitle = showAuthor
-                  ? `${title} (${t('by')} ${author})`
-                  : title;
-                onSharedSave(editedTitle);
-              }}
-            >
-              <Icons.Save iconSize="l" />
-            </StyledButton>
-          )}
+          {canEdit &&
+            !isMine &&
+            (customProductIds.length > 0 ? (
+              <SetActionLink
+                modalType={SetActionModalType.COPY}
+                onConfirm={copyType =>
+                  copyType === CopyType.DEEP ? onDeepCopy() : onCopy()
+                }
+                isSelectionMode={isSelectionMode}
+                isDeepCopyDisabled={
+                  !canEditCustom ||
+                  customProductIds.length > availableCustomCount
+                }
+              >
+                <Icons.Save iconSize="l" />
+              </SetActionLink>
+            ) : (
+              <StyledButton
+                buttonStyle="link"
+                style={{ marginRight: theme.gridUnit }}
+                onClick={onCopy}
+              >
+                <Icons.Save iconSize="l" />
+              </StyledButton>
+            ))}
         </ButtonsContainer>
       </StyledContainer>
     </Wrapper>

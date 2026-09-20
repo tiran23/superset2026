@@ -30,6 +30,7 @@ import {
   SupersetClient,
   t,
   useTheme,
+  applyHundredPercentSelectorFallback,
 } from '@superset-ui/core';
 import { chartPropShape } from 'src/dashboard/util/propShapes';
 import ChartContainer from 'src/components/Chart/ChartContainer';
@@ -257,7 +258,7 @@ const ExploreChartPanel = ({
         }
       }
     } catch (error) {}
-    setSelectorsData(result);
+    setSelectorsData(applyHundredPercentSelectorFallback(result));
   };
 
   useEffect(() => {

@@ -26,6 +26,12 @@ import { withRouter } from 'react-router-dom';
 import { exportChart, mountExploreUrl } from 'src/explore/exploreUtils';
 import ChartContainer from 'src/components/Chart/ChartContainer';
 import {
+  buildHeaderText,
+  buildSubheaderRows,
+  getMetricNames,
+  SHOW_IN_SUBHEADER,
+} from 'src/dashboard/util/chartHeader';
+import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
   LOG_ACTIONS_EXPLORE_DASHBOARD_CHART,
   LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART,
@@ -102,38 +108,6 @@ const SHOULD_UPDATE_ON_PROP_CHANGES = Object.keys(propTypes).filter(
     prop !== 'width' && prop !== 'height' && prop !== 'isComponentVisible',
 );
 const DEFAULT_HEADER_HEIGHT = 22;
-const SHOW_IN_HEADER = 'showInHeader';
-const SHOW_IN_SUBHEADER = 'showInSubheader';
-
-function formatLabeledList(prefixKey, labels) {
-  const filtered = (labels || [])
-    .filter(Boolean)
-    // "|-|" — технический разделитель уровней иерархии, показываем как пробел
-    .map(label =>
-      typeof label === 'string' ? label.split('|-|').join(' ') : label,
-    );
-  return filtered.length ? `${t(prefixKey)}: ${filtered.join(', ')}` : null;
-}
-const PERIOD_LABELS = {
-  last_month: 'Last month',
-  last_2_month: 'Last 2 months',
-  last_3_month: 'Last 3 months',
-  last_6_month: 'Last 6 months',
-  last_12_month: 'Last 12 months',
-  last_week: 'Last week',
-  last_4_week: 'Last 4 weeks',
-  last_5_week: 'Last 5 weeks',
-  last_8_week: 'Last 8 weeks',
-  last_9_week: 'Last 9 weeks',
-  last_12_week: 'Last 12 weeks',
-  last_13_week: 'Last 13 weeks',
-  last_26_week: 'Last 26 weeks',
-  last_52_week: 'Last 52 weeks',
-  YTD_month: 'YTD',
-  YTD_week: 'YTD',
-  analogous_period_last_year: 'Analogous period of last year',
-  previous_period: 'Previous period',
-};
 
 const ChartWrapper = styled.div`
   overflow: hidden;
@@ -320,31 +294,12 @@ class Chart extends React.Component {
       : 0;
   }
 
-  getLastAvailablePeriod() {
-    const periods =
-      this.props.formData?.selectors?.selectors?.period?.availablePeriods;
-    if (!periods?.length) return null;
-    const last = periods[periods.length - 1];
-    if (last.includes('W')) {
-      const [year, week] = last.split('W');
-      return `W ${year} ${week}`;
-    }
-    if (last.includes('-')) {
-      const [year, month] = last.split('-');
-      return `M ${year} ${month}`;
-    }
-    return last;
-  }
-
-  getPeriodDisplay(periodValue, periodType, byAnchor) {
-    if (!periodValue || periodValue === 'No selector') return null;
-    const displayText = PERIOD_LABELS[periodValue]
-      ? t(PERIOD_LABELS[periodValue])
-      : periodValue;
-    if (periodType === 'Custom' || periodValue.includes(':')) {
-      return displayText;
-    }
-    return byAnchor ? `${displayText} ${t('by')} ${byAnchor}` : displayText;
+  getHeaderInput() {
+    return {
+      formData: this.props.formData,
+      sliceName: this.props.sliceName,
+      queriesResponse: this.props.chart?.queriesResponse,
+    };
   }
 
   getSubheaderCount() {
@@ -358,69 +313,7 @@ class Chart extends React.Component {
   }
 
   getSubheaderRows(metrics) {
-    const {
-      showHeaderMetrics,
-      showHeaderMarket,
-      showHeader100Market,
-      showHeaderProduct,
-      showHeader100Product,
-      showHeaderPeriod,
-      showHeaderComparisonPeriod,
-      selectedPeriod,
-      selectedComparisonPeriod,
-      selectedMarketLabels,
-      selected100MarketLabels,
-      selectedProductLabels,
-      selected100ProductLabels,
-    } = this.props.formData ?? {};
-
-    const rows = [];
-    if (showHeaderMetrics === SHOW_IN_SUBHEADER && metrics.length) {
-      rows.push(metrics.join('; '));
-    }
-
-    const factsSegments = [
-      showHeaderMarket === SHOW_IN_SUBHEADER
-        ? formatLabeledList('Market', selectedMarketLabels)
-        : null,
-      showHeader100Market === SHOW_IN_SUBHEADER
-        ? formatLabeledList('100% Market', selected100MarketLabels)
-        : null,
-      showHeaderProduct === SHOW_IN_SUBHEADER
-        ? formatLabeledList('Product', selectedProductLabels)
-        : null,
-      showHeader100Product === SHOW_IN_SUBHEADER
-        ? formatLabeledList('100% Product', selected100ProductLabels)
-        : null,
-    ].filter(Boolean);
-    if (factsSegments.length) rows.push(factsSegments.join('; '));
-
-    const periodD =
-      showHeaderPeriod === SHOW_IN_SUBHEADER
-        ? this.getPeriodDisplay(
-            selectedPeriod?.value,
-            selectedPeriod?.type,
-            this.getLastAvailablePeriod(),
-          )
-        : null;
-    const compD =
-      showHeaderComparisonPeriod === SHOW_IN_SUBHEADER
-        ? this.getPeriodDisplay(
-            selectedComparisonPeriod?.value,
-            selectedComparisonPeriod?.type,
-            null,
-          )
-        : null;
-
-    if (periodD && compD) {
-      rows.push(`${periodD} vs ${compD}`);
-    } else if (periodD) {
-      rows.push(periodD);
-    } else if (compD) {
-      rows.push(compD);
-    }
-
-    return rows;
+    return buildSubheaderRows(metrics, this.getHeaderInput());
   }
 
   getChartHeight() {
@@ -549,10 +442,20 @@ class Chart extends React.Component {
       slice_id: this.props.slice.slice_id,
       is_cached: this.props.isCached,
     });
-    exportChart({
-      formData: isFullCSV
+    const exportInput = { ...this.getHeaderInput(), placeholder: false };
+    const metrics = this.getMetricNames();
+    const formDataWithHeaders = {
+      ...(isFullCSV
         ? { ...this.props.formData, row_limit: this.props.maxRows }
-        : this.props.formData,
+        : this.props.formData),
+      excelAdditionalHeader: buildHeaderText(metrics, exportInput),
+      excelAdditionalSubheader: buildSubheaderRows(metrics, exportInput).join(
+        '; ',
+      ),
+    };
+
+    exportChart({
+      formData: formDataWithHeaders,
       resultType: 'full',
       resultFormat: format,
       force: false,
@@ -574,108 +477,14 @@ class Chart extends React.Component {
   }
 
   getMetricNames() {
-    let metrics = [];
-    if (this.props.formData?.metric) {
-      metrics.push(this.props.formData.metric.column?.column_name);
-    }
-    if (this.props.formData?.metrics) {
-      metrics = [
-        ...metrics,
-        ...this.props.formData.metrics.map(
-          metric => metric?.column?.column_name,
-        ),
-      ];
-    }
-    if (this.props.formData?.metrics_b) {
-      metrics = [
-        ...metrics,
-        ...this.props.formData.metrics_b.map(
-          metric => metric?.column?.column_name,
-        ),
-      ];
-    }
-    if (this.props.formData?.size) {
-      metrics.push(this.props.formData.size.column?.column_name);
-    }
-
-    if (metrics.length > 0) {
-      const customizeOptionsCodes =
-        this.props?.formData.customizeOptions.externalCodes;
-      const matchedMetrics = metrics.map(name => {
-        const matchedCode = customizeOptionsCodes.find(
-          code => code.ext_code === name,
-        );
-        return matchedCode?.sdesc_ru;
-      });
-      return matchedMetrics.filter(el => !!el);
-    }
-    return metrics;
+    return getMetricNames(
+      this.props.formData,
+      this.props.chart?.queriesResponse,
+    );
   }
 
   getSliceName(metrics) {
-    const {
-      hideHeader,
-      showHeaderMetrics,
-      showHeaderMarket,
-      showHeader100Market,
-      showHeaderProduct,
-      showHeader100Product,
-      showHeaderPeriod,
-      showHeaderComparisonPeriod,
-      selectedPeriod,
-      selectedComparisonPeriod,
-      selectedMarketLabels,
-      selected100MarketLabels,
-      selectedProductLabels,
-      selected100ProductLabels,
-    } = this.props.formData ?? {};
-
-    const periodDisplay = this.getPeriodDisplay(
-      selectedPeriod?.value,
-      selectedPeriod?.type,
-      this.getLastAvailablePeriod(),
-    );
-    const compDisplay = this.getPeriodDisplay(
-      selectedComparisonPeriod?.value,
-      selectedComparisonPeriod?.type,
-      null,
-    );
-
-    const headerParts = hideHeader ? [] : [this.props.sliceName];
-    if (showHeaderMetrics === SHOW_IN_HEADER && metrics.length) {
-      headerParts.push(metrics.join('; '));
-    }
-
-    const headerFactsSegments = [
-      showHeaderMarket === SHOW_IN_HEADER
-        ? formatLabeledList('Market', selectedMarketLabels)
-        : null,
-      showHeader100Market === SHOW_IN_HEADER
-        ? formatLabeledList('100% Market', selected100MarketLabels)
-        : null,
-      showHeaderProduct === SHOW_IN_HEADER
-        ? formatLabeledList('Product', selectedProductLabels)
-        : null,
-      showHeader100Product === SHOW_IN_HEADER
-        ? formatLabeledList('100% Product', selected100ProductLabels)
-        : null,
-    ].filter(Boolean);
-    if (headerFactsSegments.length) headerParts.push(headerFactsSegments.join('; '));
-
-    const headerPeriodD =
-      showHeaderPeriod === SHOW_IN_HEADER ? periodDisplay : null;
-    const headerCompD =
-      showHeaderComparisonPeriod === SHOW_IN_HEADER ? compDisplay : null;
-
-    if (headerPeriodD && headerCompD) {
-      headerParts.push(`${headerPeriodD} vs ${headerCompD}`);
-    } else if (headerPeriodD) {
-      headerParts.push(headerPeriodD);
-    } else if (headerCompD) {
-      headerParts.push(headerCompD);
-    }
-
-    return headerParts.filter(Boolean).join('; ');
+    return buildHeaderText(metrics, this.getHeaderInput());
   }
 
   render() {

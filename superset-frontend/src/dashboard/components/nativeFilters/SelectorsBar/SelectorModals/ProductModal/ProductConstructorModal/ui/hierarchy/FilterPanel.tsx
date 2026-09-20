@@ -1,24 +1,40 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
 import { isEqual } from 'lodash';
 import Icons from '../../../../../../../../../components/Icons';
-import Button from "../../../../../../../../../components/Button";
-import {createCustomTagRender} from "../../../../../../../../../components/Select/CustomTag";
-import {SelectWithCustomDropdown} from "../../../../../../components/SelectWithCustomDropdown";
+import Button from '../../../../../../../../../components/Button';
+import { createCustomTagRender } from '../../../../../../../../../components/Select/CustomTag';
+import { SelectWithCustomDropdown } from '../../../../../../components/SelectWithCustomDropdown';
 
-const FilterContainer = styled.div`
+type Placement = 'top' | 'bottom';
+
+const FilterContainer = styled.div<{ placement: Placement }>`
   width: 200px;
   position: absolute;
-  top: ${({ theme }) => theme.gridUnit * 2}px;
+  ${({ theme, placement }) =>
+    placement === 'top'
+      ? `bottom: ${theme.gridUnit * 2}px;`
+      : `top: ${theme.gridUnit * 2}px;`}
   right: ${({ theme }) => theme.gridUnit * 5}px;
   display: flex;
   flex-direction: column;
   background-color: ${({ theme }) => theme.colors.grayscale.light5};
   padding: ${({ theme }) => theme.gridUnit * 2}px;
   box-shadow: 4px 4px 20px ${({ theme }) => theme.colors.grayscale.light2};
-  border-radius: 10px 0 10px 10px;
+  border-radius: ${({ placement }) =>
+    placement === 'top' ? '10px 10px 0 10px' : '10px 0 10px 10px'};
   z-index: 1000;
 `;
+
+const getScrollableAncestor = (node: HTMLElement | null): HTMLElement => {
+  let el = node?.parentElement ?? null;
+  while (el) {
+    const { overflowY } = window.getComputedStyle(el);
+    if (overflowY === 'auto' || overflowY === 'scroll') return el;
+    el = el.parentElement;
+  }
+  return document.documentElement;
+};
 
 const StyledCloseIcon = styled(Icons.Close)`
   color: ${({ theme }) => theme.colors.grayscale.light1};
@@ -42,6 +58,12 @@ interface FilterPanelProps {
   isFilterLoading: boolean;
   setIsFilterLoading: React.Dispatch<React.SetStateAction<boolean>>;
   setIsTreeLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  // When true, `options` already reflect `searchValue` and the select must not
+  // filter them again locally.
+  apiSearch?: boolean;
+  searchValue?: string;
+  onSearchChange?: (value: string) => void;
+  optionsLoading?: boolean;
 }
 
 export const FilterPanel = ({
@@ -54,24 +76,56 @@ export const FilterPanel = ({
   isFilterLoading,
   setIsFilterLoading,
   setIsTreeLoading,
+  apiSearch = false,
+  searchValue,
+  onSearchChange,
+  optionsLoading = false,
 }: FilterPanelProps) => {
-
   const formatTitleShort = (value: any) =>
     formatTitle(value, { type: 'short' });
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<Placement>('bottom');
+
+  // Decide once the panel is laid out whether it fits below the anchor icon;
+  // if not, flip it upward so it stays inside the scrollable list
+  useLayoutEffect(() => {
+    const panel = containerRef.current;
+    const anchor = panel?.parentElement;
+    if (!panel || !anchor) return;
+
+    const anchorRect = anchor.getBoundingClientRect();
+    const scrollRect = getScrollableAncestor(panel).getBoundingClientRect();
+    const panelHeight = panel.offsetHeight;
+
+    const spaceBelow = scrollRect.bottom - anchorRect.top;
+    const spaceAbove = anchorRect.bottom - scrollRect.top;
+
+    setPlacement(
+      panelHeight > spaceBelow && spaceAbove > spaceBelow ? 'top' : 'bottom',
+    );
+  }, [options.length]);
+
   const [selectedOptions, setSelectedOptions] = useState(selected);
 
-
   const isApplyDisabled = () => isEqual(selected, selectedOptions);
+
+  // Memoized so a search that doesn't change the results keeps the same array
+  const selectOptions = useMemo(
+    () =>
+      (options || []).map(el => ({ value: el, label: formatTitleShort(el) })),
+    [options],
+  );
 
   const applySelected = () => {
     onChange(selectedOptions);
     setIsFilterLoading(true);
     setIsTreeLoading(true);
+    onClose();
   };
 
   return (
-    <FilterContainer>
+    <FilterContainer ref={containerRef} placement={placement}>
       <div
         style={{
           display: 'flex',
@@ -104,11 +158,11 @@ export const FilterPanel = ({
         mode="multiple"
         getPopupContainer={() => document.body}
         listHeight={150}
-        options={options?.map(el => ({
-          value: el,
-          label: formatTitleShort(el),
-        }))}
+        options={selectOptions}
         tagRender={createCustomTagRender('right')}
+        searchValue={apiSearch ? searchValue : undefined}
+        onSearch={apiSearch ? onSearchChange : undefined}
+        loading={apiSearch && optionsLoading}
       />
     </FilterContainer>
   );

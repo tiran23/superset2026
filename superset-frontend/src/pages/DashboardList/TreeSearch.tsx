@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { styled, t } from '@superset-ui/core';
+import { styled, SupersetTheme, t } from '@superset-ui/core';
 import Fuse from 'fuse.js';
 import Icons from 'src/components/Icons';
 import { AntdInput } from 'src/components';
@@ -102,8 +102,7 @@ const GroupContent = styled.div<{ isExpanded: boolean }>`
   `}
 `;
 
-const ResultItem = styled.div<{ hasThumbnail?: boolean }>`
-  ${({ theme, hasThumbnail }) => `
+const resultItemStyles = (theme: SupersetTheme, hasThumbnail?: boolean) => `
     padding: ${theme.gridUnit * 2}px ${theme.gridUnit * 3}px;
     cursor: pointer;
     transition: background 0.2s;
@@ -174,6 +173,22 @@ const ResultItem = styled.div<{ hasThumbnail?: boolean }>`
       text-align: right;
       overflow-wrap: break-word;
       align-self: center;
+    }
+`;
+
+const ResultItem = styled.div<{ hasThumbnail?: boolean }>`
+  ${({ theme, hasThumbnail }) => resultItemStyles(theme, hasThumbnail)}
+`;
+
+const ResultItemLink = styled.a<{ hasThumbnail?: boolean }>`
+  ${({ theme, hasThumbnail }) => `
+    ${resultItemStyles(theme, hasThumbnail)}
+
+    &,
+    &:hover,
+    &:focus {
+      color: inherit;
+      text-decoration: none;
     }
   `}
 `;
@@ -310,7 +325,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         keys: [
           { name: 'item.name', weight: 2 },
           { name: 'item.dashboard_title', weight: 2 },
-          { name: 'item.url', weight: 1 },
+          { name: 'item.slug', weight: 1 },
         ],
         threshold: 0.5, // Увеличено с 0.3 для более терпимого поиска (допускает больше опечаток)
         minMatchCharLength: 2,
@@ -340,8 +355,9 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
             if (key === 'item.name') return true;
           }
           if (result.type === 'dashboard') {
-            // Для дашборда совпадение должно быть в item.dashboard_title или item.url (читаемый URL)
-            if (key === 'item.dashboard_title' || key === 'item.url') return true;
+            // Для дашборда совпадение должно быть в названии или в slug (читаемый URL)
+            if (key === 'item.dashboard_title' || key === 'item.slug')
+              return true;
           }
         }
         return false;
@@ -411,6 +427,24 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     setShowResults(false);
   };
 
+  const handleDashboardClick = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    result: SearchResult,
+  ) => {
+    // Клик с модификатором или не левой кнопкой отдаём браузеру:
+    // он сам откроет дашборд в новой вкладке/окне, дропдаун при этом не закрываем
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    handleSelect(result);
+  };
 
   const toggleGroup = (groupName: string) => {
     setExpandedGroups(prev => {
@@ -505,12 +539,8 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     {groupedResults.dashboards.map((result, idx) => {
                       const dashboard = result.item as DashboardInTree;
                       const hasThumbnail = !!(dashboard.dashboard_image_url || dashboard.thumbnail_url);
-                      return (
-                        <ResultItem
-                          key={`dashboard-${idx}`}
-                          hasThumbnail={hasThumbnail}
-                          onClick={() => handleSelect(result)}
-                        >
+                      const content = (
+                        <>
                           {hasThumbnail && (
                             <div className="result-thumbnail">
                               <img
@@ -530,14 +560,37 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                               </div>
                               <div className="result-path">{result.path}</div>
                             </div>
-                            {(() => {
-                              const slug = dashboard.url?.replace('/superset/dashboard/', '').replace(/\/$/, '');
-                              return slug && !/^\d+$/.test(slug) ? (
-                                <div className="result-slug">{slug}</div>
-                              ) : null;
-                            })()}
+                            {dashboard.slug ? (
+                              <div className="result-slug">
+                                {dashboard.slug}
+                              </div>
+                            ) : null}
                           </div>
-                        </ResultItem>
+                        </>
+                      );
+
+                      // Без url ссылку построить не из чего — оставляем прежнее поведение
+                      if (!dashboard.url) {
+                        return (
+                          <ResultItem
+                            key={`dashboard-${idx}`}
+                            hasThumbnail={hasThumbnail}
+                            onClick={() => handleSelect(result)}
+                          >
+                            {content}
+                          </ResultItem>
+                        );
+                      }
+
+                      return (
+                        <ResultItemLink
+                          key={`dashboard-${idx}`}
+                          hasThumbnail={hasThumbnail}
+                          href={dashboard.url}
+                          onClick={e => handleDashboardClick(e, result)}
+                        >
+                          {content}
+                        </ResultItemLink>
                       );
                     })}
                     {groupedResults.totalDashboards > MAX_RESULTS_PER_GROUP && (

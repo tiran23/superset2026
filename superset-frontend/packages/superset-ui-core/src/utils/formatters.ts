@@ -5,6 +5,7 @@ export function formatFulldesc(
     type: 'full' | 'short' | 'custom';
     customLevel?: number;
   },
+  customJoiner?: string,
 ) {
   if (typeof unFormattedValue !== 'string') return unFormattedValue;
 
@@ -18,7 +19,7 @@ export function formatFulldesc(
 
   const separator = '|-|';
   // localStorage.getItem('sep_func_separator') || '|-|';
-  const joiner = ' ';
+  const joiner = customJoiner || ' ';
   //  localStorage.getItem('sep_func_joiner') || ' ';
   const storageLevels = 1;
   // localStorage.getItem('sep_func_level')

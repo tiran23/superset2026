@@ -8,12 +8,13 @@ import React, {
 } from 'react';
 import { Checkbox as AntdCheckbox, Skeleton } from 'antd';
 import { Input as Search } from 'src/components/Input';
-import { styled, t, useTheme } from '@superset-ui/core';
+import { t, useTheme } from '@superset-ui/core';
 import type { DataNode, TreeProps } from 'antd/es/tree';
 import { ProductDictOption } from 'src/dashboard/features/selectors/types';
+import { parseSearchQuery, splitTextByMatches } from 'src/utils/advancedSearch';
 import { Tree } from '../../Tree';
 import { getTextFromElement } from '../../../utils';
-import { getKeys, transformTree } from '../utils';
+import { getKeys } from '../utils';
 import {
   StyledSearchIcon,
   StyledSearchIconDisabled,
@@ -32,7 +33,7 @@ interface ProductTreeProps {
   selectionInfo: SelectionInfoType;
   mode: 'basic' | 'advanced';
   formatTitle: (value: any, options?: any) => any;
-  filteredTreeData: ProductDictOption[];
+  treeData: ProductDictOption[];
   setCurrentProductId: Dispatch<SetStateAction<string>>;
   checkedData: ProductDictOption[];
   setCheckedData: Dispatch<SetStateAction<ProductDictOption[]>>;
@@ -40,13 +41,14 @@ interface ProductTreeProps {
   searchQuery: string;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   isLoading?: boolean;
+  isEditMode?: boolean;
 }
 
 const ProductTree = ({
   selectionInfo,
   mode,
   formatTitle,
-  filteredTreeData,
+  treeData,
   setCurrentProductId,
   checkedData,
   setCheckedData,
@@ -54,6 +56,7 @@ const ProductTree = ({
   searchQuery,
   setSearchQuery,
   isLoading = false,
+  isEditMode = false,
 }: ProductTreeProps) => {
   const [query, setQuery] = useState(searchQuery);
 
@@ -89,40 +92,31 @@ const ProductTree = ({
   const handleSelectAllChange = (
     e: React.ChangeEvent<HTMLInputElement>,
     allKeys: DataNode[],
-    searchQuery = '',
   ) => {
+    // The data is already filtered by the backend search, so select-all
+    // targets every visible row.
     const searchedData = allKeys.filter(
-      item =>
-        !item.key.toString().includes('__show_more') &&
-        formatTitle(item.title, { type: 'full' })
-          ?.toLowerCase()
-          .includes(searchQuery.toLowerCase()),
-    );
+      item => !item.key.toString().includes('__show_more'),
+    ) as ProductDictOption[];
 
-    const transformedSearchedData = transformTree(searchedData, mode);
-    const transformedSearchedKeys = new Set(
-      transformedSearchedData.map(item => item.key),
-    );
+    const searchedKeys = new Set(searchedData.map(item => item.key));
 
     setCheckedData(prev => {
       if (e.target.checked) {
         const checkedKeys = new Set(prev.map(item => item.key));
-        const transformedFilteredData = transformedSearchedData.filter(
+        const newSearchedData = searchedData.filter(
           item => !checkedKeys.has(item.key),
         );
 
-        if (
-          selectedDataCount >= maxQuantity ||
-          transformedFilteredData.length === 0
-        ) {
-          return prev.filter(item => !transformedSearchedKeys.has(item.key));
+        if (selectedDataCount >= maxQuantity || newSearchedData.length === 0) {
+          return prev.filter(item => !searchedKeys.has(item.key));
         }
 
         const remainingSlots = maxQuantity - selectedDataCount;
-        return [...prev, ...transformedFilteredData.slice(0, remainingSlots)];
+        return [...prev, ...newSearchedData.slice(0, remainingSlots)];
       }
 
-      return prev.filter(item => !transformedSearchedKeys.has(item.key));
+      return prev.filter(item => !searchedKeys.has(item.key));
     });
   };
 
@@ -146,26 +140,29 @@ const ProductTree = ({
     }
   };
 
-  const escapeRegExp = (value: string) =>
-    value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parsedSearch = useMemo(
+    () => parseSearchQuery(searchQuery),
+    [searchQuery],
+  );
 
-  const highlightText = (text: string, highlight: string) => {
-    if (!highlight) return text;
+  // Индексы ключей вместо линейного поиска: на выборке в 15 тысяч позиций
+  // связка every/some по двум массивам давала сотни миллионов сравнений.
+  const checkedKeys = useMemo(
+    () => new Set((checkedData ?? []).map(data => data.key)),
+    [checkedData],
+  );
 
-    const safeHighlight = escapeRegExp(highlight);
-    const regex = new RegExp(`(${safeHighlight})`, 'gi');
-    const lowerHighlight = highlight.toLowerCase();
-
-    return text.split(regex).map((part, index) =>
-      part.toLowerCase() === lowerHighlight ? (
+  const highlightText = (text: string) =>
+    splitTextByMatches(text, parsedSearch).map((part, index) =>
+      part.matched ? (
+        // eslint-disable-next-line react/no-array-index-key
         <span key={index} style={{ color: theme.colors.primary.base }}>
-          {part}
+          {part.text}
         </span>
       ) : (
-        part
+        part.text
       ),
     );
-  };
 
   const handleTreeCheck: TreeProps['onCheck'] = (_, info) => {
     const nodeInfo = info.node;
@@ -234,8 +231,11 @@ const ProductTree = ({
             }}
           >
             <AntdCheckbox
-              checked={checkedData.some(data => data.key === item.key)}
-              onChange={e => handleCheckboxChange(e.target.checked, item)}
+              checked={checkedKeys.has(item.key)}
+              onChange={e =>
+                !isEditMode && handleCheckboxChange(e.target.checked, item)
+              }
+              disabled={isEditMode}
             />
             <div>
               {highlightText(
@@ -243,7 +243,6 @@ const ProductTree = ({
                   item.title,
                   mode === 'basic' ? { type: 'short' } : undefined,
                 ),
-                searchQuery,
               )}
             </div>
           </div>
@@ -259,22 +258,24 @@ const ProductTree = ({
     );
   };
 
-  const transformedData = useMemo(() => {
-    const filteredData =
+  const transformedData = useMemo(
+    // Search filtering happens on the backend and basic products arrive
+    // already flat; only strip service rows here.
+    () =>
       mode === 'basic'
-        ? filteredTreeData
-        : filteredTreeData?.filter(
-          item =>
-            !item.key.toString().includes('__show_more') &&
-            formatTitle(item.title, { type: 'full' })
-              ?.toLowerCase()
-              .includes(searchQuery.toLowerCase()),
-        );
-    return transformTree(filteredData, mode);
-  }, [filteredTreeData, searchQuery, mode]);
+        ? treeData
+        : treeData?.filter(
+            item => !item.key.toString().includes('__show_more'),
+          ),
+    [treeData, mode],
+  );
 
-  const showTree =
-    filteredTreeData?.some(node => node.children) && mode !== 'basic';
+  const previewKeys = useMemo(
+    () => new Set((transformedData ?? []).map(item => item.key)),
+    [transformedData],
+  );
+
+  const showTree = treeData?.some(node => node.children) && mode !== 'basic';
 
   return (
     <div
@@ -289,7 +290,7 @@ const ProductTree = ({
     >
       {showTree && !isLoading ? (
         <Tree
-          initialData={filteredTreeData}
+          initialData={treeData}
           withSearch
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -297,7 +298,7 @@ const ProductTree = ({
           withSelectAll
           withToggle
           withPagination
-          checkable
+          checkable={!isEditMode}
           checkStrictly
           formatTitle={formatTitle}
           handleCheck={handleTreeCheck}
@@ -315,34 +316,28 @@ const ProductTree = ({
               gap: theme.gridUnit * 2,
               marginBottom: theme.gridUnit * 2,
               zIndex: 1,
-              boxShadow: `0 ${theme.gridUnit * 2}px ${theme.gridUnit * 2}px ${theme.colors.grayscale.light5
-                }`,
+              boxShadow: `0 ${theme.gridUnit * 2}px ${theme.gridUnit * 2}px ${
+                theme.colors.grayscale.light5
+              }`,
               borderBottom: `solid ${theme.gridUnit}px ${theme.colors.grayscale.light5}`,
             }}
           >
             <AntdCheckbox
-              onChange={e =>
-                handleSelectAllChange(e, filteredTreeData, searchQuery)
+              onChange={e => !isEditMode && handleSelectAllChange(e, treeData)}
+              disabled={
+                transformedData?.length === 0 || isLoading || isEditMode
               }
-              disabled={transformedData?.length === 0 || isLoading}
-              checked={transformedData?.every(
-                item => checkedData?.some(data => data.key === item.key),
+              checked={transformedData?.every(item =>
+                checkedKeys.has(item.key),
               )}
               indeterminate={
-                checkedData?.some(
-                  data => transformedData?.some(item => item.key === data.key),
-                ) &&
-                !transformedData?.every(
-                  item => checkedData?.some(data => data.key === item.key),
-                )
+                checkedData?.some(data => previewKeys.has(data.key)) &&
+                !transformedData?.every(item => checkedKeys.has(item.key))
               }
             />
             <div style={{ color: theme.colors.grayscale.light1 }}>
               {!isLoading
-                ? checkedData?.filter(
-                  data =>
-                    transformedData?.some(item => item.key === data.key),
-                )?.length
+                ? checkedData?.filter(data => previewKeys.has(data.key))?.length
                 : 0}
               /{!isLoading ? transformedData?.length : 0}
             </div>
@@ -390,7 +385,7 @@ const ProductTree = ({
               <StyledTrashIconDisabled iconSize="xl" />
             )}
           </div>
-          {filteredTreeData.length === 0 && !isLoading && (
+          {treeData.length === 0 && !isLoading && (
             <div>{t('No results found')}</div>
           )}
           {isLoading ? (

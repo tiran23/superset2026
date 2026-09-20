@@ -23,6 +23,7 @@ import { useSelector } from 'react-redux';
 import { useDragDropManager } from 'react-dnd';
 import classNames from 'classnames';
 import { debounce } from 'lodash';
+import { EMPTY_CONTAINER_Z_INDEX } from 'src/dashboard/constants';
 
 const StyledDiv = styled.div`
   ${({ theme }) => css`
@@ -43,6 +44,13 @@ const StyledDiv = styled.div`
         display: block;
         border-color: ${theme.colors.primary.light1};
         background-color: ${theme.colors.primary.light3};
+      }
+      /* 0-height strips: overlay is height:100% of 0px. Darken the visible
+         :before instead so hover is obvious. */
+      & .empty-droptarget:has(.drop-indicator):before {
+        border-color: ${theme.colors.primary.base};
+        background-color: ${theme.colors.primary.light1};
+        opacity: 1;
       }
       & .grid-row:after {
         border-style: hidden;
@@ -90,10 +98,36 @@ const StyledDiv = styled.div`
       border: none;
       transform: unset;
       left: unset;
+
+      /* Inset menus: no outside gap, bridge would only block chart UI */
+      &::after {
+        display: none;
+      }
+    }
+    /* Hidden menus + hit-bridges must not block neighbors / header */
+    .hover-menu-container .hover-menu {
+      pointer-events: none;
     }
     div:hover > .hover-menu-container .hover-menu,
     .hover-menu-container .hover-menu:hover {
       opacity: 1;
+      pointer-events: auto;
+    }
+
+    /*
+      Drop hit-areas in the grid steal clicks from column/chart HoverMenus.
+      Do NOT target the header Droppable (also .empty-droptarget) — Save/Cancel
+      live inside it.
+    */
+    .dashboard-content .empty-droptarget,
+    .grid-content .empty-droptarget {
+      pointer-events: none;
+    }
+    &.dragdroppable--drag-active .dashboard-content .empty-droptarget,
+    &.dragdroppable--drag-active .grid-content .empty-droptarget {
+      pointer-events: auto;
+      /* Above ChartHeightModeControls (100) and inset delete (110) */
+      z-index: ${EMPTY_CONTAINER_Z_INDEX + 120} !important;
     }
 
     p {
@@ -120,12 +154,18 @@ const DashboardWrapper: React.FC<Props> = ({ children }) => {
   const [isDragged, setIsDragged] = React.useState(
     dragDropManager.getMonitor().isDragging(),
   );
+  // Immediate flag so drop zones receive events as soon as a drag starts
+  // (visual .dragdroppable--dragging stays debounced).
+  const [isDragActive, setIsDragActive] = React.useState(
+    dragDropManager.getMonitor().isDragging(),
+  );
 
   useEffect(() => {
     const monitor = dragDropManager.getMonitor();
     const debouncedSetIsDragged = debounce(setIsDragged, FAST_DEBOUNCE);
     const unsub = monitor.subscribeToStateChange(() => {
       const isDragging = monitor.isDragging();
+      setIsDragActive(isDragging);
       if (isDragging) {
         // set a debounced function to prevent HTML5 drag source
         // from interfering with the drop zone highlighting
@@ -146,6 +186,7 @@ const DashboardWrapper: React.FC<Props> = ({ children }) => {
     <StyledDiv
       className={classNames({
         'dragdroppable--dragging': editMode && isDragged,
+        'dragdroppable--drag-active': editMode && isDragActive,
       })}
     >
       {children}

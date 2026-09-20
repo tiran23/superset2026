@@ -29,6 +29,7 @@ import React, {
   useMemo,
   useCallback,
   useRef,
+  useLayoutEffect,
 } from 'react';
 import { Link } from 'react-router-dom';
 import rison from 'rison';
@@ -118,6 +119,24 @@ export interface Dashboard {
 
 const Actions = styled.div`
   color: ${({ theme }) => theme.colors.grayscale.base};
+`;
+
+// Заменяет margin-bottom скрытого SubMenu, чтобы контент не прилипал к шапке
+const SubMenuSpacer = styled.div`
+  height: ${({ theme }) => theme.gridUnit * 4}px;
+`;
+
+// Запасная высота глобальной шапки (#main-menu) до её измерения в рантайме
+const MAIN_MENU_HEIGHT = 52;
+
+// Закрепляет SubMenu под глобальной шапкой при скролле;
+// top берётся из реальной высоты #main-menu, чтобы не было щели
+const StickySubMenu = styled.div<{ $top: number }>`
+  position: sticky;
+  top: ${({ $top }) => $top}px;
+  z-index: 100;
+  display: flow-root;
+  background-color: ${({ theme }) => theme.colors.grayscale.light4};
 `;
 
 function DashboardList(props: DashboardListProps) {
@@ -897,6 +916,39 @@ function DashboardList(props: DashboardListProps) {
     ],
   );
 
+  const subMenuRef = useRef<HTMLDivElement>(null);
+  // Реальная высота глобальной шапки #main-menu
+  const [mainMenuHeight, setMainMenuHeight] = useState(MAIN_MENU_HEIGHT);
+  const [listHeaderStickyTop, setListHeaderStickyTop] =
+    useState(MAIN_MENU_HEIGHT);
+
+  // Следим за высотой #main-menu, чтобы панель прилипала вплотную к шапке
+  useLayoutEffect(() => {
+    const menuEl = document.getElementById('main-menu');
+    if (!menuEl) {
+      return undefined;
+    }
+    const updateMenuHeight = () =>
+      setMainMenuHeight(menuEl.getBoundingClientRect().height);
+    updateMenuHeight();
+    const observer = new ResizeObserver(updateMenuHeight);
+    observer.observe(menuEl);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = subMenuRef.current;
+    if (!el) {
+      return undefined;
+    }
+    const updateOffset = () =>
+      setListHeaderStickyTop(mainMenuHeight + el.offsetHeight);
+    updateOffset();
+    const observer = new ResizeObserver(updateOffset);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mainMenuHeight]);
+
   const subMenuButtons: SubMenuProps['buttons'] = [];
   if (canDelete || canExport) {
     subMenuButtons.push({
@@ -935,7 +987,13 @@ function DashboardList(props: DashboardListProps) {
   }
   return (
     <>
-      <SubMenu name={t('Dashboards')} buttons={subMenuButtons} />
+      <StickySubMenu ref={subMenuRef} $top={mainMenuHeight}>
+        {canCreate ? (
+          <SubMenu name={t('Dashboards')} buttons={subMenuButtons} />
+        ) : (
+          <SubMenuSpacer />
+        )}
+      </StickySubMenu>
       <ConfirmStatusChange
         title={t('Please confirm')}
         description={t(
@@ -1021,6 +1079,7 @@ function DashboardList(props: DashboardListProps) {
                 renderCard={renderCard}
                 renderTree={renderTree}
                 defaultViewMode="tree"
+                showViewModeToggle={canCreate}
                 enableBulkTag
                 bulkTagResourceName="dashboard"
                 ordersInfo={ordersInfo}
@@ -1032,6 +1091,7 @@ function DashboardList(props: DashboardListProps) {
                 outsideDashboards={outsideDashboards || []}
                 showAllDashboards={showAllDashboards}
                 onShowAllDashboardsChange={setShowAllDashboards}
+                stickyHeaderTop={listHeaderStickyTop}
               />
             </>
           );

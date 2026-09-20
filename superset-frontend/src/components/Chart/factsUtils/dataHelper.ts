@@ -13,8 +13,10 @@ import {
   JOIN_SYMBOL,
   addNullElementsToData,
   addNullKeysToData,
+  fillMissingSelectorRows,
 } from './simpleHelpers';
 import { CoordinateKeys } from './types';
+import { MOCK_DATA_WITH_COMPARISON_PERIOD_PREV } from './mocks';
 
 export const calculateColumnsValues = (
   data: any,
@@ -24,6 +26,8 @@ export const calculateColumnsValues = (
   facts: any = [],
   state: any,
 ) => {
+  // Флаг: нужно ли заранее добавить в строки отсутствующие колонки (с null),
+  // чтобы дальше не падала логика, которая ожидает ключи в каждом элементе.
   const dropNulls = formData.drop_nulls || false;
 
   if (dropNulls) {
@@ -33,25 +37,60 @@ export const calculateColumnsValues = (
     console.log(`[addNullKeysToData] Time: ${end - start}ms`);
   }
 
-  // Фильтруем данные, оставляя только ключи, используемые в формулах фактов
-  // Это ускоряет обработку больших массивов данных
+  // Восстанавливаем отсутствующие комбинации product/market/period из селекторов
+  // (с 0 в "своём" слоте фактов), чтобы они отображались на чарте.
+  if (formData.fill_missing_selector_rows) {
+    const start = performance.now();
+    fillMissingSelectorRows(data, formData, query, coordinateKeys, state);
+    const end = performance.now();
+    console.log(`[fillMissingSelectorRows] Time: ${end - start}ms`);
+  }
 
+  // Оставляем в данных только нужные поля из формул фактов.
+  // Это заметно ускоряет дальнейшие проходы по большим массивам.
   const filteredData = filterDataByUsedFacts(data, facts, coordinateKeys);
-  // список периодов текущего
+
+  // Режим, в котором периоды могут схлопываться до технических значений
+  // ('period', 'comparison_period'), если пользователь группирует по периоду.
   const groupByPeriod = formData.group_by_period || false;
 
-  const { comparsionPeriodListValues, periodListValues } = formPeriods(
+  // Базовые списки: текущий период и период сравнения.
+  const {
+    comparsionPeriodListValues,
+    periodListValues,
+    comparisonPeriodPrevListValues,
+  } = formPeriods(
     query,
     groupByPeriod,
     false,
     Object.keys(data[0] || {}).includes(coordinateKeys.periodIdentifier),
   );
 
-  // Оптимизация: создаем Set для быстрого поиска периодов O(1)
+  // Новый режим с "comparison_period_prev" (период сравнения-1).
+  // Если флаг выключен - логика ниже не активируется.
+  const useComparisonPeriodPrev = formData.use_comparison_period_prev || false;
+  const hasPeriodIdentifier = Object.keys(data[0] || {}).includes(
+    coordinateKeys.periodIdentifier,
+  );
+
+  // Если периодов много и включена группировка - используем "склеенное" имя.
+  // Это синхронизировано с formPeriods для period/comparison_period.
+
+  const comparisonPeriodPrevListWithIdentifier = hasPeriodIdentifier
+    ? comparisonPeriodPrevListValues.map(
+        (period: string) => `${period}${JOIN_SYMBOL}comparison_period_prev`,
+      )
+    : comparisonPeriodPrevListValues;
+
+  // Sets нужны для быстрых проверок "принадлежит ли строка периоду X" за O(1).
   const periodListSet = new Set(periodListValues);
   const comparsionPeriodListSet = new Set(comparsionPeriodListValues);
+  const comparisonPeriodPrevListSet = new Set(
+    comparisonPeriodPrevListWithIdentifier,
+  );
 
-  // Создаем Map для быстрого поиска периода сравнения по текущему периоду
+  // Карта соответствий периодов "в обе стороны":
+  // period -> comparison_period и comparison_period -> period.
   const periodToComparisonMap = new Map<string, string>();
   periodListValues.forEach((period: string, index: number) => {
     if (comparsionPeriodListValues[index]) {
@@ -63,9 +102,38 @@ export const calculateColumnsValues = (
       periodToComparisonMap.set(period, periodListValues[index]);
     }
   });
+  const periodToRelatedMap = new Map(periodToComparisonMap);
+  const comparisonToPrevPeriodMap = new Map<string, string>();
+  const comparisonPrevToComparisonMap = new Map<string, string>();
+
+  // Если включен comparison_period_prev, перестраиваем "соседние" связи:
+  // comparison_period <-> comparison_period_prev.
+  // Это используется там, где нужно брать "похожую строку" из соседнего периода.
+  if (useComparisonPeriodPrev) {
+    comparsionPeriodListValues.forEach((period: string, index: number) => {
+      const prevPeriod = comparisonPeriodPrevListWithIdentifier[index];
+      if (prevPeriod) {
+        periodToRelatedMap.set(period, prevPeriod);
+
+        comparisonToPrevPeriodMap.set(period, prevPeriod);
+      }
+    });
+
+    comparisonPeriodPrevListWithIdentifier.forEach(
+      (period: string, index: number) => {
+        const comparisonPeriod = comparsionPeriodListValues[index];
+        if (comparisonPeriod) {
+          // periodToRelatedMap.set(period, period);
+          // console.log(period, comparisonPeriod);
+          comparisonPrevToComparisonMap.set(period, period);
+        }
+      },
+    );
+  }
 
   const resultItems = {};
 
+  // Сюда складываем "обычные" строки (не 100% market/product/tp_tm).
   const regularItems: typeof data = [];
 
   const hasTotalProductInSelectors =
@@ -76,6 +144,8 @@ export const calculateColumnsValues = (
     formData.selectedMarket?.includes(formData.selected100Markets?.[0] || '') ||
     false;
 
+  // Ниже набор пользовательских флагов, которые включают/отключают этапы
+  // трансформации. Храним их в локальных константах для читаемости.
   const hidePrevInResult = formData.hide_prev_in_result || false;
   const needFullfill = formData.need_fullfill || false;
   const needTransferPrevToCur = formData.need_transfer_prev_to_cur || false;
@@ -90,7 +160,8 @@ export const calculateColumnsValues = (
   const addOthersInResult = formData.addOthersInResult || false;
   const othersValue = addOthersInResult ? othersType : null;
 
-  // Важно!!!! от сложного к простому чтобы в getPrefixFromKey не было бага с длинными ключами
+  // Порядок важен: сначала самый длинный постфикс.
+  // Иначе getPrefixFromKey может ошибиться на пересекающихся суффиксах.
   const postfixes = [
     coordinateKeys.totalProductTotalMarket,
     coordinateKeys.totalMarket,
@@ -105,6 +176,7 @@ export const calculateColumnsValues = (
   const showMarket = hasTotalMarketInSelectors || formData.use_total_market;
   const showProduct = hasTotalProductInSelectors || formData.use_total_product;
 
+  // Решаем, какие "тоталы" должны попасть в итоговую выдачу.
   const formDataApplied = {
     [coordinateKeys.totalProductTotalMarket]:
       (showMarket && showProduct) ||
@@ -120,6 +192,7 @@ export const calculateColumnsValues = (
       false,
   };
 
+  // Под каждый тип тотала заранее создаем массив.
   postfixes.forEach(postfix => {
     resultItems[postfix] = [];
   });
@@ -134,7 +207,10 @@ export const calculateColumnsValues = (
   //   );
   // }
 
-  // Дополнение текущего периода элементами из периода сравнения при отсутствии
+  // Если включено applyPeviousData:
+  // 1) ищем отсутствующие строки текущего периода,
+  // 2) достраиваем их из comparison_period,
+  // 3) при этом меняем _CUR <-> _COMP, чтобы значения оказались в правильных полях.
   if (applyPeviousData) {
     // Карта существующих элементов текущего периода по координатам
     const currentItemsMap = new Map<string, any>();
@@ -147,7 +223,8 @@ export const calculateColumnsValues = (
       }
     });
 
-    // Проходим по элементам периода сравнения
+    // Проходим только по строкам comparison_period и пытаемся создать "доноров"
+    // для отсутствующих строк текущего периода.
     const additions: any[] = [];
     filteredData.forEach(compItem => {
       const compPeriod = compItem[coordinateKeys.period];
@@ -161,7 +238,8 @@ export const calculateColumnsValues = (
       const targetKey = `${product}|||${market}|||${targetPeriod}`;
 
       if (!currentItemsMap.has(targetKey)) {
-        // Клонируем и меняем период и суффиксы _CUR/_COMP местами
+        // Создаем новую строку и меняем _CUR/_COMP местами.
+        // Это нужно, т.к. строка переедет в другой период.
         const swapped: any = {};
         const appliedKeys: string[] = [];
         Object.keys(compItem).forEach(k => {
@@ -202,7 +280,9 @@ export const calculateColumnsValues = (
     }
   }
 
-  // этап разбиения на обычные элементы или 100% элементы
+  // Делим все строки на 2 группы:
+  // - строки с постфиксами тоталов (TP/TM/TP_TM),
+  // - обычные строки (regularItems).
   filteredData.forEach(item => {
     const filteredKeys = Object.keys(item)
 
@@ -234,13 +314,16 @@ export const calculateColumnsValues = (
   });
 
   const findSimilarItem = (() => {
-    // кешируем карты по postfix и ссылке на items, чтобы не строить их каждый вызов
+    // Локальный "поисковик похожей строки":
+    // по текущей строке находит соответствующую строку из соседнего периода.
+    // Внутри кешируем индексы, чтобы не пересобирать Map на каждом вызове.
     const postfixCache = new Map<string, WeakMap<any, Map<string, any>>>();
 
     return (items: any, item: any, postfix?: string, onlyPeriod?: boolean) => {
       const itemPeriod = item[coordinateKeys.period];
-      const findingPeriod = periodToComparisonMap.get(itemPeriod);
+      const findingPeriod = periodToRelatedMap.get(itemPeriod);
 
+      // Режим только для получения имени "соседнего" периода.
       if (onlyPeriod) return findingPeriod;
       if (!findingPeriod || !items?.length) return undefined;
 
@@ -286,14 +369,17 @@ export const calculateColumnsValues = (
     };
   })();
 
-  // Оптимизация: создаем Map для элементов totalProductTotalMarket один раз
+  // Быстрый доступ к TP_TM строкам по периоду.
+  // Нужен на этапе заполнения null-ов в totalProduct/totalMarket строках.
   const tpTmItems = resultItems[coordinateKeys.totalProductTotalMarket] || [];
   const tpTmMapByPeriod = new Map<string, any>();
   tpTmItems.forEach((inner_item: any) => {
     tpTmMapByPeriod.set(inner_item[coordinateKeys.period], inner_item);
   });
 
-  // этап рассчета присвоения базовых показателей 100% элементам
+  // Заполняем значения в 100%-строках:
+  // - если есть базовое значение, переносим его в парный ключ,
+  // - если нет, пробуем взять из TP_TM строки того же периода.
   Object.entries(resultItems).forEach(([prefix, items]) => {
     (items as any[]).forEach((item: any) => {
       // Оптимизация: создаем Set ключей один раз для этого элемента
@@ -349,6 +435,8 @@ export const calculateColumnsValues = (
       });
     });
   });
+  // Дополнительное "дозаполнение": если в строке остались null,
+  // берем их из похожей строки соседнего периода.
   if (needFullfill) {
     Object.entries(resultItems).forEach(([prefix, items]) => {
       (items as any[]).forEach((item: any) => {
@@ -362,11 +450,14 @@ export const calculateColumnsValues = (
       });
     });
   }
-  // Оптимизация: используем более легкое клонирование только если нужно
-  // В большинстве случаев можно использовать ссылки, так как данные не мутируются напрямую
+  // Здесь оставляем ссылку на resultItems.
+  // Клонирование не делаем, чтобы не раздувать память.
   const items100percent = resultItems; // Убрали глубокое клонирование - обычно не требуется
 
-  // этап сбора итогового списка для рассчета всех фактов
+  // Формируем общий набор строк:
+  // - regularItems (если не скрыты),
+  // - 100%-строки, которые пользователь разрешил показывать,
+  // - временные строки others (потом удалим из data, но вернем отдельно).
   const allItems = [
     ...(dropRegularProducts ? [] : regularItems),
     ...Object.entries(resultItems)
@@ -385,7 +476,7 @@ export const calculateColumnsValues = (
       .flat(),
   ];
 
-  // Оптимизация: создаем индексы для быстрого поиска элементов по периодам и координатам
+  // Индексы 100%-строк для быстрого поиска "донора" по периоду/координатам.
   const items100percentMaps: Record<string, Map<string, any>> = {};
   Object.entries(items100percent).forEach(([postfix, items]: [string, any]) => {
     if (Array.isArray(items) && items.length) {
@@ -407,8 +498,12 @@ export const calculateColumnsValues = (
     }
   });
 
-  // Оптимизация: создаем Map для поиска похожих элементов
-  const dataMapForSimilar = needFullfill
+  // Индекс всех строк по (period, product, market), нужен для:
+  // - needFullfill,
+  // - логики transfer prev -> cur в режиме comparison_period_prev.
+  const needDataMapForSimilar =
+    needFullfill || (needTransferPrevToCur && useComparisonPeriodPrev);
+  const dataMapForSimilar = needDataMapForSimilar
     ? (() => {
         const map = new Map<string, any>();
         filteredData.forEach((item_inner: any) => {
@@ -422,7 +517,12 @@ export const calculateColumnsValues = (
       })()
     : null;
 
-  //  этап подстановки фактов из 100х элементов в обычные элементы + перенос prev => cur
+  // Главный проход по итоговым строкам:
+  // 1) подставляем пропущенные значения из 100%-строк,
+  // 2) при needTransferPrevToCur копируем _COMP -> _CUR,
+  // 3) в режиме comparison_period_prev для comparison_period
+  //    подменяем _COMP значениями из comparison_period_prev.
+
   allItems.forEach(item => {
     const itemKeys = Object.keys(item);
     const itemKeysSet = new Set(itemKeys);
@@ -483,10 +583,11 @@ export const calculateColumnsValues = (
         }
       }
     });
-
+    // Перенос "_COMP -> _CUR" делаем только для строк периодов сравнения.
     if (
       needTransferPrevToCur &&
-      comparsionPeriodListSet.has(item[coordinateKeys.period])
+      (comparsionPeriodListSet.has(item[coordinateKeys.period]) ||
+        comparisonPeriodPrevListSet.has(item[coordinateKeys.period]))
     ) {
       itemKeys.forEach(key => {
         const replacedKey = key?.replace(
@@ -499,6 +600,7 @@ export const calculateColumnsValues = (
           itemKeysSet.has(replacedKey)
         ) {
           item[replacedKey] = item[key];
+
           // if (dropPrevInTransfer) {
           //   item[key] = null;
           // }
@@ -506,8 +608,44 @@ export const calculateColumnsValues = (
       });
     }
   });
+  // если включен useComparisonPeriodPrev, то переносим значения из comparison_period_prev в comparison_period
+  if (useComparisonPeriodPrev) {
+    allItems.forEach(item => {
+      if (
+        needTransferPrevToCur &&
+        comparsionPeriodListSet.has(item[coordinateKeys.period])
+      ) {
+        const itemKeys = Object.keys(item);
+        const itemKeysSet = new Set(itemKeys);
+        const hasProdTag = itemKeysSet.has(coordinateKeys.product);
+        const hasMktTag = itemKeysSet.has(coordinateKeys.market);
+        const itemPeriod = item[coordinateKeys.period];
+        const transferCompPeriod = comparisonToPrevPeriodMap.get(itemPeriod);
+        const transferPrevPeriod =
+          comparisonPrevToComparisonMap.get(itemPeriod);
+        const transferPeriod = transferCompPeriod || transferPrevPeriod;
+        const transferProduct = hasProdTag ? item[coordinateKeys.product] : '';
+        const transferMarket = hasMktTag ? item[coordinateKeys.market] : '';
+        const transferLookupKey = `${transferPeriod}|||${transferProduct}|||${transferMarket}`;
+        const transferItem = transferPeriod
+          ? dataMapForSimilar?.get(transferLookupKey)
+          : null;
+        if (transferItem) {
+          itemKeys.forEach(key => {
+            if (
+              key.includes(coordinateKeys.periodTypes.previous) &&
+              typeof transferItem[key] === 'number'
+            ) {
+              item[key] = transferItem[key];
+            }
+          });
+        }
+      }
+    });
+  }
 
-  // Оптимизация: создаем Map для поиска похожих элементов по координатам
+  // Индекс для режима группировки по периодам:
+  // по (product, market, period) ищем строку-донора.
   const allItemsMapByCoords = useGroupOnPeriods
     ? (() => {
         const map = new Map<string, any>();
@@ -522,8 +660,8 @@ export const calculateColumnsValues = (
       })()
     : null;
 
-  // тут подставляем значения из текущего в предыдущий период если пустое
-  // возможно дублирует 684 - 728
+  // Если включен useGroupOnPeriods, дозаполняем null-значения
+  // значениями из связанного периода по тем же координатам.
   if (useGroupOnPeriods && allItemsMapByCoords) {
     allItems.forEach(item => {
       if (periodListSet.has(item[coordinateKeys.period])) {
@@ -547,6 +685,8 @@ export const calculateColumnsValues = (
       }
     });
   }
+  // Если идентификатор периода в выдаче не нужен -
+  // удаляем служебное поле и оставляем "чистое" имя периода.
   if (dropPeriodIdentifier) {
     allItems.forEach(item => {
       delete item[coordinateKeys.periodIdentifier];
@@ -555,8 +695,11 @@ export const calculateColumnsValues = (
     });
   }
 
+  // filteredItems - финальный список перед возвратом.
   let filteredItems = allItems;
 
+  // Скрываем comparison_period строки из выдачи, если включен флаг.
+  // В режиме групп помечаем needToDrop, чтобы не сломать групповую логику.
   if (hidePrevInResult) {
     if (formData.useGroups && state.selectors?.groupsEnabled) {
       filteredItems.forEach(item => {
@@ -571,7 +714,8 @@ export const calculateColumnsValues = (
     }
   }
 
-  // добавлено автозаполнение нулями базовых фактов если их значение null
+  // Если "показывать null-факты" выключено - заменяем null на 0
+  // только в ключах периодных значений (_CUR/_COMP).
   if (!formData.show_null_facts) {
     filteredItems.forEach(el => {
       Object.keys(el).forEach(key => {
@@ -586,7 +730,9 @@ export const calculateColumnsValues = (
     });
   }
 
-  // Возвращаем данные и значение others удаляя временные элементы которые мы добавляли для others
+  // Возвращаем:
+  // - data: основной результат без временных others-строк,
+  // - othersValue: отдельный набор others, если он включен.
   return {
     data: filteredItems.filter(item => !item.dropTempFact),
     othersValue: othersValue

@@ -2,12 +2,20 @@ import React, { useState } from 'react';
 import { styled, t, useTheme } from '@superset-ui/core';
 import { Radio } from 'src/components/Radio';
 import { StyledModal } from '../../../../../../../../../../components/Modal';
-import { SetModalType, ShareTypeValue } from '../../../../../types';
-import { SetActionModalType, ShareType } from '../../../../../constants';
+import {
+  CopyTypeValue,
+  SetModalType,
+  ShareTypeValue,
+} from '../../../../../types';
+import {
+  CopyType,
+  SetActionModalType,
+  ShareType,
+} from '../../../../../constants';
 import Button from '../../../../../../../../../../components/Button';
 
 const StyledModalWrapper = styled(StyledModal)`
-  width: ${({ theme }) => theme.gridUnit * 80}px !important;
+  min-width: ${({ theme }) => theme.gridUnit * 80}px !important;
   .ant-modal-body {
     padding: 0;
   }
@@ -23,9 +31,10 @@ interface SetActionModalProps {
   modalType: SetModalType;
   isOpen: boolean;
   onCancel: () => void;
-  onSave: (type?: ShareTypeValue) => void;
+  onSave: (type?: ShareTypeValue | CopyTypeValue) => void;
   isExternalUser?: boolean;
   isSelectionMode?: boolean;
+  isDeepCopyDisabled?: boolean;
 }
 
 export const Modal = ({
@@ -35,9 +44,11 @@ export const Modal = ({
   onSave,
   isExternalUser,
   isSelectionMode,
+  isDeepCopyDisabled,
 }: SetActionModalProps) => {
   const theme = useTheme();
   const [shareType, setShareType] = useState<ShareTypeValue>(ShareType.ALL);
+  const [copyType, setCopyType] = useState<CopyTypeValue>(CopyType.REGULAR);
 
   const getModalConfig = () => {
     switch (modalType) {
@@ -74,6 +85,42 @@ export const Modal = ({
             </Radio.Group>
           ),
           primaryButtonName: t('Share'),
+          primaryButtonType: 'primary' as const,
+        };
+      case SetActionModalType.COPY:
+        return {
+          title: t('Copy'),
+          description: t(
+            isSelectionMode
+              ? 'The selection contains custom products. Select the desired action:'
+              : 'The set contains custom products. Select the desired action:',
+          ),
+          options: (
+            <Radio.Group
+              value={copyType}
+              onChange={e => setCopyType(e.target.value)}
+              style={{ display: 'flex', flexDirection: 'column' }}
+            >
+              <Radio
+                value={CopyType.REGULAR}
+                style={{ margin: `${theme.gridUnit * 2}px 0px` }}
+              >
+                {t(
+                  isSelectionMode
+                    ? 'Copy the selection and keep the original custom products'
+                    : 'Copy the set and keep the original custom products',
+                )}
+              </Radio>
+              <Radio value={CopyType.DEEP} disabled={isDeepCopyDisabled}>
+                {t(
+                  isSelectionMode
+                    ? 'Copy the selection and create copies of the original custom products'
+                    : 'Copy the set and create copies of the original custom products',
+                )}
+              </Radio>
+            </Radio.Group>
+          ),
+          primaryButtonName: t('Copy'),
           primaryButtonType: 'primary' as const,
         };
       case SetActionModalType.UNSHARE:
@@ -120,11 +167,15 @@ export const Modal = ({
       footer={[
         <Button onClick={onCancel}>{t('Cancel')}</Button>,
         <Button
-          onClick={() =>
-            modalType === SetActionModalType.SHARE
-              ? onSave(shareType)
-              : onSave()
-          }
+          onClick={() => {
+            if (modalType === SetActionModalType.SHARE) {
+              onSave(shareType);
+            } else if (modalType === SetActionModalType.COPY) {
+              onSave(copyType);
+            } else {
+              onSave();
+            }
+          }}
           buttonStyle={config.primaryButtonType}
         >
           {t(config.primaryButtonName)}
@@ -133,7 +184,9 @@ export const Modal = ({
     >
       <StyledModalBody>
         {config.description}
-        {!isExternalUser && config.options}
+        {modalType === SetActionModalType.SHARE
+          ? !isExternalUser && config.options
+          : config.options}
       </StyledModalBody>
     </StyledModalWrapper>
   );

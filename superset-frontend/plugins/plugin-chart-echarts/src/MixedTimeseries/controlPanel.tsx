@@ -45,6 +45,7 @@ import {
   showHeaderProduct,
   showHeader100Product,
   showXAxisControl,
+  hideXAxisLineControl,
   showYAxisControl,
   truncateXAxis,
   xAxisBounds,
@@ -55,6 +56,8 @@ import {
   othersSection,
   showHeaderPeriod,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   legendAdvancedSection,
 } from '../controls';
 
@@ -336,7 +339,12 @@ const config: ControlPanelConfig = {
     {
       label: t('Shared query fields'),
       expanded: true,
-      controlSetRows: [['x_axis_substitute'], ['x_axis'], ['time_grain_sqla']],
+      controlSetRows: [
+        ['x_axis_substitute'],
+        ['x_axis'],
+        ['time_grain_sqla'],
+        ...sections.sortByFactControls,
+      ],
     },
     createQuerySection(t('Query A'), ''),
     createAdvancedAnalyticsSection(t('Advanced analytics Query A'), ''),
@@ -358,6 +366,8 @@ const config: ControlPanelConfig = {
         [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -378,7 +388,29 @@ const config: ControlPanelConfig = {
               default: DEFAULT_FORM_DATA.valueFontSize,
               description: t('Font size for value labels'),
               visibility: ({ controls }: any) =>
-                Boolean(controls?.show_value?.value),
+                Boolean(
+                  controls?.show_value?.value || controls?.show_valueB?.value,
+                ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'seriesLabelAutoIndentFontSize',
+            config: {
+              type: 'TextControl',
+              label: t('Auto indent label font size'),
+              renderTrigger: true,
+              isInt: true,
+              default: DEFAULT_FORM_DATA.seriesLabelAutoIndentFontSize,
+              description: t(
+                'Font size for the labels rendered by "Series label auto indent"',
+              ),
+              visibility: ({ controls }: any) =>
+                Boolean(
+                  controls?.seriesLabelAutoIndent?.value ||
+                    controls?.seriesLabelAutoIndentB?.value,
+                ),
             },
           },
         ],
@@ -398,6 +430,7 @@ const config: ControlPanelConfig = {
         ...legendAdvancedSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [showXAxisControl],
+        [hideXAxisLineControl],
         ...xAxisTruncateSection,
         ['x_axis_time_format'],
         [xAxisLabelRotation],
@@ -446,6 +479,23 @@ const config: ControlPanelConfig = {
                 'Automatically set primary Y-axis minimum to the smallest data value minus 10%. ' +
                   'Prevents lines from clustering near the bottom when values are close together. ' +
                   'Applies to primary axis only. Has no effect when Primary Y-axis Bounds minimum is set manually.',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'dynamicYAxisMax',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Dynamic Y Axis Maximum'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'Set the primary Y-axis maximum to the largest data value ' +
+                  '(stacked total for stacked charts) rounded up to the axis tick precision, ' +
+                  'instead of the next nice value. ' +
+                  'Applies to primary axis only. Has no effect when Primary Y-axis Bounds maximum is set manually.',
               ),
             },
           },
@@ -566,6 +616,7 @@ const config: ControlPanelConfig = {
       ],
     },
     sections.factsSettingsControls,
+    sections.factLimitsAxisSection,
     {
       label: t('Others'),
       expanded: true,

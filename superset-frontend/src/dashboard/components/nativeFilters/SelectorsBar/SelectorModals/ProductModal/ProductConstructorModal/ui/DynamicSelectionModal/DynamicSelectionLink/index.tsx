@@ -4,7 +4,7 @@ import Button from '../../../../../../../../../../components/Button';
 import { DynamicSelectionModal } from '../index';
 
 const StyledButton = styled(Button)`
-  margin: ${({ theme }) => theme.gridUnit}px;
+  margin-left: ${({ theme }) => theme.gridUnit}px;
   padding-top: ${({ theme }) => theme.gridUnit * 0.5}px;
 `;
 
@@ -17,7 +17,7 @@ const Container = styled.div`
 
 interface Props {
   children: React.ReactNode;
-  onSave: (name: string) => boolean;
+  onSave: (name: string) => boolean | Promise<boolean>;
   disabled: boolean;
   type: 'rating' | 'selection';
 }
@@ -29,8 +29,8 @@ const DynamicSelectionLink = ({ children, onSave, disabled, type }: Props) => {
     setIsOpen(false);
   };
 
-  const save = (name: string) => {
-    const success = onSave(name);
+  const save = async (name: string) => {
+    const success = await onSave(name);
     if (success) {
       setIsOpen(false);
       return true;

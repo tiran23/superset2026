@@ -8,6 +8,20 @@ interface MarketOption {
   value: string;
 }
 
+export interface CustomData {
+  items: ProductOption[];
+  // The constructor mode the custom product was built in
+  baseType?: 'basic' | 'advanced';
+  // Server metadata, present once a custom product is persisted via the
+  // custom_products API. Absent for purely local/draft products.
+  id?: number;
+  ownerUsername?: string;
+  isMine?: boolean;
+  isShared?: boolean;
+  isSharedInternal?: boolean;
+  updatedAt?: string;
+}
+
 export interface DynamicData {
   hierarchyName: string;
   hierarchyId: number;
@@ -49,13 +63,14 @@ export interface ProductOption {
   type: string;
   title: string;
   fullTitle: string;
-  productMode: 'basic' | 'advanced' | 'dynamic';
+  productMode: 'basic' | 'advanced' | 'dynamic' | 'custom';
   containedProducts?: {
     level: number;
     type: string;
     name: string;
   }[];
   dynamicData?: DynamicData;
+  customData?: CustomData;
   dynamicParentKey?: string;
   hierarchyId: number;
   level: number;
@@ -65,7 +80,7 @@ export interface ProductDictOption extends DataNode {
   type: string;
   parent?: string;
   fullTitle: string;
-  productMode: 'basic' | 'advanced' | 'dynamic';
+  productMode: 'basic' | 'advanced' | 'dynamic' | 'custom';
   containedProducts?: {
     level: number;
     type: string;
@@ -117,6 +132,9 @@ interface MarketType extends Param {
 
 export interface ProductType extends Param {
   isLoading?: boolean;
+  // A custom product was edited in the constructor. Its contents changed while its selection identity
+  // (`custom-<id>`) did not, so this flag carries the change instead. Cleared on apply.
+  customProductsDirty?: boolean;
   options: ProductOption[];
   optionsSource?: 'set' | 'selection' | 'filterSelection' | 'default';
   settingsModal?: ReactNode;

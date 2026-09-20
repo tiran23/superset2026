@@ -4,7 +4,10 @@ import { styled, t } from '@superset-ui/core';
 
 import {
   Container,
+  StyledAcceptIcon,
   StyledBottomWarning,
+  StyledCancelIcon,
+  StyledEditIcon,
   StyledInfoIcon,
   StyledItemTitle,
   StyledShowMoreButton,
@@ -20,11 +23,17 @@ import { theme } from '../../../../../../../preamble';
 import Icons from '../../../../../../../components/Icons';
 import Popover from '../../../../../../../components/Popover';
 import { ProductOption } from '../../../../../../features/selectors/types';
-import DynamicRatingInfo from '../../ProductModal/ProductConstructorModal/ui/DynamicRatingInfo';
+import DynamicProductInfo from '../../ProductModal/ProductConstructorModal/ui/DynamicProductInfo';
+import { Input } from '../../../../../../../components/Input';
 
 const VISIBLE_ITEMS_COUNT = 150;
 const SHOW_MORE_ITEMS_COUNT = 100;
-const TAB_SIZE = theme.gridUnit * 4;
+
+const REMOVE_ALT_BY_TYPE = {
+  market: 'RemoveMarket',
+  product: 'RemoveProduct',
+  fact: 'RemoveFact',
+};
 
 interface Props {
   onChange: (id: string | number) => void;
@@ -33,8 +42,20 @@ interface Props {
   onRemove: (id: string | number) => void;
   checkedData: Array<DataNode & { fullTitle?: string }>;
   onRearrange: (dragIndex: number, targetIndex: number) => void;
-  type: 'market' | 'product';
+  type: 'market' | 'product' | 'fact';
   maxQuantity: number;
+  // Элементы, которые нельзя удалить из выборки (например, факт по умолчанию)
+  nonRemovableIds?: Array<string | number>;
+  editingDynamicId?: string | null;
+  editingDynamicName?: string;
+  onStartEditDynamic?: (id: string) => void | Promise<void>;
+  onCancelEditDynamic?: () => void;
+  onAcceptEditDynamic?: () => void;
+  onEditingNameChange?: (name: string) => void;
+  onStartEditCustom?: (product: ProductOption) => void;
+  onEnsureCustomLoaded?: (product: ProductOption) => Promise<ProductOption>;
+  isCustomMode?: boolean;
+  canEditCustom?: boolean;
 }
 
 const StyledCollapse = styled(Collapse)`
@@ -42,15 +63,20 @@ const StyledCollapse = styled(Collapse)`
     .ant-collapse-header {
       font-weight: bold;
       margin: ${({ theme }) =>
-        `-${theme.gridUnit * 2.5}px -${theme.gridUnit * 4.5}px`};
+        `-${theme.gridUnit * 2.5}px 0 -${theme.gridUnit * 2.5}px -${
+          theme.gridUnit * 4.5
+        }px`};
       text-transform: uppercase;
       padding-left: ${({ theme }) => theme.gridUnit * 8.25}px;
+      padding-right: ${({ theme }) => theme.gridUnit * 12}px;
     }
     .ant-collapse-content-box {
       padding-left: ${({ theme }) => theme.gridUnit * 3.5}px;
+      padding-right: 0;
       padding-top: ${({ theme }) => theme.gridUnit}px !important;
     }
   }
+  min-width: 0;
   border-radius: ${({ theme }) => theme.gridUnit}px;
   margin-bottom: ${({ theme }) => -theme.gridUnit * 0.25}px;
 `;
@@ -65,7 +91,18 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
       onRearrange,
       type,
       maxQuantity,
+      nonRemovableIds = [],
       formatTitle = v => v,
+      editingDynamicId = null,
+      editingDynamicName = '',
+      onStartEditDynamic,
+      onCancelEditDynamic,
+      onAcceptEditDynamic,
+      onEditingNameChange,
+      onStartEditCustom,
+      onEnsureCustomLoaded,
+      isCustomMode = false,
+      canEditCustom = true,
     },
     ref,
   ) => {
@@ -75,6 +112,9 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
       useState(VISIBLE_ITEMS_COUNT);
     const [visibleDynamicItemsCountById, setVisibleDynamicItemsCountById] =
       useState<Record<string, number>>({});
+    const [loadingCustomById, setLoadingCustomById] = useState<
+      Record<string, boolean>
+    >({});
 
     const displayData = checkedData.slice(0, visibleItemsCount);
     const hasMoreItems = checkedData.length > visibleItemsCount;
@@ -86,32 +126,177 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
         title,
         productMode,
         dynamicData,
+        customData,
       } = item as ProductOption;
 
       const idKey = String(id);
       const visibleDynamicItemsCount =
         visibleDynamicItemsCountById[idKey] ?? VISIBLE_ITEMS_COUNT;
-      const dynamicItems = dynamicData?.items || [];
-      const visibleDynamicItems = dynamicItems.slice(
-        0,
-        visibleDynamicItemsCount,
-      );
-      const hasMoreDynamicItems =
-        dynamicItems.length > visibleDynamicItemsCount;
+      const groupItems =
+        productMode === 'custom'
+          ? customData?.items || []
+          : dynamicData?.items || [];
+      const visibleDynamicItems = groupItems.slice(0, visibleDynamicItemsCount);
+      const hasMoreDynamicItems = groupItems.length > visibleDynamicItemsCount;
 
       const isActive = currentSelectorId === id;
+      const isBeingEdited = editingDynamicId === idKey;
+      const isDynamicEditActive = editingDynamicId !== null;
+      const isAnyEditActive = isDynamicEditActive || isCustomMode;
+      const isOwnCustom = customData?.isMine === true;
+      const isRemovable = !nonRemovableIds.includes(id);
+
+      const isLoadingCustom = !!loadingCustomById[idKey];
+
+      // Custom products restored from a saved selection arrive without their
+      // contained items (the list endpoint is lightweight), so fetch them lazily
+      // when the preview panel is first expanded.
+      const handleCustomExpand = async (key: string | string[]) => {
+        const expanded = Array.isArray(key) ? key.length > 0 : !!key;
+        if (
+          !expanded ||
+          groupItems.length > 0 ||
+          isLoadingCustom ||
+          !onEnsureCustomLoaded
+        ) {
+          return;
+        }
+        setLoadingCustomById(prev => ({ ...prev, [idKey]: true }));
+        try {
+          await onEnsureCustomLoaded(item as ProductOption);
+        } finally {
+          setLoadingCustomById(prev => ({ ...prev, [idKey]: false }));
+        }
+      };
 
       return (
         <StyledItemTitle
           role="tab"
           key={`selector-title-tab-${id}`}
-          onClick={() => onChange(id)}
+          onClick={() => !isDynamicEditActive && onChange(id)}
           className={isActive ? 'active' : ''}
         >
-          {productMode !== 'dynamic' ? (
-            <div css={{ display: 'flex', width: '100%' }}>
+          {productMode !== 'dynamic' && productMode !== 'custom' ? (
+            <div
+              css={{
+                display: 'flex',
+                width: '100%',
+                paddingRight: theme.gridUnit * 7,
+              }}
+            >
               <StyledText>{formatTitle(title as string)}</StyledText>
             </div>
+          ) : productMode === 'custom' ? (
+            <StyledCollapse
+              ghost
+              style={{ width: '100%' }}
+              onChange={handleCustomExpand}
+            >
+              <Panel
+                key="custom"
+                header={
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: theme.gridUnit * 0.5,
+                      maxWidth: '100%',
+                    }}
+                  >
+                    <span
+                      style={{
+                        lineHeight: 1,
+                        marginBottom: theme.gridUnit / 2,
+                        flexShrink: 0,
+                      }}
+                    >
+                      (∑)
+                    </span>
+                    <span
+                      title={title as string}
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {title}
+                    </span>
+                    {isOwnCustom &&
+                      (customData?.isShared ? (
+                        <Icons.ShareAltOutlined
+                          iconSize="m"
+                          style={{
+                            color: theme.colors.grayscale.light1,
+                            marginLeft: theme.gridUnit * 0.5,
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : customData?.isSharedInternal ? (
+                        <Icons.TeamOutlined
+                          iconSize="m"
+                          style={{
+                            color: theme.colors.grayscale.light1,
+                            marginLeft: theme.gridUnit * 0.5,
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : null)}
+                  </span>
+                }
+              >
+                <div
+                  style={{
+                    maxHeight: theme.gridUnit * 30,
+                    overflowY: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: theme.gridUnit * 1.5,
+                  }}
+                >
+                  {isLoadingCustom ? (
+                    <div>{t('Loading...')}</div>
+                  ) : groupItems.length ? (
+                    <>
+                      {visibleDynamicItems.map((customItem, index) => (
+                        <div key={index}>{formatTitle(customItem.title)}</div>
+                      ))}
+                      {hasMoreDynamicItems && (
+                        <StyledShowMoreButton
+                          onClick={e => {
+                            e.stopPropagation();
+                            setVisibleDynamicItemsCountById(prev => ({
+                              ...prev,
+                              [idKey]:
+                                (prev[idKey] ?? VISIBLE_ITEMS_COUNT) +
+                                SHOW_MORE_ITEMS_COUNT,
+                            }));
+                          }}
+                        >
+                          {t('Show more')}
+                        </StyledShowMoreButton>
+                      )}
+                    </>
+                  ) : (
+                    <div>{t('No items')}</div>
+                  )}
+                </div>
+              </Panel>
+            </StyledCollapse>
+          ) : isBeingEdited ? (
+            <Input
+              bordered={false}
+              value={editingDynamicName.toUpperCase()}
+              onChange={e => onEditingNameChange?.(e.target.value)}
+              onClick={e => e.stopPropagation()}
+              autoFocus
+              style={{
+                border: 'none',
+                padding: `${theme.gridUnit * 0.375}px ${
+                  theme.gridUnit * 19
+                }px ${theme.gridUnit * 0.375}px ${theme.gridUnit * 1.5}px`,
+              }}
+            />
           ) : (
             <StyledCollapse ghost style={{ width: '100%' }}>
               <Panel
@@ -124,89 +309,27 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
                       alignItems: 'center',
                     }}
                   >
-                    {title}
+                    <span
+                      title={title as string}
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {title}
+                    </span>
                     <Popover
                       align={{
                         offset: [-theme.gridUnit * 3, -theme.gridUnit * 0.5],
                       }}
-                      content={
-                        <div
-                          style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            borderRadius: theme.gridUnit,
-                            gap: theme.gridUnit,
-                            maxHeight: theme.gridUnit * 100,
-                            overflowY: 'auto',
-                          }}
-                        >
-                          {dynamicData?.ratingData && (
-                            <DynamicRatingInfo
-                              ratingData={dynamicData?.ratingData}
-                            />
-                          )}
-                          <span
-                            style={{ fontWeight: 'bold', fontStyle: 'italic' }}
-                          >
-                            {dynamicData?.hierarchyName}
-                          </span>
-                          {dynamicData?.hierarchy
-                            ?.filter(
-                              level =>
-                                level.selected || level.filteredNames?.length,
-                            )
-                            .map(level => {
-                              const hasFilteredNames =
-                                level.filteredNames?.length > 0;
-
-                              return (
-                                <div
-                                  key={level.name}
-                                  style={{
-                                    paddingLeft: TAB_SIZE,
-                                  }}
-                                >
-                                  <span
-                                    style={{
-                                      textDecoration: level.selected
-                                        ? 'underline'
-                                        : 'none',
-                                      fontWeight: level.selected
-                                        ? 'bold'
-                                        : 'normal',
-                                    }}
-                                  >
-                                    {level.name}
-                                  </span>
-                                  {hasFilteredNames && level.reversedFilter && (
-                                    <div
-                                      style={{
-                                        paddingLeft: TAB_SIZE,
-                                        color: theme.colors.grayscale.base,
-                                      }}
-                                    >
-                                      {`${t('All except')}:`}
-                                    </div>
-                                  )}
-                                  {hasFilteredNames &&
-                                    level.filteredNames.map((name, i) => (
-                                      <div
-                                        key={`${level.name}-${i}`}
-                                        style={{ paddingLeft: TAB_SIZE }}
-                                      >
-                                        {name}
-                                      </div>
-                                    ))}
-                                </div>
-                              );
-                            })}
-                        </div>
-                      }
+                      content={<DynamicProductInfo dynamicData={dynamicData} />}
                       trigger={['click']}
                       placement="bottomLeft"
                     >
                       <Icons.Eye
                         iconSize="l"
+                        style={{ flexShrink: 0 }}
                         onClick={e => {
                           e.stopPropagation();
                         }}
@@ -224,7 +347,7 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
                     gap: theme.gridUnit * 1.5,
                   }}
                 >
-                  {dynamicItems.length ? (
+                  {groupItems.length ? (
                     <>
                       {visibleDynamicItems.map((dynamicItem, index) => (
                         <div key={index}>{formatTitle(dynamicItem.title)}</div>
@@ -253,15 +376,84 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
             </StyledCollapse>
           )}
 
-          <div css={{ alignSelf: 'start', marginLeft: 'auto', zIndex: 3 }}>
-            <StyledTrashIcon
-              iconSize="xl"
-              onClick={event => {
-                event.stopPropagation();
-                onRemove(id);
-              }}
-              alt={type === 'market' ? 'RemoveMarket' : 'RemoveProduct'}
-            />
+          <div
+            style={{
+              position: 'absolute',
+              top: theme.gridUnit,
+              right: theme.gridUnit * 2,
+              zIndex: 3,
+              display: 'flex',
+              alignItems: 'center',
+              gap: theme.gridUnit,
+            }}
+          >
+            {productMode === 'dynamic' &&
+              (isBeingEdited ? (
+                <>
+                  <StyledAcceptIcon
+                    iconSize="xl"
+                    onClick={event => {
+                      event.stopPropagation();
+                      onAcceptEditDynamic?.();
+                    }}
+                  />
+                  <StyledCancelIcon
+                    iconSize="xl"
+                    onClick={event => {
+                      event.stopPropagation();
+                      onCancelEditDynamic?.();
+                    }}
+                  />
+                </>
+              ) : (
+                <StyledEditIcon
+                  iconSize="xl"
+                  onClick={event => {
+                    event.stopPropagation();
+                    if (!isAnyEditActive) {
+                      onChange(id);
+                      onStartEditDynamic?.(idKey);
+                    }
+                  }}
+                  style={{
+                    opacity: isAnyEditActive ? 0.3 : 1,
+                    pointerEvents: isAnyEditActive ? 'none' : 'auto',
+                  }}
+                />
+              ))}
+            {productMode === 'custom' && isOwnCustom && canEditCustom && (
+              <StyledEditIcon
+                iconSize="xl"
+                onClick={event => {
+                  event.stopPropagation();
+                  if (!isAnyEditActive) {
+                    onStartEditCustom?.(item as ProductOption);
+                  }
+                }}
+                style={{
+                  opacity: isAnyEditActive ? 0.3 : 1,
+                  pointerEvents: isAnyEditActive ? 'none' : 'auto',
+                }}
+              />
+            )}
+            {isRemovable && (
+              <StyledTrashIcon
+                iconSize="xl"
+                onClick={event => {
+                  event.stopPropagation();
+                  if (!isDynamicEditActive) onRemove(id);
+                }}
+                style={{
+                  opacity: isDynamicEditActive ? 0.3 : 1,
+                  pointerEvents: isDynamicEditActive ? 'none' : 'auto',
+                  marginTop:
+                    productMode === 'dynamic' || productMode === 'custom'
+                      ? undefined
+                      : -theme.gridUnit * 0.5,
+                }}
+                alt={REMOVE_ALT_BY_TYPE[type]}
+              />
+            )}
           </div>
         </StyledItemTitle>
       );
@@ -306,10 +498,12 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
           )}
         </Container>
 
-        <StyledBottomWarning>
-          <StyledInfoIcon iconSize="l" />
-          min: 1, max: {maxQuantity}
-        </StyledBottomWarning>
+        {!isCustomMode && (
+          <StyledBottomWarning>
+            <StyledInfoIcon iconSize="l" />
+            min: 1, max: {maxQuantity}
+          </StyledBottomWarning>
+        )}
       </StyledWrapper>
     );
   },

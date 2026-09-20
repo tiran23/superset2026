@@ -9,6 +9,7 @@ interface PivotOptions {
     string,
     'SUM' | 'AVG' | 'MIN' | 'MAX' | 'COUNT' | 'COUNT_DISTINCT'
   >; // тип агрегации по каждой метрике
+  preserveOrder?: boolean;
 }
 
 /**
@@ -27,7 +28,12 @@ export function pivotByMulti(
   valueKeys: string[], // метрики
   options: PivotOptions = {},
 ): Row[] {
-  const { fill = null, colSeparator = ', ', colLabelBuilder } = options;
+  const {
+    fill = null,
+    colSeparator = ', ',
+    colLabelBuilder,
+    preserveOrder = false,
+  } = options;
 
   if (!data.length) return [];
 
@@ -177,16 +183,17 @@ export function pivotByMulti(
     result.push(out);
   }
 
-  // Сортировка результата по строковым ключам (как правило удобно)
-  result.sort((a, b) => {
-    for (const rk of rowKeys) {
-      const av = String(a[rk] ?? '');
-      const bv = String(b[rk] ?? '');
-      const cmp = av.localeCompare(bv);
-      if (cmp !== 0) return cmp;
-    }
-    return 0;
-  });
+  if (!preserveOrder) {
+    result.sort((a, b) => {
+      for (const rk of rowKeys) {
+        const av = String(a[rk] ?? '');
+        const bv = String(b[rk] ?? '');
+        const cmp = av.localeCompare(bv);
+        if (cmp !== 0) return cmp;
+      }
+      return 0;
+    });
+  }
 
   return result;
 }

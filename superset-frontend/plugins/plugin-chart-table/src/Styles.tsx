@@ -19,8 +19,12 @@
 
 import { css, styled } from '@superset-ui/core';
 
-export default styled.div<{ pinFirstCol?: boolean; pinFirstRow?: boolean }>`
-  ${({ theme, pinFirstCol, pinFirstRow }) => css`
+export default styled.div<{
+  pinFirstCol?: boolean;
+  pinFirstRow?: boolean;
+  disableLineWrap?: boolean;
+}>`
+  ${({ theme, pinFirstCol, pinFirstRow, disableLineWrap }) => css`
     table {
       width: 100%;
       min-width: auto;
@@ -155,5 +159,22 @@ export default styled.div<{ pinFirstCol?: boolean; pinFirstRow?: boolean }>`
       text-align: center;
       padding: 1em 0.6em;
     }
+
+    ${disableLineWrap &&
+    css`
+      table {
+        table-layout: fixed;
+      }
+      .dt-no-wrap-cell {
+        display: block;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      th .dt-no-wrap-cell {
+        min-width: 0;
+      }
+    `}
   `}
 `;

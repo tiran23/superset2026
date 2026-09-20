@@ -36,7 +36,7 @@ import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
 import backgroundStyleOptions from 'src/dashboard/util/backgroundStyleOptions';
 import { componentShape } from 'src/dashboard/util/propShapes';
 import { BACKGROUND_TRANSPARENT } from 'src/dashboard/util/constants';
-import { EMPTY_CONTAINER_Z_INDEX } from 'src/dashboard/constants';
+import PercentHeightStack from './PercentHeightStack';
 
 const propTypes = {
   id: PropTypes.string.isRequired,
@@ -64,14 +64,10 @@ const propTypes = {
 const defaultProps = {};
 
 const ColumnStyles = styled.div`
-  ${({ theme, editMode }) => css`
+  ${({ theme }) => css`
     &.grid-column {
       width: 100%;
       position: relative;
-
-      & > :not(.hover-menu):not(:last-child) {
-        ${!editMode && `margin-bottom: ${theme.gridUnit * 2}px;`}
-      }
     }
 
     .dashboard--editing &:after {
@@ -92,20 +88,50 @@ const ColumnStyles = styled.div`
     }
 
     & .empty-droptarget {
+      /* z-index raised only while dragging (DashboardWrapper) */
       &.droptarget-edge {
         position: absolute;
-        z-index: ${EMPTY_CONTAINER_Z_INDEX};
+        z-index: 0;
         &:first-child {
           inset-block-start: 0;
         }
       }
       &:first-child:not(.droptarget-edge) {
         position: absolute;
-        z-index: ${EMPTY_CONTAINER_Z_INDEX};
+        z-index: 0;
         width: 100%;
         height: 100%;
       }
+
+      /* In-flow between-item targets: don't consume %-height space */
+      &:not(.droptarget-edge):not(:first-child) {
+        height: 0;
+        margin: 0;
+        overflow: visible;
+        position: relative;
+        z-index: 0;
+
+        &:before {
+          content: '';
+        }
+
+        &:before,
+        .drop-indicator {
+          position: absolute;
+          left: 0;
+          right: 0;
+          top: ${theme.gridUnit * -2}px;
+          height: ${theme.gridUnit * 4}px;
+        }
+      }
     }
+
+    /*
+      %-height fill/overflow is scoped in PercentHeightStack
+      ([data-percent-stack-item]). Do NOT force height:100% on all column
+      descendants — that collapses content-sized widgets (NativeFilterView in
+      px mode) to min-height while text spills under the chart below.
+    */
   `}
 `;
 
@@ -235,39 +261,82 @@ class Column extends React.PureComponent {
               )}
               <ColumnStyles
                 className={cx('grid-column', backgroundStyle.className)}
-                editMode={editMode}
               >
-                {editMode && (
-                  <Droppable
-                    component={columnComponent}
-                    parentComponent={columnComponent}
-                    {...(columnItems.length === 0
-                      ? {
-                          dropToChild: true,
-                        }
-                      : {
-                          component: columnItems[0],
-                        })}
-                    depth={depth}
-                    index={0}
-                    orientation="column"
-                    onDrop={handleComponentDrop}
-                    className={cx(
-                      'empty-droptarget',
-                      columnItems.length > 0 && 'droptarget-edge',
-                    )}
-                    editMode
-                  >
-                    {({ dropIndicatorProps }) =>
-                      dropIndicatorProps && <div {...dropIndicatorProps} />
-                    }
-                  </Droppable>
-                )}
                 {columnItems.length === 0 ? (
-                  <div css={emptyColumnContentStyles}>{t('Empty column')}</div>
+                  <>
+                    {editMode && (
+                      <Droppable
+                        component={columnComponent}
+                        parentComponent={columnComponent}
+                        dropToChild
+                        depth={depth}
+                        index={0}
+                        orientation="column"
+                        onDrop={handleComponentDrop}
+                        className="empty-droptarget"
+                        editMode
+                      >
+                        {({ dropIndicatorProps }) =>
+                          dropIndicatorProps && <div {...dropIndicatorProps} />
+                        }
+                      </Droppable>
+                    )}
+                    <div css={emptyColumnContentStyles}>
+                      {t('Empty column')}
+                    </div>
+                  </>
                 ) : (
-                  columnItems.map((componentId, itemIndex) => (
-                    <React.Fragment key={componentId}>
+                  <PercentHeightStack
+                    parentId={columnComponent.id}
+                    childIds={columnItems}
+                    renderStart={
+                      editMode ? (
+                        <Droppable
+                          component={columnItems[0]}
+                          parentComponent={columnComponent}
+                          depth={depth}
+                          index={0}
+                          orientation="column"
+                          onDrop={handleComponentDrop}
+                          className={cx('empty-droptarget', 'droptarget-edge')}
+                          editMode
+                        >
+                          {({ dropIndicatorProps }) =>
+                            dropIndicatorProps && (
+                              <div {...dropIndicatorProps} />
+                            )
+                          }
+                        </Droppable>
+                      ) : null
+                    }
+                    renderBetween={
+                      editMode
+                        ? itemIndex => (
+                            <Droppable
+                              component={columnItems}
+                              parentComponent={columnComponent}
+                              depth={depth}
+                              index={itemIndex + 1}
+                              orientation="column"
+                              onDrop={handleComponentDrop}
+                              className={cx(
+                                'empty-droptarget',
+                                itemIndex === columnItems.length - 1 &&
+                                  'droptarget-edge',
+                              )}
+                              editMode
+                            >
+                              {({ dropIndicatorProps }) =>
+                                dropIndicatorProps && (
+                                  <div {...dropIndicatorProps} />
+                                )
+                              }
+                            </Droppable>
+                          )
+                        : undefined
+                    }
+                  >
+                    {(componentId, itemIndex) => (
                       <DashboardComponent
                         id={componentId}
                         parentId={columnComponent.id}
@@ -281,30 +350,8 @@ class Column extends React.PureComponent {
                         isComponentVisible={isComponentVisible}
                         onChangeTab={onChangeTab}
                       />
-                      {editMode && (
-                        <Droppable
-                          component={columnItems}
-                          parentComponent={columnComponent}
-                          depth={depth}
-                          index={itemIndex + 1}
-                          orientation="column"
-                          onDrop={handleComponentDrop}
-                          className={cx(
-                            'empty-droptarget',
-                            itemIndex === columnItems.length - 1 &&
-                              'droptarget-edge',
-                          )}
-                          editMode
-                        >
-                          {({ dropIndicatorProps }) =>
-                            dropIndicatorProps && (
-                              <div {...dropIndicatorProps} />
-                            )
-                          }
-                        </Droppable>
-                      )}
-                    </React.Fragment>
-                  ))
+                    )}
+                  </PercentHeightStack>
                 )}
               </ColumnStyles>
             </WithPopoverMenu>

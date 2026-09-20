@@ -50,14 +50,13 @@ export const getYAxisFormatter = (
   }
   const metricsArray = ensureIsArray(metrics);
   if (
-    metricsArray.length > 0 &&
     metricsArray.every(isSavedMetric) &&
     metricsArray
       .map(metric => customFormatters[metric])
       .every(
         (formatter, _, formatters) =>
           formatter instanceof CurrencyFormatter &&
-          formatter?.currency?.symbol ===
+          (formatter as CurrencyFormatter)?.currency?.symbol ===
             (formatters[0] as CurrencyFormatter)?.currency?.symbol,
       )
   ) {

@@ -257,7 +257,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         md["label_colors"] = data.get("label_colors", {})
         md["shared_label_colors"] = data.get("shared_label_colors", {})
         md["color_scheme_domain"] = data.get("color_scheme_domain", [])
-        md["cross_filters_enabled"] = data.get("cross_filters_enabled", True)
+        md["cross_filters_enabled"] = data.get("cross_filters_enabled", False)
         dashboard.json_metadata = json.dumps(md)
 
         if commit:

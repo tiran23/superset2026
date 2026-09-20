@@ -22,6 +22,7 @@ import { ReactNode } from 'react';
 import {
   LabelPositionEnum,
   LegendFormData,
+  LegendMode,
   LegendOrientation,
   LegendType,
   PaddingFormData,
@@ -100,10 +101,10 @@ export const TIMEGRAIN_TO_TIMESTAMP = {
 
 export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
   legendFontSize: 12,
-  legendMargin: null,
+  legendMargin: 10,
   legendOrientation: LegendOrientation.Top,
   legendType: LegendType.Scroll,
-  showLegend: true,
+  showLegend: LegendMode.Shown,
 };
 
 export const DEFAULT_PADDING_FORM_DATA: PaddingFormData = {
@@ -133,6 +134,34 @@ export const SHOW_HEADER_CHOICES: [ShowHeaderMode, string][] = [
 ];
 
 export const DEFAULT_SHOW_HEADER = ShowHeaderMode.DontShow;
+
+export enum HeaderPeriodSource {
+  Selector = 'selector',
+  Mapping = 'mapping',
+}
+
+export const HEADER_PERIOD_SOURCE_CHOICES: [HeaderPeriodSource, string][] = [
+  [HeaderPeriodSource.Selector, t('from selector')],
+  [HeaderPeriodSource.Mapping, t('from mapping')],
+];
+
+export const DEFAULT_HEADER_PERIOD_SOURCE = HeaderPeriodSource.Selector;
+
+export enum HeaderPeriodMappingMode {
+  AliasOnly = 'aliasOnly',
+  AliasWithLastPeriod = 'aliasWithLastPeriod',
+}
+
+export const HEADER_PERIOD_MAPPING_MODE_CHOICES: [
+  HeaderPeriodMappingMode,
+  string,
+][] = [
+  [HeaderPeriodMappingMode.AliasOnly, t('alias only')],
+  [HeaderPeriodMappingMode.AliasWithLastPeriod, t('alias + last period')],
+];
+
+export const DEFAULT_HEADER_PERIOD_MAPPING_MODE =
+  HeaderPeriodMappingMode.AliasOnly;
 
 // How far away from the mouse should the tooltip be
 export const TOOLTIP_POINTER_MARGIN = 10;

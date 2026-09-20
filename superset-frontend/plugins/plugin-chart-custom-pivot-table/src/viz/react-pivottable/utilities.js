@@ -19,6 +19,7 @@
 
 import PropTypes from 'prop-types';
 import { formatFulldesc, t } from '@superset-ui/core';
+import { MIN_COLUMNS_FOR_FUTURE } from '../types';
 
 // const PROD_NAME = 'prod_full_name';
 const PROD_NAME = 'fulldesc';
@@ -602,6 +603,19 @@ const derivers = {
   },
 };
 
+// String formatter for header lables (text => map() => join('')).
+const formatHeader = text => {
+  if (typeof text === 'string') {
+    return text
+      .split(' ')
+      .map(word => {
+        return word.length > MIN_COLUMNS_FOR_FUTURE ? word + '\n' : word + ' ';
+      })
+      .join('');
+  }
+  return text;
+};
+
 // Given an array of attribute values, convert to a key that
 // can be used in objects.
 const flatKey = attrVals => attrVals.join(String.fromCharCode(0));
@@ -687,9 +701,18 @@ class PivotData {
   }
 
   sortBySelectors(data, sortOrder, sortDesc = false) {
+    const separator = '|-|';
     return data.sort((a, b) => {
-      const indexA = sortOrder.indexOf(String(formatFulldesc(a[a.length - 1])));
-      const indexB = sortOrder.indexOf(String(formatFulldesc(b[b.length - 1])));
+      const indexA =
+        sortOrder &&
+        sortOrder.indexOf(
+          String(formatFulldesc(a[a.length - 1], undefined, separator)),
+        );
+      const indexB =
+        sortOrder &&
+        sortOrder.indexOf(
+          String(formatFulldesc(b[b.length - 1], undefined, separator)),
+        );
       if (indexA === -1 && indexB === -1) return 0;
       if (indexA === -1) return 1;
       if (indexB === -1) return -1;
@@ -964,5 +987,6 @@ export {
   getSort,
   sortAs,
   flatKey,
+  formatHeader,
   PivotData,
 };

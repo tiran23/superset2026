@@ -25,6 +25,7 @@ import {
   getIsolatedColorScale,
   getMetricLabel,
   getNumberFormatter,
+  getStarredFactLabels,
   getTimeFormatter,
   getValueFormatter,
   getXAxisCategoryFormatter,
@@ -32,6 +33,7 @@ import {
   sortBySelector,
   t,
   ValueFormatter,
+  withFactStar,
 } from '@superset-ui/core';
 import { EChartsCoreOption, PieSeriesOption } from 'echarts';
 import { CallbackDataParams } from 'echarts/types/src/util/types';
@@ -166,7 +168,15 @@ export default function transformProps(
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {
     chartLevel: undefined,
   };
-  const nameFormatter = getXAxisCategoryFormatter(true, chartLevel);
+  // Один форматтер на легенду, тултип и подписи сегментов - в него же
+  // добавляем звёздочку для фактов из estimatedFacts
+  const nameFormatter = withFactStar(
+    getXAxisCategoryFormatter(true, chartLevel) ?? String,
+    getStarredFactLabels(
+      (queriesData[0] as any)?.estimatedFacts,
+      formData.customizeOptions?.externalCodes,
+    ),
+  );
   const data = findInCols(oldData, selectedSelectors);
 
   const {

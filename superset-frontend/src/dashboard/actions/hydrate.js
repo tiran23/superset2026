@@ -132,11 +132,13 @@ export const hydrateDashboard =
       chartQueries[key] = {
         ...chart,
         id: key,
+        uuid: slice.uuid,
         form_data: applyDefaultFormData(formData),
       };
 
       slices[key] = {
         slice_id: key,
+        uuid: slice.uuid,
         slice_url: slice.slice_url,
         slice_name: slice.slice_name,
         form_data: slice.form_data,

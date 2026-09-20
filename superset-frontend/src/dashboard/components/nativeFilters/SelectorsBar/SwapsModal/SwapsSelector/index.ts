@@ -1,3 +1,9 @@
 export { SwapsSelector } from './ui/SwapsSelector';
-export { externalCodesApplier, mockColsApplier } from './utils/index';
-export { factsApplier } from 'src/dashboard/features/facts/applyFactSwaps';
+// TODO: select one of the following, currently using factsApplier
+// export { externalCodesApplier, mockColsApplier } from './utils/index';
+// export { factsApplier } from 'src/dashboard/features/facts/applyFactSwaps';
+export {
+  factsApplier,
+  externalCodesApplier,
+  mockColsApplier,
+} from './utils/index';

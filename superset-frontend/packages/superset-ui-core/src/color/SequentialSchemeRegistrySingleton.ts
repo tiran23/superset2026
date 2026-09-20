@@ -21,17 +21,12 @@ import makeSingleton from '../utils/makeSingleton';
 import ColorSchemeRegistry from './ColorSchemeRegistry';
 import SequentialScheme from './SequentialScheme';
 import schemes from './colorSchemes/sequential/d3';
-import { globalSequentialColorSchemeOverride } from './utils';
 
 class SequentialSchemeRegistry extends ColorSchemeRegistry<SequentialScheme> {
   constructor() {
     super();
 
     this.registerValue('SUPERSET_DEFAULT', schemes[0]);
-  }
-
-  get(key?: string, strict = false): SequentialScheme | undefined {
-    return super.get(globalSequentialColorSchemeOverride ?? key, strict);
   }
 }
 

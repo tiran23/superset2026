@@ -36,6 +36,8 @@ import {
   BACKGROUND_TRANSPARENT,
   GRID_DEFAULT_CHART_WIDTH,
   GRID_COLUMN_COUNT,
+  GRID_BASE_UNIT,
+  NATIVE_FILTER_VIEW_MIN_HEIGHT_PX,
 } from './constants';
 
 const typeToDefaultMetaData = {
@@ -61,6 +63,11 @@ const typeToDefaultMetaData = {
   [DYNAMIC_TYPE]: {
     width: GRID_COLUMN_COUNT,
     background: BACKGROUND_TRANSPARENT,
+    // meta.height kept for badge/seed; px mode is content-sized with min 48px
+    height: Math.max(
+      1,
+      Math.round(NATIVE_FILTER_VIEW_MIN_HEIGHT_PX / GRID_BASE_UNIT),
+    ),
   },
 };
 

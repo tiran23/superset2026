@@ -1,0 +1,119 @@
+role: Agent
+service:
+  enabled: false
+serviceHeadless:
+  enabled: false
+tolerations:
+  - operator: Exists
+
+persistence:
+  hostPath:
+    enabled: true
+    path: /var/lib/vector-audit
+
+env:
+  - name: AWS_ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef:
+        name: vector-s3-credentials
+        key: AWS_ACCESS_KEY_ID
+  - name: AWS_SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef:
+        name: vector-s3-credentials
+        key: AWS_SECRET_ACCESS_KEY
+
+extraVolumes:
+  - name: vault-secrets
+    csi:
+      driver: secrets-store.csi.k8s.io
+      readOnly: true
+      volumeAttributes:
+        secretProviderClass: vector-audit-secret-provider
+extraVolumeMounts:
+  - name: vault-secrets
+    mountPath: /vault
+    readOnly: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+customConfig:
+  data_dir: /vector-data-dir
+
+  sources:
+    superset_logs:
+      type: kubernetes_logs
+      extra_namespace_label_selector: "kubernetes.io/metadata.name=superset-prod"
+      extra_label_selector: "release=superset"
+
+  transforms:
+    audit_only:
+      type: filter
+      inputs: [superset_logs]
+      condition: 'starts_with(string!(.message), "AUDIT ")'
+
+    audit_parsed:
+      type: remap
+      inputs: [audit_only]
+      source: |
+        raw = string!(.message)
+        payload = slice!(raw, 6)
+        parsed, err = parse_json(payload)
+        if err != null {
+          . = { "parse_error": true, "raw": raw }
+        } else {
+          . = object!(parsed)
+        }
+
+    audit_route:
+      type: route
+      inputs: [audit_parsed]
+      route:
+        deadletter: '.parse_error == true'
+        events: '.parse_error != true'
+
+  sinks:
+    s3_audit:
+      type: aws_s3
+      inputs: [audit_route.events]
+      bucket: prod-bi-audit-logs
+      key_prefix: '%Y-%m-%d/'
+      compression: gzip
+      encoding:
+        codec: json
+      framing:
+        method: newline_delimited
+      endpoint: https://storage.yandexcloud.net
+      region: ru-central1
+      healthcheck:
+        enabled: false
+      batch:
+        timeout_secs: 300
+      buffer:
+        type: disk
+        max_size: 268435488
+
+    s3_deadletter:
+      type: aws_s3
+      inputs: [audit_route.deadletter]
+      bucket: prod-bi-audit-logs
+      key_prefix: 'parse_errors/%Y-%m-%d/'
+      compression: gzip
+      encoding:
+        codec: json
+      framing:
+        method: newline_delimited
+      endpoint: https://storage.yandexcloud.net
+      region: ru-central1
+      healthcheck:
+        enabled: false
+      batch:
+        timeout_secs: 300
+      buffer:
+        type: disk
+        max_size: 268435488

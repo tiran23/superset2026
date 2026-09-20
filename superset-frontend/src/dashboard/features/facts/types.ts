@@ -20,7 +20,12 @@ export interface SwapData {
   defaultValue: FactColumn | FactGroup;
   name: string;
   swapValues: FactColumn[] | FactGroup[];
-  selectedSwapId?: string;
+  selectedSwapIds?: string[];
+  canCustomize?: boolean;
+  constructorCount?: number;
+  dashboardCount?: number;
+  // Факты, отобранные пользователем в модалке кастомизации плейсхолдера.
+  customizedSwapIds?: string[];
 }
 
 export interface ChartSwap {
@@ -43,6 +48,7 @@ export interface GroupOption {
   name: string;
   groupSwaps: {
     swapSliceId: number | string;
+    swapUuid?: string;
     swapDatasouceId: number;
     swapValueId: string;
     parentColId: string;

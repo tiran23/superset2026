@@ -197,6 +197,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             KorusCurrentUserRestApi,
             BooksRestApi,
             KorusChartRestApi,
+            KorusDashboardStateRestApi,
         )
         from superset.korus_plugin.dashboard.api import KorusDashboardRestApi
         from superset.bi_facts.api import BiFactsRestApi
@@ -204,6 +205,8 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.user_custom_selectors.api import UserCustomSelectorsRestApi
         from superset.release_notes.api import ReleaseNotesRestApi
         from superset.korus_period_mapping.api import PeriodMapRestApi
+        from superset.custom_products.api import CustomProductsRestApi
+        from superset.bi_fact_folders.api import FactFoldersRestApi
 
         #
         # Setup API views
@@ -213,6 +216,8 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(AsyncEventsRestApi)
         appbuilder.add_api(AdvancedDataTypeRestApi)
         appbuilder.add_api(AvailableDomainsRestApi)
+        appbuilder.add_api(FactFoldersRestApi)
+        appbuilder.add_api(BiFactsRestApi)
         appbuilder.add_api(CacheRestApi)
         appbuilder.add_api(ChartRestApi)
         appbuilder.add_api(ChartDataRestApi)
@@ -240,13 +245,14 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(SqlLabRestApi)
         appbuilder.add_api(KorusCurrentUserRestApi)
         appbuilder.add_api(KorusChartRestApi)
+        appbuilder.add_api(KorusDashboardStateRestApi)
         appbuilder.add_api(KorusDashboardRestApi)
         appbuilder.add_api(BooksRestApi)
-        appbuilder.add_api(BiFactsRestApi)
         appbuilder.add_api(UserSelectorsRestApi)
         appbuilder.add_api(UserCustomSelectorsRestApi)
         appbuilder.add_api(ReleaseNotesRestApi)
         appbuilder.add_api(PeriodMapRestApi)
+        appbuilder.add_api(CustomProductsRestApi)
         #
         # Setup regular views
         #

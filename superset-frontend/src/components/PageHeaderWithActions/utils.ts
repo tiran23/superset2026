@@ -23,7 +23,7 @@ const splitProtocol = (need: boolean) => {
 export const PROTOCOL = splitProtocol(true);
 
 // максимально допустимая длина текста для формата help text
-export const MAX_MARKDOWN_LENGTH = 5000;
+export const MAX_MARKDOWN_LENGTH = 9999;
 
 // тайпгард на object
 function isStringRecord(val: unknown): val is StringRecord {
@@ -84,6 +84,7 @@ export const getDashboardBiFactCodes = (slices: SlicesById): Set<string> => {
   Object.values(slices).forEach(slice => {
     const formData = getFormData(slice);
 
+    // для поддержки bi_facts в всех типах графиков:
     METRIC_FIELDS.forEach(field => {
       addMetric(formData[field], codes);
     });

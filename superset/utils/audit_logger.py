@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,10 +42,38 @@ def _get_session_id() -> str | None:
         return None
 
 
+def _get_current_user_info() -> tuple[str | None, str | None]:
+    """Достать username и email текущего юзера из flask.g.
+
+    Доступно после логина в любом обработчике запроса.
+    В фоновых задачах g.user может отсутствовать — вернётся (None, None).
+    """
+    if not has_request_context():
+        return None, None
+    try:
+        from flask import g  # pylint: disable=import-outside-toplevel
+        user = getattr(g, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            return None, None
+        return getattr(user, "username", None), getattr(user, "email", None)
+    except Exception:  # pylint: disable=broad-except
+        return None, None
+
+
+_AUDIT_SSO_CACHE_KEY = "_audit_sso_sid"
+
+
 def _get_sso_session_id() -> str | None:
-    """Keycloak session_id: claim 'sid' из id_token. """
+    """Keycloak session_id: claim 'sid' из id_token.
+
+    Кэшируем в session, потому что flask_oidc выкидывает токены после
+    истечения access_token, хотя юзер остаётся залогинен.
+    """
     if not has_request_context() or not session:
         return None
+    cached = session.get(_AUDIT_SSO_CACHE_KEY)
+    if isinstance(cached, str):
+        return cached
     try:
         token_bundle = session.get("oidc_auth_token")
         if not isinstance(token_bundle, dict):
@@ -56,12 +85,47 @@ def _get_sso_session_id() -> str | None:
         payload_b64 = id_token.split(".")[1]
         payload_b64 += "=" * (-len(payload_b64) % 4)
         payload = json.loads(base64.urlsafe_b64decode(payload_b64))
-        return payload.get("sid") or payload.get("session_state")
+        sid = payload.get("sid") or payload.get("session_state")
+        if isinstance(sid, str):
+            session[_AUDIT_SSO_CACHE_KEY] = sid
+        return sid
+    except Exception:  # pylint: disable=broad-except
+        return None
+
+
+_AUDIT_COMPANY_CACHE_KEY = "_audit_company_name_sso"
+
+
+def _get_company_name_sso(user_id: int | None) -> str | None:
+    """Название компании пользователя из SSO (extra_meta.ext_int_users).
+
+    Значение статичное на всю сессию, поэтому читаем его один раз и кладём
+    в flask-сессию: ходить в БД на каждое событие логгер не должен.
+    При ошибке не кэшируем, чтобы попробовать снова на следующем событии.
+    """
+    if not has_request_context() or user_id is None:
+        return None
+    try:
+        if _AUDIT_COMPANY_CACHE_KEY in session:
+            return session[_AUDIT_COMPANY_CACHE_KEY]
+        from superset.extensions import db  # pylint: disable=import-outside-toplevel
+        from superset.korus_plugin.custom_models import (  # pylint: disable=import-outside-toplevel
+            ExtIntUser,
+        )
+        company = (
+            db.session.query(ExtIntUser.company_name_sso)
+            .filter(ExtIntUser.id == user_id)
+            .scalar()
+        )
+        session[_AUDIT_COMPANY_CACHE_KEY] = company
+        return company
     except Exception:  # pylint: disable=broad-except
         return None
 
 
 def _write_event(event: dict[str, Any]) -> None:
+    # ключ дедупликации для ETL: доставка логов at-least-once
+    event.setdefault("event_id", str(uuid.uuid4()))
     sys.stdout.write(
         f"AUDIT {json.dumps(event, ensure_ascii=False, default=str)}\n"
     )
@@ -69,11 +133,16 @@ def _write_event(event: dict[str, Any]) -> None:
 
 
 def _base_event(action: str, user_id: int | None = None) -> dict[str, Any]:
+    username, email = _get_current_user_info()
     return {
         "dttm": datetime.now(timezone.utc).isoformat(),
         "action": action,
         "event_name": None,
         "user_id": user_id,
+        "username": username,
+        "email": email,
+        "company_name_sso": _get_company_name_sso(user_id),
+        "impression_id": None,
         "session_id": _get_session_id(),
         "sso_session_id": _get_sso_session_id(),
         "ip": _get_client_ip(),
@@ -86,6 +155,10 @@ def _base_event(action: str, user_id: int | None = None) -> dict[str, Any]:
         "exported": False,
         "export_scope": None,
         "export_format": None,
+        # поля действий на дашборде, у остальных событий пустые
+        "request_type": None,
+        "dashboard_url": None,
+        "is_default_state": None,
         "duration_ms": None,
         "referrer": request.referrer if has_request_context() and request.referrer else None,
         "context": {},
@@ -156,6 +229,18 @@ FRONTEND_EVENT_WHITELIST = {
 
     # SQL Lab
     "sqllab_download_csv",           # экспорт результата SQL Lab
+}
+
+# Бизнес-логирование: одно действие пользователя на дашборде = одна запись.
+# Приходит с фронта через /superset/log/ и пишется в общую схему аудита
+# как ещё один action, по аналогии с user.login / user.logout.
+BUSINESS_EVENT_NAME = "business_dashboard_event"
+
+# action_type из payload -> (action события, request_type из ТЗ)
+BUSINESS_ACTIONS = {
+    "open": ("dashboard.open", "visualization"),
+    "apply": ("dashboard.apply", "visualization"),
+    "export": ("dashboard.export", "export"),
 }
 
 # Поля внутри form_data, которые оставляем (всё остальное выкидываем)
@@ -365,6 +450,65 @@ def _detect_export(action: str, form_data: dict[str, Any]) -> tuple[bool, str | 
     return False, None, None
 
 
+def _build_business_event(
+    record: dict[str, Any],
+    user_id: int | None,
+    dashboard_id: int | None,
+) -> dict[str, Any] | None:
+    """Собрать событие действия на дашборде из payload фронта.
+
+    Схема общая с остальным аудитом: берём _base_event и заполняем те поля,
+    которые знает фронт. Выгрузка заполняет exported / export_scope /
+    export_format, как и остальные экспортные события.
+
+    None для неизвестного action_type, чтобы не писать подделанный payload.
+    """
+    mapping = BUSINESS_ACTIONS.get(record.get("action_type"))
+    if mapping is None:
+        return None
+    action, request_type = mapping
+
+    event = _base_event(action, user_id=user_id)
+    event["request_type"] = request_type
+    event["impression_id"] = record.get("impression_id")
+    # source_id проставляет фронтовый logger middleware
+    event["dashboard_id"] = (
+        _to_int_or_str(record.get("source_id"))
+        or _to_int_or_str(record.get("dashboard_id"))
+        or dashboard_id
+    )
+    event["dashboard_url"] = record.get("dashboard_url")
+    event["order_id"] = _to_int(record.get("order_id"))
+
+    selectors = record.get("selectors")
+    if isinstance(selectors, list):
+        event["selectors_count"] = _count_selectors(selectors)
+
+    if action == "dashboard.open":
+        event["is_default_state"] = bool(record.get("is_default_state"))
+    if action == "dashboard.export":
+        export_format = record.get("export_format")
+        event["exported"] = True
+        event["export_scope"] = "dashboard"
+        event["export_format"] = (
+            export_format if isinstance(export_format, str) else None
+        )
+
+    return event
+
+
+def log_business_event(
+    record: dict[str, Any],
+    user_id: int | None = None,
+) -> bool:
+    """Записать действие на дашборде. False для неизвестного action_type."""
+    event = _build_business_event(record, user_id, None)
+    if event is None:
+        return False
+    _write_event(event)
+    return True
+
+
 class AuditEventLogger(AbstractEventLogger):
     """Кастомный логгер аудита: формирует JSON-событие и пишет в stdout."""
 
@@ -390,8 +534,16 @@ class AuditEventLogger(AbstractEventLogger):
             # и поднимаем интересные поля наверх.
             if action == "log":
                 event_name = record.get("event_name")
+                if event_name == BUSINESS_EVENT_NAME:
+                    business_event = _build_business_event(
+                        record, user_id, dashboard_id
+                    )
+                    if business_event is not None:
+                        _write_event(business_event)
+                    continue
                 if event_name not in FRONTEND_EVENT_WHITELIST:
                     continue
+                impression_id = record.get("impression_id")
                 ds_id = _to_int(record.get("source_id")) or dashboard_id
                 # Superset передаёт slice_id=0 (не None) когда слайс не определён,
                 # поэтому проверяем явно через is None и != 0
@@ -416,6 +568,7 @@ class AuditEventLogger(AbstractEventLogger):
                 company_id = None
                 selectors_count = None
             else:
+                impression_id = None
                 ds_id = dashboard_id or _to_int(record.get("dashboard_id"))
                 form_data = record.get("form_data") if isinstance(record.get("form_data"), dict) else {}
                 # Superset передаёт slice_id=0 (не None) когда слайс не определён,
@@ -459,11 +612,16 @@ class AuditEventLogger(AbstractEventLogger):
                     selectors_count = _count_selectors(selectors)
                 exported, export_scope, export_format = _detect_export(action, fd)
 
+            username, email = _get_current_user_info()
             event = {
                 "dttm": datetime.now(timezone.utc).isoformat(),
                 "action": action,
                 "event_name": event_name,
                 "user_id": user_id,
+                "username": username,
+                "email": email,
+                "company_name_sso": _get_company_name_sso(user_id),
+                "impression_id": impression_id,
                 "session_id": _get_session_id(),
                 "sso_session_id": _get_sso_session_id(),
                 "ip": _get_client_ip(),
@@ -476,6 +634,9 @@ class AuditEventLogger(AbstractEventLogger):
                 "exported": exported,
                 "export_scope": export_scope,
                 "export_format": export_format,
+                "request_type": None,
+                "dashboard_url": None,
+                "is_default_state": None,
                 "duration_ms": duration_ms,
                 "referrer": referrer,
                 "context": context,
@@ -490,10 +651,9 @@ class AuditEventLogger(AbstractEventLogger):
 def _emit_auth_event(action: str, user: Any) -> None:
     user_id = getattr(user, "id", None) if user is not None else None
     event = _base_event(action, user_id=user_id)
-    event["context"] = {
-        "username": getattr(user, "username", None),
-        "email": getattr(user, "email", None),
-    }
+    if user is not None:
+        event["username"] = getattr(user, "username", None) or event["username"]
+        event["email"] = getattr(user, "email", None) or event["email"]
     _write_event(event)
 
 

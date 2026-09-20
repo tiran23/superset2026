@@ -25,6 +25,7 @@ export const groupsApplier = (
   const {
     period: currentPeriod = [],
     comparison_period: currentComparisonPeriod = [],
+    comparison_period_prev: currentComparisonPeriodPrev = [],
   } = selected_period;
 
   if (!fact || !data.length) return { data };
@@ -93,7 +94,11 @@ export const groupsApplier = (
         ? item[period]
         : currentPeriod.includes(item[period])
           ? 'period'
-          : 'comparison_period';
+          : currentComparisonPeriod.includes(item[period])
+            ? 'comparison_period'
+            : currentComparisonPeriodPrev.includes(item[period])
+              ? 'comparison_period_prev'
+              : item[period];
       const lookupKey = `${item[product]}|||${item[market]}|||${finalPeriod}`;
       const mappedItem = mappedDataMap.get(lookupKey);
 
@@ -123,7 +128,9 @@ export const groupsApplier = (
           ? 'comparison_period'
           : item[coordinateKeys.period] === t('Period')
             ? 'period'
-            : item[coordinateKeys.period];
+            : item[coordinateKeys.period] === t('Comparison Period - 1')
+              ? 'comparison_period_prev'
+              : item[coordinateKeys.period];
       const product = item[coordinateKeys.product];
       const market = item[coordinateKeys.market];
       const donorKey = `${product}|||${market}|||${period}`;

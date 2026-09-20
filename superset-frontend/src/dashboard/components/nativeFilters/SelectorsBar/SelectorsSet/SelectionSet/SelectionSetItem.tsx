@@ -1,10 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { styled, t, useTheme } from '@superset-ui/core';
-import Icons from '../../../../../../components/Icons';
-import { StyledButton } from '../SelectorsSetBody/style';
 import SetName from '../SelectorsSetBody/ui/SetName';
 import { Tooltip } from '../../../../../../components/Tooltip';
-import Popover from '../../../../../../components/Popover';
+import SetPreview from '../SelectorsSetBody/ui/SetPreview';
+import SpinLoader from '../../../components/SpinLoader';
 
 const Wrapper = styled.div`
   display: flex;
@@ -48,7 +47,8 @@ interface Props {
   showAuthor?: boolean;
   isMine: boolean;
   searchTerm: string;
-  firstOptions: { items: string[]; count: number | string };
+  onPreviewLoad: () => Promise<any>;
+  activeSelectors: string[];
   handleSelect: (setId: number) => void;
   selectedId: number | undefined;
 }
@@ -60,11 +60,13 @@ const SelectionSetItem = ({
   showAuthor,
   isMine,
   searchTerm,
-  firstOptions,
+  onPreviewLoad,
+  activeSelectors,
   handleSelect,
   selectedId,
 }: Props) => {
   const theme = useTheme();
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   return (
     <Wrapper>
@@ -88,40 +90,15 @@ const SelectionSetItem = ({
           </div>
         </Tooltip>
         <ButtonsContainer onClick={e => e.stopPropagation()}>
-          <Popover
-            align={{ offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5] }}
-            content={
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  borderRadius: theme.gridUnit,
-                  gap: theme.gridUnit,
-                }}
-              >
-                {firstOptions?.items?.length > 0 ? (
-                  <>
-                    {firstOptions.items.map((option, index) => (
-                      <span key={index}>{option}</span>
-                    ))}
-                    {firstOptions.count > 0 && (
-                      <span>{`... (+${firstOptions.count})`}</span>
-                    )}
-                  </>
-                ) : (
-                  <span>{t('No options available')}</span>
-                )}
-              </div>
-            }
-            trigger={['click']}
-            placement="bottomLeft"
-          >
-            <div>
-              <StyledButton buttonStyle="link">
-                <Icons.Eye iconSize="l" />
-              </StyledButton>
-            </div>
-          </Popover>
+          {previewLoading && (
+            <SpinLoader size="s" style={{ marginRight: theme.gridUnit }} />
+          )}
+          <SetPreview
+            onLoad={onPreviewLoad}
+            activeSelectors={activeSelectors}
+            isSelectionMode
+            onLoadingChange={setPreviewLoading}
+          />
         </ButtonsContainer>
       </StyledContainer>
     </Wrapper>

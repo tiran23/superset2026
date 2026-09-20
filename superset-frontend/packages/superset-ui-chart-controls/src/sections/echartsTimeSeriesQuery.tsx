@@ -41,6 +41,7 @@ import {
   xAxisSortSeriesControl,
 } from '../shared-controls';
 import { isTemporalColumn } from '../utils';
+import { sortByFactControls } from './factsSettings';
 
 const controlsWithoutXAxis: ControlSetRow[] = [
   ['metrics'],
@@ -149,10 +150,11 @@ export const echartsTimeSeriesQueryWithXAxisSortAndMultiSort: ControlPanelSectio
               };
             },
             visibility: ({ controls }: { controls: ControlStateMapping }) =>
-              true,
+              !controls.use_sort_by_fact?.value,
           },
         },
       ],
+      ...sortByFactControls,
       [
         {
           ...xAxisSortAscControl,

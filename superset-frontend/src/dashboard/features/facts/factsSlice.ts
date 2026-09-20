@@ -1,6 +1,18 @@
 /* eslint-disable no-param-reassign */
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { ChartSwap, FactsState, GroupSwap } from './types';
+import {
+  clampChartSwapSelection,
+  clampSwapSelection,
+  PersistedChartSwap,
+} from './swapUtils';
+
+// Точка входа данных в стейт: здесь legacy-выбор (`selectedSwapId`) из
+// сохранённых конфигураций приводится к массиву `selectedSwapIds`, а с
+// графиков с несколькими плейсхолдерами снимается кастомизация.
+const clampChartSwapsSelection = (
+  chartSwaps: PersistedChartSwap[],
+): ChartSwap[] => chartSwaps.map(clampChartSwapSelection);
 
 const initialState: FactsState = {
   chartSwaps: [],
@@ -23,10 +35,11 @@ export const factsSlice = createSlice({
     },
     updateAllChartSwaps: (
       state,
-      action: PayloadAction<{ swaps: ChartSwap[] }>,
+      action: PayloadAction<{ swaps: PersistedChartSwap[] }>,
     ) => {
-      state.chartSwaps = action.payload.swaps;
-      state.tempChartSwaps = action.payload.swaps;
+      const swaps = clampChartSwapsSelection(action.payload.swaps);
+      state.chartSwaps = swaps;
+      state.tempChartSwaps = swaps;
     },
     updateAllGroupSwaps: (
       state,
@@ -59,10 +72,10 @@ export const factsSlice = createSlice({
       action: PayloadAction<{
         sliceId: number | string;
         parentColId: string;
-        selectedSwapId: string;
+        selectedSwapIds: string[];
       }>,
     ) => {
-      const { parentColId, selectedSwapId, sliceId } = action.payload;
+      const { parentColId, selectedSwapIds, sliceId } = action.payload;
 
       state.tempChartSwaps = state.tempChartSwaps.map(s =>
         s.sliceId === sliceId
@@ -70,7 +83,36 @@ export const factsSlice = createSlice({
               ...s,
               swaps: s.swaps.map(swap =>
                 swap.parentCol.id === parentColId
-                  ? { ...swap, selectedSwapId }
+                  ? { ...swap, selectedSwapIds }
+                  : swap,
+              ),
+            }
+          : s,
+      );
+    },
+    customizeTempChartSwap: (
+      state,
+      action: PayloadAction<{
+        sliceId: number | string;
+        parentColId: string;
+        customizedSwapIds: string[];
+      }>,
+    ) => {
+      const { sliceId, parentColId, customizedSwapIds } = action.payload;
+
+      state.tempChartSwaps = state.tempChartSwaps.map(s =>
+        s.sliceId === sliceId
+          ? {
+              ...s,
+              swaps: s.swaps.map(swap =>
+                swap.parentCol.id === parentColId
+                  ? clampSwapSelection({
+                      ...swap,
+                      customizedSwapIds,
+                      // Отобранные в модалке факты сразу становятся выбранными
+                      // значениями селектора (лишние отрежет `dashboardCount`)
+                      selectedSwapIds: customizedSwapIds,
+                    })
                   : swap,
               ),
             }
@@ -90,6 +132,7 @@ export const factsSlice = createSlice({
 
 export const {
   selectTempChartSwap,
+  customizeTempChartSwap,
   updateAllChartSwaps,
   setChangesFlag,
   setShowTitleFlag,

@@ -73,11 +73,13 @@ const StyledSelectorIcon = styled(Icons.Selector)`
 type HeaderProps = {
   toggleCustomizerBar: (arg0: boolean) => void;
   openSelectorsBar: () => void;
+  toggleFactFilterBar: (arg0: boolean) => void;
 };
 
 const CustomizerHeader: FC<HeaderProps> = ({
   toggleCustomizerBar,
   openSelectorsBar,
+  toggleFactFilterBar,
 }) => {
   const theme = useTheme();
 
@@ -99,7 +101,10 @@ const CustomizerHeader: FC<HeaderProps> = ({
         <HeaderButton
           buttonStyle="link"
           buttonSize="xsmall"
-          onClick={() => toggleCustomizerBar(false)}
+          onClick={() => {
+            toggleCustomizerBar(false);
+            toggleFactFilterBar(false);
+          }}
         >
           <Icons.Expand iconColor={theme.colors.grayscale.base} />
         </HeaderButton>

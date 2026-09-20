@@ -18,6 +18,7 @@
  */
 import { t } from '@superset-ui/core';
 import { InitialState } from 'src/dashboard/features/selectors/types';
+import { FactFilter } from 'src/dashboard/reducers/customizeSlice';
 
 export type SelectorRowConfig = {
   isActive: boolean;
@@ -50,6 +51,7 @@ export type ModalConfig = {
   defaultDashboardTab: 'filters' | 'selectors';
   groupsEnabled: boolean;
   showSliceTitle: boolean;
+  factsFiltersEnabled: boolean;
 };
 
 export type SelectorKey = keyof Pick<
@@ -84,7 +86,8 @@ export type Action =
   | { type: 'SET_LEGEND'; key: SelectorKey; value: boolean }
   | { type: 'SET_ONLY_ADVANCED'; value: boolean }
   | { type: 'SET_SHOW_SLICE_TITLE'; value: boolean }
-  | { type: 'RESET'; config: ModalConfig };
+  | { type: 'RESET'; config: ModalConfig }
+  | { type: 'SET_FACTS_FILTERS_ENABLED'; value: boolean };
 
 export function reducer(state: ModalConfig, action: Action): ModalConfig {
   switch (action.type) {
@@ -144,6 +147,9 @@ export function reducer(state: ModalConfig, action: Action): ModalConfig {
     case 'SET_SHOW_SLICE_TITLE': {
       return { ...state, showSliceTitle: action.value };
     }
+    case 'SET_FACTS_FILTERS_ENABLED': {
+      return { ...state, factsFiltersEnabled: action.value };
+    }
     case 'RESET': {
       return action.config;
     }
@@ -180,6 +186,7 @@ export function toModalConfig(
   defaultDashboardTab: InitialState['defaultDashboardTab'],
   groupsEnabled: boolean,
   showSliceTitle: boolean,
+  factsFiltersEnabled: boolean,
 ): ModalConfig {
   return {
     market: {
@@ -219,5 +226,6 @@ export function toModalConfig(
     defaultDashboardTab,
     groupsEnabled,
     showSliceTitle,
+    factsFiltersEnabled,
   };
 }

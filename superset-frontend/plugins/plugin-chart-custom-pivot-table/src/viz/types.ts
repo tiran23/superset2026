@@ -97,7 +97,9 @@ interface PivotTableCustomizeProps {
   dropMetricsCount?: number;
   colsToDrop?: number[];
   columnIndexConfig?: any[];
+  rotateHeadersStartIndex?: number;
   textColumnIndexConfig?: any[];
+  disableLineWrap?: boolean;
 }
 
 export type PivotTableQueryFormData = QueryFormData &
@@ -121,4 +123,9 @@ export type PivotTableProps = PivotTableStylesProps &
       market: string;
       product: string;
     };
+    factRowLimit?: number | null;
+    /** Подписи фактов из estimatedFacts, которым нужна звёздочка */
+    starredFactLabels?: string[];
   };
+
+  export const MIN_COLUMNS_FOR_FUTURE = 3;

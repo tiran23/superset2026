@@ -21,7 +21,7 @@ from superset.bi_facts.schemas import (
     ImportResponseSchema,
     ImportErrorSchema,
 )
-from superset.bi_facts.exceptions import ParserError, DuplicateFieldError
+from superset.bi_facts.exceptions import ParserError, DuplicateFieldError, InvalidFilterValueError
 from superset.bi_facts.helpers import BiFactHelpers
 from superset.bi_facts.commands import ExportBiFactsCommand
 from superset.bi_facts.commands.import_data import ImportBiFactsCommand
@@ -82,7 +82,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
               required: false
               schema:
                 type: string
-                enum: [id, ext_code, sdesc, ldesc, sdesc_ru, ldesc_ru, calc_rule, calc_rule_ru, calc_rule_ecode, calc_rule_sql, fact_type, definition, aggr_per, aggr_prod, aggr_mkt, calc_rule_sql_parsed, source_data_column]
+                enum: [id, ext_code, sdesc, ldesc, sdesc_ru, ldesc_ru, calc_rule, calc_rule_ru, calc_rule_ecode, calc_rule_sql, fact_type, definition, aggr_per, aggr_prod, aggr_mkt, calc_rule_sql_parsed, source_data_column, name_rating, display_order_rating]
                 default: id
               description: Field to sort by
             - in: query
@@ -275,7 +275,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
         ---
         post:
           summary: Find BI Facts by filter
-          description: "Search BI Facts by specified filter criteria. Supports multiple filters with different search types. Returns all records matching all specified criteria.<br/><br/><b>Functionality:</b><br/>- Search by one or multiple fields simultaneously<br/>- Support for exact and partial search<br/>- Logical AND between all filters<br/>- Returns complete information about found records<br/><br/><b>Required fields in request:</b><br/>- key (string) - Field to search in<br/>- value (string) - Value to search for<br/>- is_extract_match (boolean) - Search type<br/><br/><b>Available search fields (key):</b><br/>- ext_code - External fact code (unique identifier)<br/>- sdesc - Short description in English<br/>- ldesc - Long description in English<br/>- sdesc_ru - Short description in Russian<br/>- ldesc_ru - Long description in Russian<br/>- calc_rule - Calculation rule in English<br/>- calc_rule_ru - Calculation rule in Russian<br/>- calc_rule_ecode - Calculation rule with codes<br/>- calc_rule_sql - SQL calculation rule<br/>- fact_type - Fact type (e.g., 'Расчётный', 'Базовый')<br/>- definition - Fact definition<br/>- aggr_per - Aggregation by periods<br/>- aggr_prod - Aggregation by products<br/>- aggr_mkt - Aggregation by markets<br/>- calc_rule_sql_parsed - Parsed SQL rule<br/>- source_data_column - Source data column<br/><br/><b>Search types (is_extract_match):</b><br/>- true - Exact match<br/>- false - Partial match"
+          description: "Search BI Facts by specified filter criteria. Supports multiple filters with different search types. Returns all records matching all specified criteria.<br/><br/><b>Functionality:</b><br/>- Search by one or multiple fields simultaneously<br/>- Support for exact and partial search<br/>- Logical AND between all filters<br/>- Returns complete information about found records<br/><br/><b>Required fields in request:</b><br/>- key (string) - Field to search in<br/>- value (string) - Value to search for<br/>- is_extract_match (boolean) - Search type<br/><br/><b>Available search fields (key):</b><br/>- ext_code - External fact code (unique identifier)<br/>- sdesc - Short description in English<br/>- ldesc - Long description in English<br/>- sdesc_ru - Short description in Russian<br/>- ldesc_ru - Long description in Russian<br/>- calc_rule - Calculation rule in English<br/>- calc_rule_ru - Calculation rule in Russian<br/>- calc_rule_ecode - Calculation rule with codes<br/>- calc_rule_sql - SQL calculation rule<br/>- fact_type - Fact type (e.g., 'Расчётный', 'Базовый')<br/>- definition - Fact definition<br/>- aggr_per - Aggregation by periods<br/>- aggr_prod - Aggregation by products<br/>- aggr_mkt - Aggregation by markets<br/>- calc_rule_sql_parsed - Parsed SQL rule<br/>- source_data_column - Source data column<br/>- name_rating - Fact name in the rating window<br/>- display_order_rating - Fact position in the rating dropdown<br/><br/><b>Search types (is_extract_match):</b><br/>- true - Exact match<br/>- false - Partial match"
           security:
             - jwt: []
           requestBody:
@@ -336,6 +336,10 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
             logger.error("Validation error in find_by_key: %s", e.normalized_messages())
             return self.response(422, message=e.normalized_messages())
             
+        except InvalidFilterValueError as e:
+            logger.error("Invalid Filter Value error in find_by_key: %s", str(e))
+            return self.response(422, message=str(e))
+
         except Exception as e:
             logger.error("Error finding BI Facts by key: %s", str(e), exc_info=True)
             return self.response(500, message="Error finding BI Facts by key")
@@ -436,7 +440,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
         ---
         post:
           summary: Create a new BI Fact
-          description: "Creates a new BI Fact with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Creates a new BI Fact record in the database<br/>- Automatically parses and expands calculation rules<br/>- Validates ext_code uniqueness<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/><br/><b>Required fields:</b><br/>- ext_code (string) - External code (must be unique)<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact (e.g., 'Расчётный', 'Базовый')<br/>- sdesc_ru (string) - Short description in Russian<br/><br/><b>Optional fields:</b><br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column"
+          description: "Creates a new BI Fact with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Creates a new BI Fact record in the database<br/>- Automatically parses and expands calculation rules<br/>- Validates ext_code uniqueness<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/><br/><b>Required fields:</b><br/>- ext_code (string) - External code (must be unique)<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact (e.g., 'Расчётный', 'Базовый')<br/>- sdesc_ru (string) - Short description in Russian<br/><br/><b>Optional fields:</b><br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column<br/>- show_estimation_mark (boolean) - Show estimation mark for the fact<br/>- name_rating (string) - Fact name shown in the product rating window. Empty value hides the fact from rating<br/>- display_order_rating (integer) - Fact position in the rating dropdown. Empty values go last, alphabetically"
           security:
             - jwt: []
           requestBody:
@@ -452,16 +456,19 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
                   ldesc: "Price per Unit"
                   sdesc_ru: "Цена за упаковку"
                   ldesc_ru: "Средняя цена за упаковку"
-                  calc_rule: "V / U"
-                  calc_rule_ru: "Выручка / Количество"
-                  calc_rule_ecode: "Vcur / Ucur"
-                  calc_rule_sql: "Vcur / Ucur"
+                  calc_rule: "Sales Value / Sales Units"
+                  calc_rule_ru: "Продажи, руб. / Продажи в упаковках"
+                  calc_rule_ecode: "V / U"
+                  calc_rule_sql: "V_CUR / U_CUR"
                   fact_type: "Расчётный"
-                  definition: "Definition of the fact"
-                  aggr_per: "Расчёт переменных -> расчёт формулы"
-                  aggr_prod: "Расчёт переменных -> расчёт формулы"
-                  aggr_mkt: "Расчёт переменных -> расчёт формулы"
-                  source_data_column: "net_revenue"
+                  definition: "Средневзвешенная цена за упаковку продукта. Например, продажи Бренда составили 600 тыс. рублей, в упаковках - 8 тыс. Средняя цена за упаковку Бренда = 600 000 / 8 000 = 75 руб/уп."
+                  aggr_per: "Сумма переменных -> расчёт формулы"
+                  aggr_prod: "Сумма переменных -> расчёт формулы"
+                  aggr_mkt: "Сумма переменных -> расчёт формулы"
+                  source_data_column: null
+                  show_estimation_mark: false
+                  name_rating: null
+                  display_order_rating: null
           responses:
             201:
               description: BI Fact created successfully
@@ -559,7 +566,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
         ---
         patch:
           summary: Update a BI Fact
-          description: "Updates a BI Fact with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Updates an existing BI Fact record by ID<br/>- Automatically parses and expands calculation rules<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/>- Supports partial updates (only provided fields are updated)<br/><br/><b>Required parameters:</b><br/>- id (integer) - Unique identifier of the BI Fact to update<br/><br/><b>Optional fields (any combination):</b><br/>- ext_code (string) - External code<br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- sdesc_ru (string) - Short description in Russian<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column"
+          description: "Updates a BI Fact with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Updates an existing BI Fact record by ID<br/>- Automatically parses and expands calculation rules<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/>- Supports partial updates (only provided fields are updated)<br/><br/><b>Required parameters:</b><br/>- id (integer) - Unique identifier of the BI Fact to update<br/><br/><b>Optional fields (any combination):</b><br/>- ext_code (string) - External code<br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- sdesc_ru (string) - Short description in Russian<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column<br/>- show_estimation_mark (boolean) - Show estimation mark for the fact<br/>- name_rating (string) - Fact name shown in the product rating window. Empty value hides the fact from rating<br/>- display_order_rating (integer) - Fact position in the rating dropdown. Empty values go last, alphabetically"
           security:
             - jwt: []
           parameters:
@@ -583,16 +590,19 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
                   ldesc: "Price per Unit"
                   sdesc_ru: "Цена за упаковку"
                   ldesc_ru: "Средняя цена за упаковку"
-                  calc_rule: "V / U"
-                  calc_rule_ru: "Выручка / Количество"
-                  calc_rule_ecode: "Vcur / Ucur"
-                  calc_rule_sql: "Vcur / Ucur"
+                  calc_rule: "Sales Value / Sales Units"
+                  calc_rule_ru: "Продажи, руб. / Продажи в упаковках"
+                  calc_rule_ecode: "V / U"
+                  calc_rule_sql: "V_CUR / U_CUR"
                   fact_type: "Расчётный"
-                  definition: "Definition of the fact"
-                  aggr_per: "Расчёт переменных -> расчёт формулы"
-                  aggr_prod: "Расчёт переменных -> расчёт формулы"
-                  aggr_mkt: "Расчёт переменных -> расчёт формулы"
-                  source_data_column: "net_revenue"
+                  definition: "Средневзвешенная цена за упаковку продукта. Например, продажи Бренда составили 600 тыс. рублей, в упаковках - 8 тыс. Средняя цена за упаковку Бренда = 600 000 / 8 000 = 75 руб/уп."
+                  aggr_per: "Сумма переменных -> расчёт формулы"
+                  aggr_prod: "Сумма переменных -> расчёт формулы"
+                  aggr_mkt: "Сумма переменных -> расчёт формулы"
+                  source_data_column: null
+                  show_estimation_mark: false
+                  name_rating: null
+                  display_order_rating: null
           responses:
             200:
               description: BI Fact updated successfully
@@ -974,7 +984,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
         ---
         patch:
           summary: Update a BI Fact by ext code
-          description: "Updates a BI Fact by its external code with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Updates an existing BI Fact record by external code<br/>- Automatically parses and expands calculation rules<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/>- Supports partial updates (only provided fields are updated)<br/><br/><b>Required parameters:</b><br/>- ext_code (string) - External code of the BI Fact to update (unique identifier)<br/><br/><b>Optional fields (any combination):</b><br/>- ext_code (string) - External code<br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- sdesc_ru (string) - Short description in Russian<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column"
+          description: "Updates a BI Fact by its external code with the provided data. The calc_rule will be automatically parsed and expanded using existing BI Facts.<br/><br/><b>Functionality:</b><br/>- Updates an existing BI Fact record by external code<br/>- Automatically parses and expands calculation rules<br/>- Updates calc_rule_sql_parsed field with parsed formula<br/>- Supports partial updates (only provided fields are updated)<br/><br/><b>Required parameters:</b><br/>- ext_code (string) - External code of the BI Fact to update (unique identifier)<br/><br/><b>Optional fields (any combination):</b><br/>- ext_code (string) - External code<br/>- sdesc (string) - Short description in English<br/>- ldesc (string) - Long description in English<br/>- sdesc_ru (string) - Short description in Russian<br/>- ldesc_ru (string) - Long description in Russian<br/>- calc_rule (string) - Calculation rule in English<br/>- calc_rule_ru (string) - Calculation rule in Russian<br/>- calc_rule_ecode (string) - Calculation rule with codes<br/>- calc_rule_sql (string) - SQL calculation rule<br/>- fact_type (string) - Type of fact<br/>- definition (string) - Fact definition<br/>- aggr_per (string) - Aggregation by periods<br/>- aggr_prod (string) - Aggregation by products<br/>- aggr_mkt (string) - Aggregation by markets<br/>- source_data_column (string) - Source data column<br/>- show_estimation_mark (boolean) - Show estimation mark for the fact<br/>- name_rating (string) - Fact name shown in the product rating window. Empty value hides the fact from rating<br/>- display_order_rating (integer) - Fact position in the rating dropdown. Empty values go last, alphabetically"
           security:
             - jwt: []
           parameters:
@@ -1008,6 +1018,9 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
                   aggr_prod: "Расчёт переменных -> расчёт формулы"
                   aggr_mkt: "Расчёт переменных -> расчёт формулы"
                   source_data_column: "net_revenue"
+                  show_estimation_mark: true
+                  name_rating: null
+                  display_order_rating: null
           responses:
             200:
               description: BI Fact updated successfully
@@ -1179,7 +1192,7 @@ class BiFactsRestApi(BaseSupersetApi, BiFactHelpers):
         ---
         get:
           summary: Export all BI Facts to ZIP archive
-          description: "Exports all BI Facts to a structured ZIP file containing metadata and facts data.<br/><br/><b>Functionality:</b><br/>- Exports all BI Facts from the database<br/>- Creates a ZIP file with metadata.yaml and bi_facts/facts.json<br/>- Returns downloadable ZIP archive<br/><br/><b>Required parameters:</b> None"
+          description: "Exports all BI Facts to a structured ZIP file containing metadata and facts data.<br/><br/><b>Functionality:</b><br/>- Exports all BI Facts from the database<br/>- Creates a ZIP file with metadata.yaml, bi_facts/facts.json and bi_facts/fact_folders.json<br/>- Returns downloadable ZIP archive<br/><br/><b>Required parameters:</b> None"
           security:
             - jwt: []
           responses:

@@ -385,6 +385,7 @@ export const useExploreAdditionalActionsMenu = (
               <Menu.Item
                 key={MENU_KEYS.DOWNLOAD_AS_PDF}
                 icon={<Icons.FileOutlined css={iconReset} />}
+                disabled={!canDownloadCSV}
               >
                 {t('Download as PDF')}
               </Menu.Item>

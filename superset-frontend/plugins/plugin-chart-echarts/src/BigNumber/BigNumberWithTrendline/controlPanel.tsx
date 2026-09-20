@@ -16,11 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import {
-  ChartDataResponseResult,
-  smartDateFormatter,
-  t,
-} from '@superset-ui/core';
+import { smartDateFormatter, t } from '@superset-ui/core';
 import {
   ControlPanelConfig,
   ControlSubSectionHeader,
@@ -37,6 +33,8 @@ import {
   headerRowLimit,
   subheaderRowLimit,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   showHeaderMetrics,
   showHeaderPeriod,
 } from '../../controls';
@@ -63,6 +61,8 @@ const config: ControlPanelConfig = {
         [showHeaderMetrics],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -174,30 +174,6 @@ const config: ControlPanelConfig = {
             },
           },
         ],
-        // [
-        //   {
-        //     name: 'conditional_color_formatting',
-        //     config: {
-        //       type: 'ConditionalColorFormattingControl',
-        //       label: t('Conditional Color Formatting'),
-        //       description: t(
-        //         'Conditional Color Formatting for header big number',
-        //       ),
-        //       renderTrigger: true,
-        //       default: [],
-        //       shouldMapStateToProps() {
-        //         return true;
-        //       },
-        //       mapStateToProps(explore, _, chart) {
-        //         return {
-        //           queryResponse: chart?.queriesResponse?.[0] as
-        //             | ChartDataResponseResult
-        //             | undefined,
-        //         };
-        //       },
-        //     },
-        //   },
-        // ],
         [
           {
             name: 'force_timestamp_formatting',

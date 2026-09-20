@@ -17,6 +17,7 @@
  * under the License.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { isEqual } from 'lodash';
 import { css, styled, t, useTheme } from '@superset-ui/core';
 import Icons from 'src/components/Icons';
@@ -31,9 +32,13 @@ import { PickerLocale } from 'antd/lib/date-picker/generatePicker';
 import moment, { Moment } from 'moment';
 import { Theme } from '@emotion/react';
 import Button from 'src/components/Button';
+import { Switch } from 'src/components/Switch';
 import { selectorName } from 'src/dashboard/components/nativeFilters/constants';
+import { PeriodOption } from 'src/dashboard/features/selectors/types';
 import PeriodConfigurePane from './PeriodConfigurePane';
+import MyPeriodsList from './MyPeriodsList';
 import {
+  formatPeriodRange,
   getFormattedDates,
   getLimitFromPeriodValue,
   getWeekDifference,
@@ -41,7 +46,6 @@ import {
 import WeekDateInput from './WeekDateInput';
 import MonthDateInput from './MonthDateInput';
 import '../style/style.css';
-import { useSelector } from 'react-redux';
 
 const MODAL_MARGIN = 16;
 const MIN_WIDTH = 620;
@@ -105,10 +109,34 @@ const SettingsContainer = styled.div`
   gap: ${({ theme }) => theme.gridUnit * 6}px;
 `;
 
+const FooterActions = styled.div<{ isHidden: boolean }>`
+  display: flex;
+  align-items: flex-end;
+
+  ${({ isHidden }) =>
+    isHidden &&
+    css`
+      opacity: 0;
+      pointer-events: none;
+    `}
+`;
+
+const MyPeriodsToggleContainer = styled.div`
+  display: flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.gridUnit * 2}px;
+  margin-top: auto;
+  padding-top: ${({ theme }) => theme.gridUnit * 4}px;
+  color: ${({ theme }) => theme.colors.grayscale.dark1};
+  border-top: 1px solid ${({ theme }) => theme.colors.grayscale.light3};
+`;
+
 export interface PeriodConfigModalProps {
   isOpen: boolean;
   onSave: (period: { label: string; value: string }) => Promise<void>;
   onCancel: () => void;
+  onApply: (option: PeriodOption) => void;
+  onDelete: (option: PeriodOption) => void;
   isComparisonPeriod: boolean;
   isWeekMode: boolean;
   periodValue: string;
@@ -193,6 +221,8 @@ function PeriodConfigModal({
   isOpen,
   onSave,
   onCancel,
+  onApply,
+  onDelete,
 }: PeriodConfigModalProps) {
   const initialPeriodData: {
     fromDate: Moment | null;
@@ -210,16 +240,24 @@ function PeriodConfigModal({
   const [fromDate, setFromDate] = useState<Moment | null>(null);
   const [toDate, setToDate] = useState<Moment | null>(null);
   const [name, setName] = useState('');
-  const { options } = useSelector(
+  const [showMyPeriods, setShowMyPeriods] = useState(false);
+  const { options, selectedOptions } = useSelector(
     state =>
       state?.selectors.selectors[
         isComparisonPeriod ? 'comparisonPeriod' : 'period'
       ],
   );
 
+  const customOptions = useMemo(
+    () => options.filter(option => option.isCustom),
+    [options],
+  );
+  const selectedValue = (
+    Array.isArray(selectedOptions) ? selectedOptions[0] : selectedOptions
+  )?.value as string | undefined;
+
   const diffFormat = isWeekMode ? 'week' : 'month';
   const counterTitle = isWeekMode ? 'Weeks selected' : 'Months selected';
-  const dateFormat = isWeekMode ? `W [${t('week of')}] GGGG` : 'MMMM YYYY';
   const saveFormat = isWeekMode ? '[W] GGGG WW' : '[M] YYYY MM';
 
   const [currentYear, setCurrentYear] = useState<number>(
@@ -241,6 +279,15 @@ function PeriodConfigModal({
   const weekLimit = 52;
   const monthLimit = 12;
   const periodKeyFormat = isWeekMode ? 'GGGG[W]WW' : 'YYYY-MM';
+  const availableYears = useMemo(
+    () =>
+      new Set(
+        availablePeriods.map(period =>
+          isWeekMode ? moment(period).isoWeekYear() : moment(period).year(),
+        ),
+      ),
+    [availablePeriods, isWeekMode],
+  );
   const availablePeriodsSet = useMemo(
     () =>
       new Set(
@@ -276,6 +323,7 @@ function PeriodConfigModal({
         theme,
         locale,
         currentYear,
+        availableYears,
       }: {
         title: string;
         subTitle?: string;
@@ -285,6 +333,7 @@ function PeriodConfigModal({
         theme: Theme;
         locale: PickerLocale;
         currentYear?: number;
+        availableYears: Set<number>;
       }) => {
         if (isWeekMode) {
           return (
@@ -297,6 +346,7 @@ function PeriodConfigModal({
               theme={theme}
               locale={locale}
               currentYear={currentYear}
+              availableYears={availableYears}
             />
           );
         }
@@ -310,6 +360,7 @@ function PeriodConfigModal({
             theme={theme}
             locale={locale}
             currentYear={currentYear}
+            availableYears={availableYears}
           />
         );
       },
@@ -331,19 +382,21 @@ function PeriodConfigModal({
   useEffect(() => {
     if (fromDate && toDate) {
       setName(
-        `${fromDate
-          .locale(isRuLangActive ? 'ru' : 'en')
-          .format(dateFormat)} - ${toDate
-          .locale(isRuLangActive ? 'ru' : 'en')
-          .format(dateFormat)}`,
+        formatPeriodRange(
+          fromDate,
+          toDate,
+          isWeekMode,
+          isRuLangActive ? 'ru' : 'en',
+        ),
       );
     }
-  }, [fromDate, toDate, dateFormat]);
+  }, [fromDate, toDate, isWeekMode, isRuLangActive]);
 
   const resetForm = () => {
     setFromDate(initialPeriodData.fromDate);
     setToDate(initialPeriodData.toDate);
     setName(initialPeriodData.name);
+    setShowMyPeriods(false);
   };
 
   const handleSave = () => {
@@ -523,6 +576,7 @@ function PeriodConfigModal({
             theme={theme}
             locale={locale}
             currentYear={currentYear}
+            availableYears={availableYears}
           />
           <DateInput
             title="To"
@@ -535,6 +589,7 @@ function PeriodConfigModal({
             theme={theme}
             locale={locale}
             currentYear={currentYear}
+            availableYears={availableYears}
           />
         </DateRangeContainer>
         <PeriodNameInput name={name} setName={setName} theme={theme} />
@@ -566,6 +621,7 @@ function PeriodConfigModal({
       setCasualToDate,
       disabledToDate,
       counterTitle,
+      availableYears,
     ],
   );
 
@@ -591,23 +647,29 @@ function PeriodConfigModal({
             align-items: flex-end;
           `}
         >
-          <Footer
-            applyTitle="Apply"
-            onDismiss={() => setSaveAlertVisible(false)}
-            onCancel={handleCancel}
-            handleSave={() => {
-              handleSave();
-            }}
-            canSave={
-              !isEqual({ fromDate, toDate, name }, initialPeriodData) &&
-              !alreadyUsed &&
-              fromDate &&
-              toDate &&
-              name
-            }
-            saveAlertVisible={saveAlertVisible}
-            onConfirmCancel={handleConfirmCancel}
-          />
+          {/* The save/cancel pair belongs to the creation form only, so it is
+              faded out and disabled in the "my periods" view. The unsaved
+              changes alert stays visible there */}
+          <FooterActions isHidden={showMyPeriods && !saveAlertVisible}>
+            <Footer
+              applyTitle="Apply"
+              onDismiss={() => setSaveAlertVisible(false)}
+              onCancel={handleCancel}
+              handleSave={() => {
+                handleSave();
+              }}
+              canSave={
+                !isEqual({ fromDate, toDate, name }, initialPeriodData) &&
+                !alreadyUsed &&
+                fromDate &&
+                toDate &&
+                name
+              }
+              disabled={showMyPeriods && !saveAlertVisible}
+              saveAlertVisible={saveAlertVisible}
+              onConfirmCancel={handleConfirmCancel}
+            />
+          </FooterActions>
           <StyledExpandButtonWrapper>
             <ToggleIcon
               iconSize="l"
@@ -620,7 +682,23 @@ function PeriodConfigModal({
     >
       <ErrorBoundary>
         <StyledModalBody expanded={expanded}>
-          <PeriodConfigurePane>{periodSettings}</PeriodConfigurePane>
+          <PeriodConfigurePane>
+            {showMyPeriods ? (
+              <MyPeriodsList
+                options={customOptions}
+                selectedValue={selectedValue}
+                isWeekMode={isWeekMode}
+                onApply={onApply}
+                onDelete={onDelete}
+              />
+            ) : (
+              periodSettings
+            )}
+            <MyPeriodsToggleContainer>
+              <Switch checked={showMyPeriods} onChange={setShowMyPeriods} />
+              {t('My custom periods')}
+            </MyPeriodsToggleContainer>
+          </PeriodConfigurePane>
         </StyledModalBody>
       </ErrorBoundary>
     </StyledModalWrapper>

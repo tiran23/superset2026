@@ -29,53 +29,12 @@ import {
   RootState,
 } from 'src/dashboard/types';
 import { onSave } from './dashboardState';
-import { triggerQuery } from 'src/components/Chart/chartAction';
 
 export const DASHBOARD_INFO_UPDATED = 'DASHBOARD_INFO_UPDATED';
 export const RESET_DASHBOARD_INFO = 'RESET_DASHBOARD_INFO';
 
 export function resetDashboardInfo() {
   return { type: RESET_DASHBOARD_INFO };
-}
-
-export function updateLabelColorsFromPalette(
-  palette: string[],
-  chartsIds?: number[],
-) {
-  return async (dispatch: Dispatch, getState: () => RootState) => {
-    const { id, metadata } = getState().dashboardInfo;
-    const existingLabelColors: Record<string, string> = metadata?.label_colors || {};
-    const labels = Object.keys(existingLabelColors);
-    if (!labels.length || !palette.length) return;
-
-    const newLabelColors: Record<string, string> = {};
-    labels.forEach((label, index) => {
-      newLabelColors[label] = palette[index % palette.length];
-    });
-
-    const updateDashboard = makeApi<
-      Partial<DashboardInfo>,
-      { result: DashboardInfo }
-    >({
-      method: 'PUT',
-      endpoint: `/api/v1/dashboard/${id}`,
-    });
-
-    try {
-      const response = await updateDashboard({
-        json_metadata: JSON.stringify({ ...metadata, label_colors: newLabelColors }),
-      });
-      dispatch(
-        dashboardInfoChanged({
-          metadata: JSON.parse(response.result.json_metadata),
-        }),
-      );
-      // перезапускаем чарты после того как label_colors обновились в namespace
-      chartsIds?.forEach(chartId => dispatch(triggerQuery(true, chartId)));
-    } catch {
-      // silent — цвета уже применены через globalColorSchemeOverride
-    }
-  };
 }
 
 export function updateColorSchema(

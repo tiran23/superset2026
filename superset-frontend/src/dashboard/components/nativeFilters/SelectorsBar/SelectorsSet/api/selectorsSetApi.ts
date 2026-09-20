@@ -1,5 +1,6 @@
 import { SupersetClient } from '@superset-ui/core';
 import {
+  CopyType,
   CreateSelectorsSet,
   CreateSelectorsSetResponse,
   DeleteSelectorsSetResponse,
@@ -24,6 +25,7 @@ export const getAllSets = async (
   canCreate: boolean;
   limit: number;
   createdCount: number;
+  availableCustomCount: number;
 }> => {
   try {
     const response = await SupersetClient.get({
@@ -34,11 +36,19 @@ export const getAllSets = async (
       can_create: canCreate,
       set_limit: limit,
       created_count: createdCount,
+      available_custom_count: availableCustomCount,
     }: GetSelectorsSetsResponse = response.json?.result || {};
     const mySets = sets.filter((set: UserSelectorsSet) => set.is_mine);
     const sharedSets = sets.filter((set: UserSelectorsSet) => !set.is_mine);
 
-    return { mySets, sharedSets, canCreate, limit, createdCount };
+    return {
+      mySets,
+      sharedSets,
+      canCreate,
+      limit,
+      createdCount,
+      availableCustomCount,
+    };
   } catch (err) {
     const clientError = await getClientErrorObject(err);
     throw new Error(clientError.message || 'Failed to fetch sets');
@@ -187,6 +197,40 @@ export const unshareSetInternal = async (
   }
 };
 
+export const copySet = async (
+  id: number,
+  copyType: CopyType,
+): Promise<CreateSelectorsSetResponse> => {
+  try {
+    const response = await SupersetClient.post({
+      endpoint: `/api/v1/user_selectors/${id}/copy`,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ copy_type: copyType }),
+    });
+    return response.json?.result;
+  } catch (error) {
+    const clientError = await getClientErrorObject(error);
+    throw new Error(clientError.message || 'Failed to copy set');
+  }
+};
+
+export const deepCopySet = async (
+  id: number,
+  copyType: CopyType,
+): Promise<CreateSelectorsSetResponse> => {
+  try {
+    const response = await SupersetClient.post({
+      endpoint: `/api/v1/user_selectors/${id}/deep_copy`,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ copy_type: copyType }),
+    });
+    return response.json?.result;
+  } catch (error) {
+    const clientError = await getClientErrorObject(error);
+    throw new Error(clientError.message || 'Failed to deep copy set');
+  }
+};
+
 export const getSelectionSets = async (
   companyId: number,
   orderId: number,
@@ -197,6 +241,7 @@ export const getSelectionSets = async (
   canCreate: boolean;
   limit: number;
   createdCount: number;
+  availableCustomCount: number;
 }> => {
   try {
     const response = await SupersetClient.get({
@@ -207,11 +252,19 @@ export const getSelectionSets = async (
       can_create: canCreate,
       set_limit: limit,
       created_count: createdCount,
+      available_custom_count: availableCustomCount,
     }: GetSelectorsSetsResponse = response.json?.result || {};
     const mySets = sets.filter((set: UserSelectorsSet) => set.is_mine);
     const sharedSets = sets.filter((set: UserSelectorsSet) => !set.is_mine);
 
-    return { mySets, sharedSets, canCreate, limit, createdCount };
+    return {
+      mySets,
+      sharedSets,
+      canCreate,
+      limit,
+      createdCount,
+      availableCustomCount,
+    };
   } catch (err) {
     const clientError = await getClientErrorObject(err);
     throw new Error(clientError.message || 'Failed to fetch sets');
@@ -357,6 +410,40 @@ export const unshareSelectionSetInternal = async (
   } catch (error) {
     const clientError = await getClientErrorObject(error);
     throw new Error(clientError.message || 'Failed to unshare set');
+  }
+};
+
+export const copySelectionSet = async (
+  id: number,
+  copyType: CopyType,
+): Promise<CreateSelectorsSetResponse> => {
+  try {
+    const response = await SupersetClient.post({
+      endpoint: `/api/v1/user_custom_selectors/${id}/copy`,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ copy_type: copyType }),
+    });
+    return response.json?.result;
+  } catch (error) {
+    const clientError = await getClientErrorObject(error);
+    throw new Error(clientError.message || 'Failed to copy selection');
+  }
+};
+
+export const deepCopySelectionSet = async (
+  id: number,
+  copyType: CopyType,
+): Promise<CreateSelectorsSetResponse> => {
+  try {
+    const response = await SupersetClient.post({
+      endpoint: `/api/v1/user_custom_selectors/${id}/deep_copy`,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ copy_type: copyType }),
+    });
+    return response.json?.result;
+  } catch (error) {
+    const clientError = await getClientErrorObject(error);
+    throw new Error(clientError.message || 'Failed to deep copy selection');
   }
 };
 

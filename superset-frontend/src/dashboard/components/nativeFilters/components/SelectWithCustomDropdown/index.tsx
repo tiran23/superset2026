@@ -1,5 +1,5 @@
-import { Divider, Select as AntdSelect } from 'antd';
-import React, { ReactElement } from 'react';
+import { Divider, Select as AntdSelect, Spin } from 'antd';
+import React, { ReactElement, useCallback, useMemo, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
 import Icons from 'src/components/Icons';
 import {
@@ -20,11 +20,78 @@ type SelectWithCustomDropdownType = {
   tagRender?: (props: any) => React.ReactElement;
   allowSelectAll?: boolean;
   selectLimit?: number;
+  // Passing `onSearch` switches the select to server-side search: `options` are
+  // expected to already match `searchValue`, so no local filtering is applied.
+  searchValue?: string;
+  onSearch?: (value: string) => void;
+  loading?: boolean;
+  showSelectionCounter?: boolean;
+};
+
+const MAX_TAG_COUNT = 3;
+
+export const buildSelectionCounterLabel = (
+  selectedCount: number,
+  totalCount: number,
+): string => {
+  const omittedCount = Math.max(selectedCount - MAX_TAG_COUNT, 0);
+  if (selectedCount >= totalCount) {
+    return omittedCount > 0 ? `+${omittedCount}` : '';
+  }
+  return omittedCount > 0
+    ? `+${omittedCount} (${t('of')} ${totalCount})`
+    : `(${t('of')} ${totalCount})`;
 };
 
 const StyledSelect = styled(AntdSelect)`
   .ant-select-selector {
     border-radius: ${({ theme }) => theme.gridUnit}px !important;
+  }
+
+  .ant-select-selection-overflow-item:not(
+      .ant-select-selection-overflow-item-rest
+    ):not(.ant-select-selection-overflow-item-suffix) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Keep the empty search caret out of document flow so it doesn't wrap into an
+     empty row under the counter when the tag is truncated. The suffix item also
+     holds the search input, so it must stay visible once the user types. */
+  &:not(.is-searching) .ant-select-selection-overflow-item-suffix {
+    position: absolute !important;
+    width: 0 !important;
+    min-width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+`;
+
+const SelectionCounter = styled.span`
+  ${({ theme }) => `
+    && {
+      display: inline-flex;
+      color: ${theme.colors.grayscale.dark2};
+      white-space: nowrap;
+    }
+  `}
+`;
+
+const TagWithCounter = styled.span`
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  min-width: 0;
+
+  .ant-select-selection-item {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
   }
 `;
 
@@ -40,7 +107,7 @@ const StyledSelectAllOption = styled.div<{ isSelected: boolean }>`
     font-size: ${theme.typography.sizes.m}px;
     line-height: ${theme.gridUnit * 6}px;
     background: transparent;
-    
+
     ${
       isSelected
         ? `
@@ -80,61 +147,36 @@ const SelectAllButton = ({
   </StyledSelectAllOption>
 );
 
+type SelectOption = { value: string; label: string };
+
+const optionMatchesSearch = (
+  option: SelectOption,
+  searchValue: string,
+): boolean => option.label.toLowerCase().includes(searchValue.toLowerCase());
+
 const dropdownRender = (
   originNode: ReactElement,
   allowSelectAll: boolean,
   mode: 'multiple' | undefined,
-  value: string[],
-  options: { value: string; label: string }[],
-  onChange: (value: string[], options: any[]) => void,
-  selectLimit?: number,
+  options: SelectOption[],
+  selectAllOptions: SelectOption[],
+  searchValue: string,
+  isSelectAllSelected: boolean,
+  selectAllText: string,
+  onSelectAllClick: () => void,
 ) => {
-  let isSelected = false;
-  let optionText = '';
-  const limit = Math.min(selectLimit || 0, options.length);
-  if (allowSelectAll && mode === 'multiple') {
-    if (selectLimit) {
-      const firstNOptions = options.slice(0, limit).map(opt => opt.value);
-      const firstNSelected = firstNOptions.every(val => value.includes(val));
-      isSelected = firstNSelected && value.length === limit;
-      optionText = `${t('Select first')} ${limit}`;
-    } else {
-      const allOptionValues = options.map(opt => opt.value);
-      isSelected =
-        allOptionValues.length > 0 &&
-        allOptionValues.every(val => value.includes(val));
-      optionText = `${t('Select all')} (${options.length})`;
-    }
-  }
+  const showSelectAll =
+    allowSelectAll &&
+    mode === 'multiple' &&
+    (searchValue ? selectAllOptions.length > 0 : options.length > 1);
 
-  const handleSelectAllClick = () => {
-    if (selectLimit) {
-      if (isSelected) {
-        onChange([], []);
-      } else {
-        const firstNOptions = options.slice(0, limit);
-        onChange(
-          firstNOptions.map(opt => opt.value),
-          firstNOptions,
-        );
-      }
-    } else if (isSelected) {
-      onChange([], []);
-    } else {
-      onChange(
-        options.map(opt => opt.value),
-        options,
-      );
-    }
-  };
-
-  if (mode === 'multiple' && allowSelectAll && options.length > 1) {
+  if (showSelectAll) {
     return (
       <>
         <SelectAllButton
-          onClick={handleSelectAllClick}
-          isSelected={isSelected}
-          optionText={optionText}
+          onClick={onSelectAllClick}
+          isSelected={isSelectAllSelected}
+          optionText={selectAllText}
         />
         <Divider style={{ margin: 0 }} />
         {originNode}
@@ -156,55 +198,232 @@ export const SelectWithCustomDropdown = ({
   tagRender,
   allowSelectAll = false,
   selectLimit,
+  searchValue: controlledSearchValue,
+  onSearch,
+  loading = false,
+  showSelectionCounter = false,
 }: SelectWithCustomDropdownType) => {
-  const handleChange = (newValue: string[], newOptions: any[]) => {
-    if (mode === 'multiple') {
-      const optionOrder = options.map(option => option.value);
-      const sorted = [...newValue].sort(
-        (a, b) => optionOrder.indexOf(a) - optionOrder.indexOf(b),
-      );
-      const sortedOptions = sorted.map(
-        value =>
-          newOptions.find((option: any) => option.value === value) ??
-          options.find(option => option.value === value),
-      );
-      onChange(sorted, sortedOptions);
-    } else {
-      onChange(newValue, newOptions);
+  const isServerSideSearch = Boolean(onSearch);
+  const [localSearchValue, setLocalSearchValue] = useState('');
+  const searchValue = isServerSideSearch
+    ? (controlledSearchValue ?? '')
+    : localSearchValue;
+
+  const handleSearch = useCallback(
+    (search: string) => {
+      if (isServerSideSearch) {
+        onSearch?.(search);
+      } else {
+        setLocalSearchValue(search);
+      }
+    },
+    [isServerSideSearch, onSearch],
+  );
+
+  // O(1) lookup structures, rebuilt only when `options`/`value` actually change.
+  const optionIndex = useMemo(
+    () => new Map(options.map((option, index) => [option.value, index])),
+    [options],
+  );
+  const optionByValue = useMemo(
+    () => new Map(options.map(option => [option.value, option])),
+    [options],
+  );
+  const valueSet = useMemo(() => new Set(value), [value]);
+
+  const selectAllOptions = useMemo(() => {
+    // Server-side search hands back an already narrowed list
+    if (isServerSideSearch || !searchValue) {
+      return options;
     }
-  };
+    return options.filter(option => optionMatchesSearch(option, searchValue));
+  }, [options, searchValue, isServerSideSearch]);
+
+  const buildChangePayload = useCallback(
+    (newValue: string[]) => {
+      const sorted = [...newValue].sort(
+        (a, b) => (optionIndex.get(a) ?? 0) - (optionIndex.get(b) ?? 0),
+      );
+      const sortedOptions = sorted
+        .map(val => optionByValue.get(val))
+        .filter(Boolean);
+      return { sorted, sortedOptions };
+    },
+    [optionIndex, optionByValue],
+  );
+
+  const handleChange = useCallback(
+    (newValue: string[], newOptions: any[]) => {
+      if (mode === 'multiple') {
+        const sorted = [...newValue].sort(
+          (a, b) => (optionIndex.get(a) ?? 0) - (optionIndex.get(b) ?? 0),
+        );
+        const newOptionByValue = new Map(
+          newOptions.map((option: any) => [option.value, option]),
+        );
+        const sortedOptions = sorted.map(
+          val => newOptionByValue.get(val) ?? optionByValue.get(val),
+        );
+        onChange(sorted, sortedOptions);
+      } else {
+        onChange(newValue, newOptions);
+      }
+    },
+    [mode, optionIndex, optionByValue, onChange],
+  );
+
+  const selectedCount = Array.isArray(value) ? value.length : 0;
+
+  const counterLabel = useMemo(() => {
+    if (!showSelectionCounter || mode !== 'multiple' || selectedCount === 0) {
+      return '';
+    }
+    return buildSelectionCounterLabel(selectedCount, options.length);
+  }, [showSelectionCounter, mode, selectedCount, options.length]);
+
+  const counterTagValue =
+    counterLabel !== '' && selectedCount <= MAX_TAG_COUNT
+      ? (value as string[])[selectedCount - 1]
+      : undefined;
+
+  const renderTag = useCallback(
+    (props: any) => {
+      const renderedTag = (tagRender ?? createCustomTagRender('top'))(props);
+      if (props.value !== counterTagValue) {
+        return renderedTag;
+      }
+      return (
+        <TagWithCounter>
+          {renderedTag}
+          <SelectionCounter className="ant-select-selection-item">
+            {counterLabel}
+          </SelectionCounter>
+        </TagWithCounter>
+      );
+    },
+    [tagRender, counterTagValue, counterLabel],
+  );
+
+  const { isSelectAllSelected, selectAllText } = useMemo(() => {
+    if (!allowSelectAll || mode !== 'multiple') {
+      return { isSelectAllSelected: false, selectAllText: '' };
+    }
+
+    if (selectLimit) {
+      const limit = Math.min(selectLimit, selectAllOptions.length);
+      const firstNOptions = selectAllOptions.slice(0, limit);
+      const firstNSelected =
+        firstNOptions.length > 0 &&
+        firstNOptions.every(opt => valueSet.has(opt.value)) &&
+        value.length === limit;
+      return {
+        isSelectAllSelected: firstNSelected,
+        selectAllText: `${t('Select first')} ${limit}`,
+      };
+    }
+
+    const isSelected =
+      selectAllOptions.length > 0 &&
+      selectAllOptions.every(opt => valueSet.has(opt.value));
+
+    return {
+      isSelectAllSelected: isSelected,
+      selectAllText: `${t('Select all')} (${selectAllOptions.length})`,
+    };
+  }, [
+    allowSelectAll,
+    mode,
+    selectAllOptions,
+    selectLimit,
+    value?.length ?? 0,
+    valueSet,
+  ]);
+
+  const handleSelectAllClick = useCallback(() => {
+    if (selectLimit) {
+      const limit = Math.min(selectLimit, selectAllOptions.length);
+      const firstNOptions = selectAllOptions.slice(0, limit);
+      const firstNValues = firstNOptions.map(opt => opt.value);
+      const firstNSelected =
+        firstNOptions.length > 0 &&
+        firstNValues.every(val => valueSet.has(val)) &&
+        value.length === limit;
+
+      if (firstNSelected) {
+        handleChange([], []);
+        return;
+      }
+
+      handleChange(firstNValues, firstNOptions);
+      return;
+    }
+
+    const targetValues = new Set(selectAllOptions.map(opt => opt.value));
+    const allTargetSelected =
+      selectAllOptions.length > 0 &&
+      selectAllOptions.every(opt => valueSet.has(opt.value));
+
+    if (allTargetSelected) {
+      const newValue = value.filter(item => !targetValues.has(item));
+      const { sorted, sortedOptions } = buildChangePayload(newValue);
+      handleChange(sorted, sortedOptions);
+      return;
+    }
+
+    const newValueSet = new Set(value);
+    selectAllOptions.forEach(opt => newValueSet.add(opt.value));
+    const { sorted, sortedOptions } = buildChangePayload([...newValueSet]);
+    handleChange(sorted, sortedOptions);
+  }, [
+    buildChangePayload,
+    handleChange,
+    selectAllOptions,
+    selectLimit,
+    value,
+    valueSet,
+  ]);
 
   return (
-  <StyledContainer headerPosition="top">
-    {header && <StyledHeader headerPosition="top">{header}</StyledHeader>}
-    <StyledSelect
-      value={value}
-      options={options}
-      placeholder={placeholder}
-      showSearch
-      autoClearSearchValue={false}
-      showArrow
-      allowClear
-      maxTagCount={3}
-      mode={mode}
-      onChange={handleChange}
-      getPopupContainer={
-        getPopupContainer || (triggerNode => triggerNode.parentNode)
-      }
-      listHeight={listHeight}
-      tagRender={tagRender || createCustomTagRender('top')}
-      dropdownRender={menu =>
-        dropdownRender(
-          menu,
-          allowSelectAll,
-          mode,
-          value,
-          options,
-          handleChange,
-          selectLimit,
-        )
-      }
-    />
-  </StyledContainer>
+    <StyledContainer headerPosition="top">
+      {header && <StyledHeader headerPosition="top">{header}</StyledHeader>}
+      <StyledSelect
+        className={searchValue ? 'is-searching' : undefined}
+        value={value}
+        options={options}
+        placeholder={placeholder}
+        showSearch
+        optionFilterProp="label"
+        filterOption={isServerSideSearch ? false : undefined}
+        searchValue={searchValue}
+        onSearch={handleSearch}
+        autoClearSearchValue={false}
+        loading={loading}
+        notFoundContent={loading ? <Spin size="small" /> : undefined}
+        showArrow
+        allowClear
+        maxTagCount={MAX_TAG_COUNT}
+        maxTagPlaceholder={counterLabel ? () => counterLabel : undefined}
+        mode={mode}
+        onChange={handleChange}
+        getPopupContainer={
+          getPopupContainer || (triggerNode => triggerNode.parentNode)
+        }
+        listHeight={listHeight}
+        tagRender={renderTag}
+        dropdownRender={menu =>
+          dropdownRender(
+            menu,
+            allowSelectAll,
+            mode,
+            options,
+            selectAllOptions,
+            searchValue,
+            isSelectAllSelected,
+            selectAllText,
+            handleSelectAllClick,
+          )
+        }
+      />
+    </StyledContainer>
   );
 };

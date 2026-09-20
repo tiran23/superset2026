@@ -53,10 +53,29 @@ export const calculateColumnsValuesAsync = async (
     false,
     Object.keys(data[0] || {}).includes(coordinateKeys.periodIdentifier),
   );
+  const useComparisonPeriodPrev = formData.use_comparison_period_prev || false;
+  const hasPeriodIdentifier = Object.keys(data[0] || {}).includes(
+    coordinateKeys.periodIdentifier,
+  );
+  const comparisonPeriodPrevRawValues = useComparisonPeriodPrev
+    ? [...(query?.selected_period?.comparison_period_prev || [])]
+    : [];
+  const comparisonPeriodPrevListValues =
+    groupByPeriod && comparisonPeriodPrevRawValues.length > 1
+      ? ['comparison_period-1']
+      : comparisonPeriodPrevRawValues;
+  const comparisonPeriodPrevListWithIdentifier = hasPeriodIdentifier
+    ? comparisonPeriodPrevListValues.map(
+        (period: string) => `${period}${JOIN_SYMBOL}comparison_period_prev`,
+      )
+    : comparisonPeriodPrevListValues;
 
   // Оптимизация: создаем Set для быстрого поиска периодов O(1)
   const periodListSet = new Set(periodListValues);
   const comparsionPeriodListSet = new Set(comparsionPeriodListValues);
+  const comparisonPeriodPrevListSet = new Set(
+    comparisonPeriodPrevListWithIdentifier,
+  );
 
   // Создаем Map для быстрого поиска периода сравнения по текущему периоду
   const periodToComparisonMap = new Map<string, string>();
@@ -70,6 +89,29 @@ export const calculateColumnsValuesAsync = async (
       periodToComparisonMap.set(period, periodListValues[index]);
     }
   });
+  const periodToRelatedMap = new Map(periodToComparisonMap);
+  const comparisonToPrevPeriodMap = new Map<string, string>();
+  const comparisonPrevToComparisonMap = new Map<string, string>();
+
+  if (useComparisonPeriodPrev) {
+    comparsionPeriodListValues.forEach((period: string, index: number) => {
+      const prevPeriod = comparisonPeriodPrevListWithIdentifier[index];
+      if (prevPeriod) {
+        periodToRelatedMap.set(period, prevPeriod);
+        comparisonToPrevPeriodMap.set(period, prevPeriod);
+      }
+    });
+
+    comparisonPeriodPrevListWithIdentifier.forEach(
+      (period: string, index: number) => {
+        const comparisonPeriod = comparsionPeriodListValues[index];
+        if (comparisonPeriod) {
+          periodToRelatedMap.set(period, comparisonPeriod);
+          comparisonPrevToComparisonMap.set(period, comparisonPeriod);
+        }
+      },
+    );
+  }
 
   const resultItems: Record<string, any[]> = {};
   const regularItems: any[] = [];
@@ -235,7 +277,7 @@ export const calculateColumnsValuesAsync = async (
 
     return (items: any, item: any, postfix?: string, onlyPeriod?: boolean) => {
       const itemPeriod = item[coordinateKeys.period];
-      const findingPeriod = periodToComparisonMap.get(itemPeriod);
+      const findingPeriod = periodToRelatedMap.get(itemPeriod);
 
       if (onlyPeriod) return findingPeriod;
       if (!findingPeriod || !items?.length) return undefined;
@@ -430,7 +472,9 @@ export const calculateColumnsValuesAsync = async (
   }
 
   // Оптимизация: создаем Map для поиска похожих элементов
-  const dataMapForSimilar = needFullfill
+  const needDataMapForSimilar =
+    needFullfill || (needTransferPrevToCur && useComparisonPeriodPrev);
+  const dataMapForSimilar = needDataMapForSimilar
     ? (() => {
         const map = new Map<string, any>();
         for (const item_inner of filteredData) {
@@ -512,8 +556,22 @@ export const calculateColumnsValuesAsync = async (
 
       if (
         needTransferPrevToCur &&
-        comparsionPeriodListSet.has(item[coordinateKeys.period])
+        (comparsionPeriodListSet.has(item[coordinateKeys.period]) ||
+          comparisonPeriodPrevListSet.has(item[coordinateKeys.period]))
       ) {
+        const itemPeriod = item[coordinateKeys.period];
+        const transferCompPeriod = comparisonToPrevPeriodMap.get(itemPeriod);
+        const transferPrevPeriod =
+          comparisonPrevToComparisonMap.get(itemPeriod);
+        const transferPeriod = transferCompPeriod || transferPrevPeriod;
+        const shouldReplacePreviousFromTransfer = Boolean(transferCompPeriod);
+        const transferProduct = hasProdTag ? item[coordinateKeys.product] : '';
+        const transferMarket = hasMktTag ? item[coordinateKeys.market] : '';
+        const transferLookupKey = `${transferPeriod}|||${transferProduct}|||${transferMarket}`;
+        const transferItem = transferPeriod
+          ? dataMapForSimilar?.get(transferLookupKey)
+          : null;
+
         for (const key of itemKeys) {
           const replacedKey = key?.replace(
             coordinateKeys.periodTypes.previous,
@@ -525,6 +583,15 @@ export const calculateColumnsValuesAsync = async (
             itemKeysSet.has(replacedKey)
           ) {
             item[replacedKey] = item[key];
+            if (
+              useComparisonPeriodPrev &&
+              shouldReplacePreviousFromTransfer &&
+              transferItem &&
+              itemKeysSet.has(key) &&
+              Object.prototype.hasOwnProperty.call(transferItem, key)
+            ) {
+              item[key] = transferItem[key];
+            }
             if (dropPrevInTransfer) {
               item[key] = null;
             }

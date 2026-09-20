@@ -44,7 +44,6 @@ import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
 import { componentShape } from 'src/dashboard/util/propShapes';
 import backgroundStyleOptions from 'src/dashboard/util/backgroundStyleOptions';
 import { BACKGROUND_TRANSPARENT } from 'src/dashboard/util/constants';
-import { EMPTY_CONTAINER_Z_INDEX } from 'src/dashboard/constants';
 import { isCurrentUserBot } from 'src/utils/isBot';
 
 const propTypes = {
@@ -88,20 +87,21 @@ const GridRow = styled.div`
     & .empty-droptarget {
       position: relative;
       align-self: center;
+      /* z-index raised only while dragging (DashboardWrapper) */
       &.empty-droptarget--vertical {
         min-width: ${theme.gridUnit * 2}px;
         &:not(:last-child) {
           width: ${theme.gridUnit * 2}px;
         }
         &:first-child:not(.droptarget-side) {
-          z-index: ${EMPTY_CONTAINER_Z_INDEX};
+          z-index: 0;
           position: absolute;
           width: 100%;
           height: 100%;
         }
       }
       &.droptarget-side {
-        z-index: ${EMPTY_CONTAINER_Z_INDEX};
+        z-index: 0;
         position: absolute;
         width: ${theme.gridUnit * 2}px;
         &:first-child {
@@ -195,12 +195,27 @@ class Row extends React.PureComponent {
   setVerticalEmptyContainerHeight() {
     const { containerHeight } = this.state;
     const { editMode } = this.props;
-    const updatedHeight = this.containerRef.current?.clientHeight;
-    if (
-      editMode &&
-      this.containerRef.current &&
-      updatedHeight !== containerHeight
-    ) {
+    const rowEl = this.containerRef.current;
+    if (!editMode || !rowEl) {
+      return;
+    }
+
+    // Measure only real row content — exclude empty droptargets.
+    // Droptargets use `containerHeight` as their own style height, so including
+    // them creates a feedback loop: once the row grows (e.g. chart at 5000%),
+    // droptargets stay tall and the row never shrinks when the chart shrinks.
+    let updatedHeight = 0;
+    Array.from(rowEl.children).forEach(child => {
+      if (
+        child.classList?.contains('empty-droptarget') ||
+        child.classList?.contains('hover-menu-container')
+      ) {
+        return;
+      }
+      updatedHeight = Math.max(updatedHeight, child.offsetHeight || 0);
+    });
+
+    if (updatedHeight > 0 && updatedHeight !== containerHeight) {
       this.setState({ containerHeight: updatedHeight });
     }
   }

@@ -61,6 +61,7 @@ const initialState: InitialState = {
         chosenFilters: {},
       },
       isLoading: false,
+      customProductsDirty: false,
     },
     productAll: {
       name: selectorName.productAll,
@@ -82,6 +83,7 @@ const initialState: InitialState = {
         chosenFilters: {},
       },
       isLoading: false,
+      customProductsDirty: false,
     },
     period: {
       name: selectorName.period,
@@ -191,7 +193,6 @@ export const selectorsSlice = createSlice({
       const { key, updates } = action.payload;
       state.selectors[key] = {
         ...state.selectors[key],
-        hasSelectionWarning: false,
         ...updates,
       };
     },

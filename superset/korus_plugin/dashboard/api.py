@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import io
-import zipfile
-import pandas as pd
-from typing import Any, TYPE_CHECKING
+import json
+import logging
 
-from flask import request, Response
+import requests
+from flask import g, request, Response
 from flask_appbuilder.api import expose, protect
 from superset import app, event_logger, security_manager
-from superset.common.query_object import QueryObject
 from superset.common.chart_data import ChartDataResultFormat
 from superset.connectors.sqla.models import SqlaTable
 from superset.constants import SELECTOR_DATASOURCES
@@ -16,15 +14,23 @@ from superset.extensions import db
 from superset.views.base import generate_download_headers, XlsxResponse
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
 from superset.korus_plugin.dashboard.schemas import DashboardClientDataRequestSchema
-from superset.korus_plugin.korus_export_enum import ExcelExportDictKey
-from superset.korus_plugin.korus_export_excel import multi_df_to_excel as korus_multi_df_to_excel
-from superset.korus_plugin.korus_export_excel_data_process import (
-    korus_extract_excel_headers_from_query_object, 
-    korus_excel_export_get_viz_params, 
-    korus_excel_export_get_data_df
-)
-from superset.korus_plugin.korus_utils import process_client_data_json
+from superset.korus_plugin.excel.sheet_builder import build_export_sheet
+from superset.korus_plugin.excel.enums import ExcelExportDictKey
+from superset.korus_plugin.excel.writer import multi_df_to_excel as korus_multi_df_to_excel
+from superset.korus_plugin.excel.dispatcher import parse_client_data
+from superset.korus_plugin.korus_ai_export import build_dashboard_ai_export
+from superset.korus_plugin.korus_ai_hierarchy import load_parent_maps
 import copy
+
+logger = logging.getLogger(__name__)
+
+# Гейтвей AI-анализа в Yandex Cloud: принимает конверт с почтой и данными
+# дашборда, отвечает сразу, PDF пользователю присылает сам
+AI_GATEWAY_URL = (
+    "https://d5d2e4tmajd9rq31m1kk.xxg4zr82.apigw.yandexcloud.net/v1/dashboard-analyses"
+)
+AI_GATEWAY_API_KEY = "bia_static-test_fWKzqhdiw-ZB56OGFXDkboMJdcAaa114"
+AI_GATEWAY_TIMEOUT = 30
 
 
 class KorusDashboardRestApi(BaseSupersetApi):
@@ -33,6 +39,9 @@ class KorusDashboardRestApi(BaseSupersetApi):
     openapi_spec_tag = "Dashboards"
     class_permission_name = "Dashboard"
     allow_browser_login = True
+    method_permission_name = {
+        "ai_analysis": "ai_analysis",
+    }
 
     @expose("/client_data", methods=("POST",))
     @protect()
@@ -116,77 +125,166 @@ class KorusDashboardRestApi(BaseSupersetApi):
 
                 # цикл по "чартам" внутри списка пейлоадов
                 for payload in payloads:
-                    # соберем переменные для работы с ними в рамках пейлоада
+                    # общий korus_export_info + правки конкретного пейлоада
                     korus_export_info_copy = copy.deepcopy(korus_export_info)
-                    payload_korus_export_info = payload.get("korus_export_info")
-                    payload_korus_export_inforls_restriction = payload.get("rls_restrictions")
-                    payload_korus_export_infoselectors = payload.get("selectors")
-                    # обновляем основной объект изменениями для конкретных пейлоадов
-                    korus_export_info_copy.update(payload_korus_export_info)
-                    
-                    query_object = QueryObject(
-                        korus_export_info=korus_export_info_copy, 
-                        rls_restriction=payload_korus_export_inforls_restriction,
-                        selectors=payload_korus_export_infoselectors
-                    )
-
-                    headers, dataframe_sorting = korus_extract_excel_headers_from_query_object(query_object, header_options, period_datasource)
-                    payload_header_df = pd.DataFrame(headers).sort_values(by="Sort")
-                    payload_header_df = payload_header_df[["Name", "Value"]]
+                    korus_export_info_copy.update(payload.get("korus_export_info"))
 
                     form_data = payload.get("form_data")
-                    # добавляем информацию по сортировке датафрейма
-                    form_data["excelDataframeSorting"] = dataframe_sorting
-                    # обновляем объект в form_data, поскольку он может быть не полный
-                    form_data["korusExportInfo"] = korus_export_info_copy
 
-                    sheet_name = korus_export_info_copy["chart"]["title"]
                     viz_type = form_data.get("viz_type", "none")
+                    client_data = parse_client_data(viz_type, payload.get("json"), form_data)
 
-                    json_list = payload.get("json")
-                    processed_data = process_client_data_json(json_list, viz_type, form_data)
-                    # функция возвращает словарь в котором с ключом main_data находятся основные данные для выгрузки
-                    payload_data_df = pd.DataFrame(processed_data["main_data"])
-                    # с ключом viz_type может хранится информация необходимая для реализации доп. логики.
-                    form_data["excelDataframeExtraData"] = pd.DataFrame(processed_data.get(viz_type, []))
-
-                    viz_params =  korus_excel_export_get_viz_params(viz_type, form_data)
-                    payload_data_df = korus_excel_export_get_data_df(payload_data_df, viz_type, viz_params)
+                    sheet = build_export_sheet(
+                        df=client_data.main,
+                        form_data=form_data,
+                        # доп. данные для процессоров (второй запрос пивота для "Новинок")
+                        extra_data=client_data.extra,
+                        korus_export_info=korus_export_info_copy,
+                        selectors=payload.get("selectors"),
+                        rls_restriction=payload.get("rls_restrictions"),
+                        header_options=header_options,
+                        period_datasource=period_datasource,
+                        sheet_name=korus_export_info_copy["chart"]["title"],
+                    )
 
                     excel_metadata["sheets"].append(
                         {
-                            'sheet_name' : sheet_name,
-                            'header_df' : payload_header_df,
-                            'data_df' : payload_data_df,
+                            'sheet_name' : sheet.sheet_name,
+                            'header_df' : sheet.header_df,
+                            'data_df' : sheet.data_df,
+                            'data_df_index' : sheet.data_df_index,
+                            'title' : sheet.title,
+                            'subtitle' : sheet.subtitle,
+                            'dashboard_title' : sheet.dashboard_title,
+                            'column_formats' : sheet.column_formats,
                         }
                     )
 
                 result = korus_multi_df_to_excel(excel_metadata, **engine_options)
                 return XlsxResponse(result, headers=generate_download_headers("xlsx"))
             
-            elif result_format == ChartDataResultFormat.CSV:
-                file_name = korus_export_info.get("dashboard", {}).get("title", "dashboard")
-                zip_buffer = io.BytesIO()
-                with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
-                    for payload in payloads:
-                        form_data = payload.get("form_data", {})
-                        json_list = payload.get("json")
-                        viz_type = form_data.get("viz_type", "none")
-                        sheet_name = payload.get("korus_export_info", {}).get("chart", {}).get("title", "chart")
-                        processed_data = process_client_data_json(json_list, viz_type, form_data)
-                        df = pd.DataFrame(processed_data["main_data"])
-                        zf.writestr(f"{sheet_name}.csv", df.to_csv(index=False))
-                return Response(
-                    zip_buffer.getvalue(),
-                    mimetype='application/zip',
-                    headers={'Content-Disposition': f'attachment; filename="{file_name}.zip"'},
-                )
             else:
                 return self.response_400(message=f"Unsupported result_format: {result_format}")
 
         else:
             return self.response_400(message=f"Unsupported result_format: {result_format}")
         
+
+    @expose("/ai_analysis", methods=("POST",))
+    @protect()
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.ai_analysis",
+        log_to_statsd=False,
+    )
+    def ai_analysis(self) -> Response:
+        """
+        Принимает предрассчитанные на клиенте данные дашборда
+        и возвращает компактный JSON для AI-разбора
+        ---
+        post:
+          summary: Собирает JSON для AI-разбора по всем чартам дашборда
+          description: >-
+            Принимает то же тело запроса, что и dashboard/client_data
+            (список пейлоадов с предрассчитанными данными чартов),
+            и собирает компактный JSON без id, SQL и деталей RLS.
+            С параметром download=1 возвращает этот JSON клиенту,
+            без параметра — отправляет его в AI-гейтвей, который
+            присылает готовый отчёт пользователю на почту
+          parameters:
+          - in: query
+            name: download
+            schema:
+              type: string
+              enum: ["1"]
+            required: false
+            description: Вернуть подготовленный JSON вместо отправки в AI-сервис
+          requestBody:
+            description: >-
+              Объект со списком пейлоадов и korus_export_info
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: "#/components/schemas/DashboardClientDataRequestSchema"
+          responses:
+            200:
+              description: >-
+                С download=1 — подготовленный JSON, без параметра —
+                подтверждение, что анализ отправлен в AI-сервис
+            400:
+              $ref: '#/components/responses/400'
+            403:
+              $ref: '#/components/responses/403'
+            500:
+              $ref: '#/components/responses/500'
+            502:
+              description: AI-сервис недоступен или вернул ошибку
+        """
+        if not request.is_json:
+            return self.response_400(message="Request is not JSON")
+        json_body = request.json
+
+        errors = DashboardClientDataRequestSchema().validate(json_body)
+        if errors:
+            return self.response_400(message=f"Request body didnt pass schema validation. Errors: {errors}")
+
+        # иерархия продуктов/рынков для part_of (LLD-003): order_id берём из
+        # rls_restrictions payload'а; без него/при ошибке загрузки экспорт
+        # уходит без part_of формат это допускает
+        parent_maps = {}
+        order_id = next(
+            (
+                (p.get("rls_restrictions") or {}).get("value")
+                for p in json_body.get("payload") or []
+                if (p.get("rls_restrictions") or {}).get("column") == "order_id"
+            ),
+            None,
+        )
+        if order_id is not None:
+            parent_maps = load_parent_maps(order_id)
+
+        # конверт для AI-workflow: почта юзера (из сессии, не из тела запроса)
+        # отдельно от данных дашборда — в этом же виде уйдёт в гейтвей
+        result = {
+            "user_email": getattr(g.user, "email", None),
+            "dashboard_export": build_dashboard_ai_export(json_body, parent_maps),
+        }
+
+        # ?download=1 — вернуть подготовленный JSON клиенту (скачивание/отладка)
+        if request.args.get("download") == "1":
+            return self.response(200, result=result)
+
+        # без параметра — отправка в гейтвей: он отвечает сразу, а готовый
+        # PDF присылает пользователю на почту сам, ждать нам нечего
+        # сериализуем сами, а не через json=: по просьбе AI-команды тело
+        # идёт минифицированным — без пробелов после разделителей и без
+        # \uXXXX-экранирования кириллицы, чтобы не раздувать промпт
+        payload = json.dumps(
+            {
+                "email": result["user_email"],
+                "dashboard": result["dashboard_export"],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+        try:
+            gateway_response = requests.post(
+                AI_GATEWAY_URL,
+                data=payload,
+                headers={
+                    "X-Api-Key": AI_GATEWAY_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                timeout=AI_GATEWAY_TIMEOUT,
+            )
+            gateway_response.raise_for_status()
+        except requests.RequestException as ex:
+            logger.exception("AI gateway request failed")
+            return self.response(502, message=f"AI-сервис недоступен: {ex}")
+
+        return self.response(200, message="Анализ запущен, отчёт придёт на почту")
 
     @staticmethod
     def get_datasource_by_name(ds_name: str) -> SqlaTable | Response:

@@ -44,11 +44,11 @@ const ConfigItemContainer = styled.div`
 const ColumnIndexConfigControl = ({
   value,
   onChange,
-  queryResponse,
   ...props
 }: ColumnIndexConfigControlProps) => {
   const theme = useTheme();
   const [configs, setConfigs] = useState<ColumnIndexConfig[]>(value ?? []);
+  const [indexOpened, setIndexOpened] = useState<number | null>(null);
 
   useEffect(() => {
     if (onChange) {
@@ -72,9 +72,16 @@ const ColumnIndexConfigControl = ({
   };
 
   const onEdit = (newConfig: ColumnIndexConfig, index: number) => {
-    const newConfigs = [...configs];
-    newConfigs.splice(index, 1, newConfig);
-    setConfigs(newConfigs);
+    setConfigs(configs => {
+      const newConfigs = configs.map((config, configIndex) =>
+        configIndex === index
+          ? newConfig
+          : newConfig.defaultSort
+            ? { ...config, defaultSort: undefined }
+            : config,
+      );
+      return newConfigs;
+    });
   };
 
   return (
@@ -85,10 +92,14 @@ const ColumnIndexConfigControl = ({
           <ConfigItemContainer key={index}>
             <ColumnIndexConfigItem
               config={config}
+              isText={props.isText ?? false}
               listIndex={index}
               allIndexes={configs.map(c => c.columnIndex).filter(i => i != config.columnIndex)}
               onChange={newConfig => onEdit(newConfig, index)}
               onDelete={() => onDelete(index)}
+              openedIndex={indexOpened}
+              onOpenChange={index => setIndexOpened(index)}
+              configIndex={index}
             />
           </ConfigItemContainer>
         ))}

@@ -319,10 +319,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   props: TableChartTransformedProps<D> & {
     sticky?: DataTableProps<D>['sticky'];
     columnIndexConfig: any[];
+    showProductAttributeColumns?: boolean;
+    additionalProductLevels?: string[];
     tableValueFormatter: (value: number) => string;
     tableTooltipFormatter?: (value: number) => string;
     sliceId?: number;
     vizType?: string;
+    factRowLimit?: number | null;
   },
 ) {
   const {
@@ -349,14 +352,33 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     allowRearrangeColumns = false,
     pinFirstRow = false,
     pinFirstCol = false,
+    disableLineWrap = false,
     onContextMenu,
     emitCrossFilters,
     columnIndexConfig,
+    showProductAttributeColumns = false,
+    additionalProductLevels = [],
     tableValueFormatter,
     tableTooltipFormatter,
     sliceId,
     vizType,
+    factRowLimit,
   } = props;
+
+  const logicalIndexByRaw = useMemo(() => {
+    const additionalLevelSet = new Set(
+      showProductAttributeColumns ? additionalProductLevels : [],
+    );
+    let logical = 0;
+    return columnsMeta.map(col => {
+      if (additionalLevelSet.has(col.key)) {
+        return -1;
+      }
+      const current = logical;
+      logical += 1;
+      return current;
+    });
+  }, [columnsMeta, showProductAttributeColumns, additionalProductLevels]);
 
   const timestampFormatter = useCallback(
     value => getTimeFormatterForGranularity(timeGrain)(value),
@@ -545,9 +567,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         config = {},
       } = column;
 
-      const columnIndexConfigItem = columnIndexConfig.find(
-        config => config.columnIndex === i,
-      );
+      const logicalIndex = logicalIndexByRaw[i] ?? i;
+      const columnIndexConfigItem =
+        logicalIndex < 0
+          ? undefined
+          : columnIndexConfig.find(config => config.columnIndex === logicalIndex);
       const columnWidth = Number.isNaN(Number(config.columnWidth))
         ? config.columnWidth
         : Number(config.columnWidth);
@@ -764,7 +788,22 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               isActiveFilterValue(key, value) ? ' dt-is-active-filter' : '',
             ].join(' '),
           };
+          const htmlPlainText = html
+            ? String(defaultText).replace(/<[^>]*>/g, '')
+            : '';
           if (html) {
+            if (disableLineWrap) {
+              return (
+                <StyledCell {...cellProps}>
+                  <div
+                    className="dt-no-wrap-cell"
+                    title={htmlPlainText}
+                    // eslint-disable-next-line react/no-danger
+                    dangerouslySetInnerHTML={html}
+                  />
+                </StyledCell>
+              );
+            }
             if (truncateLongCells) {
               // eslint-disable-next-line react/no-danger
               return (
@@ -801,6 +840,28 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           }
           // If cellProps renders textContent already, then we don't have to
           // render `Cell`. This saves some time for large tables.
+          if (disableLineWrap) {
+            return (
+              <StyledCell {...cellProps}>
+                {valueRange && (
+                  <div
+                    className={cx(
+                      'cell-bar',
+                      isNumber(value) && value < 0 ? 'negative' : 'positive',
+                    )}
+                    css={cellBarStyles}
+                  />
+                )}
+                <div
+                  className="dt-no-wrap-cell"
+                  title={String(formattedCellText ?? '')}
+                >
+                  {formattedCellText}
+                  {signElement}
+                </div>
+              </StyledCell>
+            );
+          }
           return (
             <StyledCell {...cellProps}>
               {valueRange && (
@@ -843,7 +904,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    // justifyContent: 'center',
+                    justifyContent:
+                      sharedStyle.textAlign === 'center'
+                        ? 'center'
+                        : sharedStyle.textAlign === 'right'
+                          ? 'flex-end'
+                          : 'flex-start',
                     wordBreak: 'break-all',
                   }}
                 >
@@ -904,17 +970,28 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 alignItems: 'flex-start',
                 maxWidth: '100%',
                 minWidth: 0,
-                flexWrap: 'wrap',
+                flexWrap: 'nowrap',
+                gap: '4px',
               }}
             >
               <span
                 data-column-name={col.id}
                 css={{
-                  whiteSpace: shouldWrapByWidth ? 'normal' : 'nowrap',
-                  overflowWrap: shouldWrapByWidth ? 'anywhere' : undefined,
-                  wordBreak: shouldWrapByWidth ? 'break-word' : undefined,
-                  overflow: shouldWrapByWidth ? 'visible' : 'hidden',
-                  textOverflow: shouldWrapByWidth ? 'clip' : 'ellipsis',
+                  flex: '1 1 auto',
+                  whiteSpace:
+                    shouldWrapByWidth || disableLineWrap ? 'normal' : 'nowrap',
+                  overflowWrap:
+                    shouldWrapByWidth || disableLineWrap
+                      ? 'anywhere'
+                      : undefined,
+                  wordBreak:
+                    shouldWrapByWidth || disableLineWrap
+                      ? 'break-word'
+                      : undefined,
+                  overflow:
+                    shouldWrapByWidth || disableLineWrap ? 'visible' : 'hidden',
+                  textOverflow:
+                    shouldWrapByWidth || disableLineWrap ? 'clip' : 'ellipsis',
                   minWidth: 0,
                 }}
               >
@@ -970,6 +1047,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       totals,
       columnColorFormatters,
       columnOrderToggle,
+      disableLineWrap,
+      logicalIndexByRaw,
     ],
   );
   const columnsToDrop = columnIndexConfig
@@ -979,9 +1058,23 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     () =>
       columnsMeta
         .map(getColumnConfigs)
-        .filter((_, index) => !columnsToDrop.includes(index)),
-    [columnsMeta, getColumnConfigs, columnsToDrop],
+        .filter((_, index) => !columnsToDrop.includes(logicalIndexByRaw[index] ?? index)),
+    [columnsMeta, getColumnConfigs, columnsToDrop, logicalIndexByRaw],
   );
+  const defaultSortBy = useMemo(() => {
+    const foundDefaultSort = columnIndexConfig.find(
+      config => config.defaultSort === 'asc' || config.defaultSort === 'desc',
+    );
+    if (!foundDefaultSort || foundDefaultSort.hideColumn) {
+      return [];
+    }
+    return [
+      {
+        id: String(foundDefaultSort.columnIndex),
+        desc: foundDefaultSort.defaultSort === 'desc',
+      },
+    ];
+  }, [columnIndexConfig]);
 
   const handleServerPaginationChange = useCallback(
     (pageNumber: number, pageSize: number) => {
@@ -1046,10 +1139,15 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   const { width: widthFromState, height: heightFromState } = tableSize;
 
   return (
-    <Styles pinFirstCol={pinFirstCol} pinFirstRow={pinFirstRow}>
+    <Styles
+      pinFirstCol={pinFirstCol}
+      pinFirstRow={pinFirstRow}
+      disableLineWrap={disableLineWrap}
+    >
       <DataTable<D>
         columns={columns}
         data={data}
+        initialState={{ sortBy: defaultSortBy }}
         rowCount={rowCount}
         tableClassName="table table-striped table-condensed"
         pageSize={pageSize}
@@ -1069,6 +1167,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         sticky={sticky}
         pinFirstRow={pinFirstRow}
         onSortChange={handleSortChange}
+        rowDisplayLimit={factRowLimit ?? undefined}
       />
     </Styles>
   );

@@ -30,6 +30,7 @@ import {
   isAdhocColumn,
   isFeatureEnabled,
   isPhysicalColumn,
+  makeFactStarDecorator,
   NumberFormatter,
   styled,
   t,
@@ -137,6 +138,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     combineMetric,
     pinFirstRow,
     pinFirstCol,
+    disableLineWrap,
     rowSubtotalPosition,
     colSubtotalPosition,
     colTotals,
@@ -158,9 +160,33 @@ export default function PivotTableChart(props: PivotTableProps) {
     timeGrainSqla,
     selectedSelectors,
     orderDesc,
+    factRowLimit,
+    starredFactLabels,
   } = props;
 
   const theme = useTheme();
+
+  // Звёздочка для фактов из estimatedFacts. Вешаем на dateFormatters, а не на
+  // namesMapping: headerCellFormattedValue уходит и в видимый текст заголовка,
+  // и в его native-тултип (title), а namesMapping читает только первый.
+  // METRIC_KEY добавляем отдельно - оси «Метрика» нет в colnames.
+  const starredDateFormatters = useMemo(() => {
+    if (!starredFactLabels?.length) {
+      return dateFormatters;
+    }
+    const factStar = makeFactStarDecorator(new Set(starredFactLabels));
+    const withStar: typeof dateFormatters = {
+      [METRIC_KEY]: (value: any) => factStar(value),
+    };
+    Object.entries(dateFormatters).forEach(([col, formatter]) => {
+      // undefined сохраняем как есть: TableRenderers считает «есть функция»
+      // за «использовать её результат» и иначе затрёт значение заголовка
+      withStar[col] = formatter
+        ? (value: any) => factStar(formatter(value))
+        : formatter;
+    });
+    return withStar;
+  }, [dateFormatters, starredFactLabels]);
   const defaultFormatter = useMemo(
     () =>
       currencyFormat?.symbol
@@ -439,6 +465,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       clickColumnHeaderCallback: toggleFilter,
       pinFirstRow,
       pinFirstCol,
+      disableLineWrap,
       colTotals,
       colSubTotals,
       rowTotals,
@@ -450,14 +477,15 @@ export default function PivotTableChart(props: PivotTableProps) {
       highlightedHeaderCells: selectedFilters,
       omittedHighlightHeaderGroups: [METRIC_KEY],
       cellColorFormatters: { [METRIC_KEY]: metricColorFormatters },
-      dateFormatters,
+      dateFormatters: starredDateFormatters,
     }),
     [
       pinFirstRow,
       pinFirstCol,
+      disableLineWrap,
       colTotals,
       colSubTotals,
-      dateFormatters,
+      starredDateFormatters,
       emitCrossFilters,
       metricColorFormatters,
       rowTotals,
@@ -565,6 +593,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           onContextMenu={handleContextMenu}
           selectedSelectors={selectedSelectors}
           orderDesc={orderDesc}
+          factRowLimit={factRowLimit ?? undefined}
         />
       </PivotTableWrapper>
     </Styles>

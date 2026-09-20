@@ -31,7 +31,6 @@ import {
   getValueFormatter,
 } from '@superset-ui/core';
 import { EChartsCoreOption, graphic } from 'echarts';
-import { Comparator } from '@superset-ui/chart-controls';
 import {
   BigNumberVizProps,
   BigNumberDatum,
@@ -94,7 +93,6 @@ export default function transformProps(
     yAxisFormat,
     currencyFormat,
     timeRangeFixed,
-    conditionalColorFormatting,
   } = formData;
   const granularity = extractTimegrain(rawFormData);
   const {
@@ -206,80 +204,6 @@ export default function transformProps(
     }
   }
 
-  let bigNumberColor = 'black';
-  let figure;
-
-  if (
-    bigNumber !== null &&
-    Array.isArray(conditionalColorFormatting) &&
-    conditionalColorFormatting.length > 0
-  ) {
-    const numericValue = Number(bigNumber);
-
-    if (!Number.isNaN(numericValue)) {
-      const matchingRule = conditionalColorFormatting.find(config => {
-        const { operator, targetValue, targetValueLeft, targetValueRight } =
-          config;
-
-        if (!operator || operator === Comparator.None) {
-          return false;
-        }
-
-        switch (operator) {
-          case Comparator.GreaterThan:
-            return targetValue !== undefined && numericValue > targetValue;
-          case Comparator.LessThan:
-            return targetValue !== undefined && numericValue < targetValue;
-          case Comparator.GreaterOrEqual:
-            return targetValue !== undefined && numericValue >= targetValue;
-          case Comparator.LessOrEqual:
-            return targetValue !== undefined && numericValue <= targetValue;
-          case Comparator.Equal:
-            return targetValue !== undefined && numericValue === targetValue;
-          case Comparator.NotEqual:
-            return targetValue !== undefined && numericValue !== targetValue;
-          case Comparator.Between:
-            return (
-              targetValueLeft !== undefined &&
-              targetValueRight !== undefined &&
-              numericValue > targetValueLeft &&
-              numericValue < targetValueRight
-            );
-          case Comparator.BetweenOrEqual:
-            return (
-              targetValueLeft !== undefined &&
-              targetValueRight !== undefined &&
-              numericValue >= targetValueLeft &&
-              numericValue <= targetValueRight
-            );
-          case Comparator.BetweenOrLeftEqual:
-            return (
-              targetValueLeft !== undefined &&
-              targetValueRight !== undefined &&
-              numericValue >= targetValueLeft &&
-              numericValue < targetValueRight
-            );
-          case Comparator.BetweenOrRightEqual:
-            return (
-              targetValueLeft !== undefined &&
-              targetValueRight !== undefined &&
-              numericValue > targetValueLeft &&
-              numericValue <= targetValueRight
-            );
-          default:
-            return false;
-        }
-      });
-      if (matchingRule && matchingRule.figureColor) {
-        const { r, g, b, a = 1 } = matchingRule.figureColor;
-        bigNumberColor = `rgba(${r}, ${g}, ${b}, ${a})`;
-      }
-      if (matchingRule && matchingRule.figure) {
-        figure = matchingRule.figure;
-      }
-    }
-  }
-
   const echartOptions: EChartsCoreOption = trendLineData
     ? {
         series: [
@@ -342,8 +266,6 @@ export default function transformProps(
     width,
     height,
     bigNumber,
-    bigNumberColor,
-    figure,
     // @ts-ignore
     bigNumberFallback,
     className,

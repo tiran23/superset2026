@@ -1,0 +1,120 @@
+# Vector (роль agent, DaemonSet) для выгрузки аудит-логов Superset в Object Storage.
+# Забирает из логов только строки с префиксом AUDIT, существующий сборщик логов
+# не затрагивает. Лог единый: все события в одной схеме, различаются полем action.
+# Один бакет на одно окружение: этот релиз собирает только stage, для дева и прода
+# ставятся отдельные релизы со своим неймспейсом, бакетом и секретом.
+#
+#   helm repo add vector https://helm.vector.dev
+#   helm upgrade --install vector-audit vector/vector -n logs -f values.yaml
+#
+# Порядок установки и проверка: README.md рядом с этим файлом.
+#
+# ПРИ ПЕРЕНОСЕ НА ДРУГОЙ КОНТУР МЕНЯЕТСЯ ТОЛЬКО ДВА ПАРАМЕТРА, оба помечены
+# ниже как <<< ПОМЕНЯТЬ:
+#   1) неймспейс Superset (один раз, в источнике);
+#   2) имя бакета (два раза, в каждом sink).
+# Всё остальное трогать не нужно.
+
+role: Agent
+
+# Vector ничего не слушает (kubernetes_logs читает файлы, aws_s3 только пишет),
+# поэтому чарт отрендерил бы Service без портов, а такой Kubernetes не принимает
+service:
+  enabled: false
+serviceHeadless:
+  enabled: false
+
+env:
+  - name: AWS_ACCESS_KEY_ID
+    valueFrom:
+      secretKeyRef:
+        name: vector-s3-credentials
+        key: AWS_ACCESS_KEY_ID
+  - name: AWS_SECRET_ACCESS_KEY
+    valueFrom:
+      secretKeyRef:
+        name: vector-s3-credentials
+        key: AWS_SECRET_ACCESS_KEY
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+customConfig:
+  data_dir: /vector-data-dir
+
+  sources:
+    superset_logs:
+      type: kubernetes_logs
+      # <<< ПОМЕНЯТЬ: неймспейс Superset этого окружения (одно на релиз,
+      # потому что бакет тоже один на окружение)
+      extra_namespace_label_selector: "kubernetes.io/metadata.name=superset-stage"
+      # ловит и web, и worker: у них разный app, но общий release.
+      # Проверить: kubectl get pods -n <namespace> --show-labels
+      extra_label_selector: "release=superset"
+
+  transforms:
+    audit_only:
+      type: filter
+      inputs: [superset_logs]
+      condition: 'starts_with(string!(.message), "AUDIT ")'
+
+    audit_parsed:
+      type: remap
+      inputs: [audit_only]
+      source: |
+        raw = string!(.message)
+        payload = slice!(raw, 6)
+        parsed, err = parse_json(payload)
+        if err != null {
+          . = { "parse_error": true, "raw": raw }
+        } else {
+          . = object!(parsed)
+        }
+
+    audit_route:
+      type: route
+      inputs: [audit_parsed]
+      route:
+        deadletter: '.parse_error == true'
+        events: '.parse_error != true'
+
+  sinks:
+    s3_audit:
+      type: aws_s3
+      inputs: [audit_route.events]
+      bucket: niq-superset-audit-nonprod   # <<< ПОМЕНЯТЬ: бакет этого окружения
+      key_prefix: '%Y-%m-%d/'
+      compression: gzip
+      encoding:
+        codec: json
+      # строка на событие: без этого батч склеивается в один JSON-массив,
+      # который витрины (Spark, YQ) построчно читать не умеют
+      framing:
+        method: newline_delimited
+      endpoint: https://storage.yandexcloud.net
+      region: ru-central1
+      batch:
+        timeout_secs: 300
+      buffer:
+        type: disk
+        max_size: 268435488
+
+    # строки, которые не распарсились
+    s3_deadletter:
+      type: aws_s3
+      inputs: [audit_route.deadletter]
+      bucket: niq-superset-audit-nonprod   # <<< ПОМЕНЯТЬ: тот же бакет
+      key_prefix: 'parse_errors/%Y-%m-%d/'
+      compression: gzip
+      encoding:
+        codec: json
+      framing:
+        method: newline_delimited
+      endpoint: https://storage.yandexcloud.net
+      region: ru-central1
+      batch:
+        timeout_secs: 300

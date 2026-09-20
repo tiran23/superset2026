@@ -38,9 +38,11 @@ import {
   richTooltipSection,
   seriesOrderSection,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
+  showHeaderMetrics,
   showHeaderMarket,
   showHeader100Market,
-  showHeaderMetrics,
   showHeaderPeriod,
   showHeaderProduct,
   showHeader100Product,
@@ -100,9 +102,12 @@ const config: ControlPanelConfig = {
         [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     sections.factsSettingsControls,
+    sections.factLimitsAxisSection,
     {
       label: t('Chart Options'),
       expanded: true,
@@ -283,6 +288,23 @@ const config: ControlPanelConfig = {
                 'Automatically set Y-axis minimum to the smallest data value minus 10%. ' +
                   'Prevents lines from clustering near the bottom when values are close together. ' +
                   'Has no effect when Y Axis Bounds minimum is set manually.',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'dynamicYAxisMax',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Dynamic Y Axis Maximum'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'Set the Y-axis maximum to the largest data value ' +
+                  '(stacked total for stacked charts) rounded up to the axis tick precision, ' +
+                  'instead of the next nice value. ' +
+                  'Has no effect when Y Axis Bounds maximum is set manually.',
               ),
             },
           },

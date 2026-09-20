@@ -31,6 +31,7 @@ const Container = styled.div`
 
 const ContentHolder = styled.div`
   padding: ${({ theme }) => theme.gridUnit * 6}px;
+  padding-bottom: ${({ theme }) => theme.gridUnit * 4}px;
   width: 100%;
   display: flex;
   flex-direction: column;

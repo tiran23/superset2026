@@ -18,6 +18,7 @@ import {
   SwapData,
 } from '../../../../../../features/facts/types';
 import { GroupSwaps } from './GroupSwaps';
+import { SwapClipboardProvider } from './SwapClipboardContext';
 
 const ErrorMessage = styled.div`
   padding: ${({ theme }) => theme.gridUnit * 4}px;
@@ -125,7 +126,6 @@ export const Constructor = memo(
 
     const getInitData = (refresh = false) => {
       const orderedChartIds = getChartsInOrder();
-      console.log('facts', facts);
       // Фильтруем только те графики, которые имеют mockCols
       const chartsWithMockCols = orderedChartIds.filter(chartId =>
         Boolean(charts[chartId]?.form_data?.mockCols),
@@ -152,6 +152,9 @@ export const Constructor = memo(
               },
               name: '',
               swapValues: [],
+              canCustomize: false,
+              constructorCount: 1,
+              dashboardCount: 1,
             }),
           );
 
@@ -212,7 +215,7 @@ export const Constructor = memo(
     );
 
     return (
-      <>
+      <SwapClipboardProvider>
         {loading ? (
           <Loading />
         ) : (
@@ -282,7 +285,6 @@ export const Constructor = memo(
                       </div>
 
                       <StyledCollapse
-                        accordion
                         ghost
                         defaultActiveKey={defaultActiveKey}
                         collapsible="header"
@@ -362,7 +364,7 @@ export const Constructor = memo(
             </Tabs>
           </>
         )}
-      </>
+      </SwapClipboardProvider>
     );
   },
 );

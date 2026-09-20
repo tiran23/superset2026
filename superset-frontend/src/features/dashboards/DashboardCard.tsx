@@ -109,10 +109,10 @@ function DashboardCard({
   );
   return (
     <CardStyles
-      onClick={() => {
-        if (!bulkSelectEnabled) {
-          history.push(dashboard.url);
-        }
+      onClick={(e: React.MouseEvent) => {
+        if (bulkSelectEnabled) return;
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        history.push(dashboard.url);
       }}
     >
       <ListViewCard

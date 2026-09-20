@@ -62,6 +62,7 @@ from sqlalchemy.sql.selectable import Alias, TableClause
 from superset import app, db, is_feature_enabled, security_manager
 from superset.bi_facts.services.bi_fact_repository import BiFactRepository
 from superset.bi_facts.services.base_fact_resolver import BaseFactResolver
+from superset.custom_products.services.custom_products_repository import CustomProductsRepository
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.common.db_query_status import QueryStatus
 from superset.connectors.sqla.utils import (get_columns_description,
@@ -86,7 +87,11 @@ from superset.constants import (CHART_PREVIEW_DATA,
                                 VIRTUAL_TABLE_PERIOD_TYPE_COMPARISON,
                                 VIRTUAL_TABLE_PERIOD_TYPE_CURRENT,
                                 VIRTUAL_TABLE_PERIOD_TYPE_UNKNOWN,
-                                WHERE_FILTER_CONDITIONS, SelectorKeys, ALIAS_COLUMNS_FACTS)
+                                WHERE_FILTER_CONDITIONS, SelectorKeys, ALIAS_COLUMNS_FACTS,
+                                PERIOD_ORDER_TABLE_NAME, PERIOD_ORDER_SELECTOR_COLUMNS,
+                                PRODUCT_ORDER_TABLE_NAME,
+                                PROD_HIER_SEPARATOR, HIER_NUM_COLUMN, 
+                                BASIC_PROD_NAMES_INLINE_LIMIT,)
 from superset.db_engine_specs.base import BaseEngineSpec, TimestampExpression
 from superset.exceptions import (ColumnNotFoundException,
                                  DatasetInvalidPermissionEvaluationException,
@@ -1178,26 +1183,8 @@ class SqlaTable(
         "MAX": sa.func.MAX,
     }
 
-    _facts_mapping_cache: dict[str, dict] = {}
     _current_facts_mapping: dict[int, list[dict]] = {}
-    _base_fact_codes_cache: list[str] = []
-
-    @classmethod
-    def get_base_fact_codes(cls) -> list[str]:
-        """Retrieve cached base fact external code identifiers.
-
-        Returns:
-            list[str]: Cached list of base fact external codes.
-        """
-        if not cls._base_fact_codes_cache:
-            base_facts = BiFactRepository().get_base_facts_with_aggregation()
-            cls._base_fact_codes_cache = [fact.ext_code for fact in base_facts]
-
-        return cls._base_fact_codes_cache
-
-    @property
-    def base_fact_codes(self) -> list[str]:
-        return self.get_base_fact_codes()
+    _current_estimated_facts: dict[int, list[str]] = {}
 
     @staticmethod
     def _merge_facts_mappings(
@@ -1230,9 +1217,11 @@ class SqlaTable(
         """Reset per-request caches that collect fact mappings."""
 
         self._facts_mapping = []
+        self._estimated_facts = []
 
         if self.id is not None:
             type(self)._current_facts_mapping[self.id] = []
+            type(self)._current_estimated_facts[self.id] = []
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -1474,7 +1463,7 @@ class SqlaTable(
 
             # строим формулы для фактов
             selected_metrics = query_obj.get("metrics", [])
-            facts_mapping = self.get_facts_mapping_for_metrics(selected_metrics)
+            facts_mapping, estimated_candidates = self.get_facts_mapping_for_metrics(selected_metrics)
             
             if facts_mapping:
                 merged_mapping = self._merge_facts_mappings(
@@ -1494,9 +1483,17 @@ class SqlaTable(
 
             # инициализируем контекст sql запроса для json датасета (JsonQueryContext)
             ctx = JsonQueryContext(new_json_flag=new_json_flag)
+            ctx.estimated_candidates = estimated_candidates
             
             # генерируем кастомныйsql из query_obj
             custom_sql = self._generate_json_dataset_sql(query_obj, ctx) # создаем sql из query_obj
+
+            # получаем флаг необходимости спец символа для базовых фактов
+            estimated_facts = estimated_candidates if ctx.is_estimated_context else []
+
+            self._estimated_facts = estimated_facts
+            if self.id is not None:
+                type(self)._current_estimated_facts[self.id] = estimated_facts
             
             # сохраяем json_dataset 
             original_sql = self.sql
@@ -1585,31 +1582,36 @@ class SqlaTable(
         return json_query_obj
     
     @classmethod
-    def get_facts_mapping_for_metrics(cls, selected_metrics: list) -> list[dict]: #JSON_DATASET
-        """Get fact formulas with class-level caching"""
-                
+    def get_facts_mapping_for_metrics(cls, selected_metrics: list) -> tuple[list[dict], list[str]]: #JSON_DATASET
+        """Get fact formulas straight from the DB.
+
+        Намеренно без процесс-локального кеша: формулы фактов участвуют в ключе
+        кеша результата чарта (см. QueryObject.cache_key). Если кешировать их в
+        памяти процесса, web- и celery-воркеры могут разойтись в том, какую
+        формулу подмешивать в ключ (старая в памяти vs свежая в БД), из-за чего
+        async-результат пишется под одним ключом, а читается под другим
+        (CacheLoadError / 422). Чтение из БД дёшево (IN по ext_code) и делает
+        ключ одинаковым во всех процессах сразу после заведения/правки факта,
+        без рестарта.
+        """
+
         if not selected_metrics:
-            return []
+            return [], []
 
         metric_names = []
         for fact in selected_metrics:
             column_name = fact.get("column", {}).get("column_name")
             if column_name:
                 metric_names.append(column_name)
-        
-        if not metric_names:
-            return []
-        
-        cache_key = "|".join(sorted(metric_names))
 
-        # возвращаем формулы для фактов из кеша
-        if cache_key in cls._facts_mapping_cache:
-            return cls._facts_mapping_cache[cache_key]
+        if not metric_names:
+            return [], []
 
         repo = BiFactRepository()
-        fact_formulas_list = repo.get_facts_formulas_by_ext_codes(metric_names)
+        fact_formulas_list = repo.get_facts_estimation_data_by_ext_codes(metric_names)
 
         facts_mapping = []
+        estimated_candidates = []
 
         for fact in fact_formulas_list:
             formula = fact.calc_rule_sql_parsed if fact else None
@@ -1617,17 +1619,15 @@ class SqlaTable(
                 "fact_name": fact.ext_code,
                 "fact_formula": formula
             })
+            if fact.show_estimation_mark:
+                estimated_candidates.append(fact.ext_code)
 
-        # сохраняем формулы для фактов в кеш
-        cls._facts_mapping_cache[cache_key] = facts_mapping
-        return facts_mapping
+        return facts_mapping, estimated_candidates
     
     @classmethod
     def clear_facts_mapping_cache(cls): #JSON_DATASET
         """Clear cache when facts are updated"""
-        cls._facts_mapping_cache.clear()
         cls._current_facts_mapping.clear()
-        cls._base_fact_codes_cache = []
 
         session_identity_map = getattr(db.session, "identity_map", {})
         for instance in session_identity_map.values():
@@ -2412,6 +2412,13 @@ class SqlaTable(
         if self.has_extra_cache_key_calls(query_obj):
             sqla_query = self.get_sqla_query(**query_obj)
             extra_cache_keys += sqla_query.extra_cache_keys
+        
+        # расширение ключа кэширования состоянием кастомных продуктов
+        if getattr(self, "is_json_dataset", False):
+            custom_products_version = self._get_custom_products_version(query_obj)
+            if custom_products_version:
+                extra_cache_keys.append(custom_products_version)
+        
         return extra_cache_keys
 
     @property
@@ -2504,10 +2511,13 @@ class SqlaTable(
         BASE_FACTS_LIST = resolver.get_base_facts_from_metrics(query_obj)
 
         # получаем данные из выбранных селекторов
-        selector_data = self._parse_selectors(query_obj)
+        selector_data = self._parse_selectors(query_obj, ctx)
+        
+        ctx.is_estimated_context = selector_data["is_estimated_context"]
 
         period_list = selector_data.get("period_list", [])
         comparison_period_list = selector_data.get("comparison_period_list", [])
+        comparison_period_prev_list = selector_data.get("comparison_period_prev_list", [])
 
         if not hasattr(self, '_virtual_table_data') or len(getattr(self, '_virtual_table_data', [])) == 0:
             self._period_list = []
@@ -2517,11 +2527,14 @@ class SqlaTable(
             self._period_list = []
         if not hasattr(self, '_comparison_period_list'):
             self._comparison_period_list = []
+        if not hasattr(self, '_comparison_period_prev_list'):
+            self._comparison_period_prev_list = []
         if not hasattr(self, '_period_type_annotation_flags'):
             self._period_type_annotation_flags = []
 
         self._period_list.append(period_list if period_list else [])
         self._comparison_period_list.append(comparison_period_list if comparison_period_list else [])
+        self._comparison_period_prev_list.append(comparison_period_prev_list if comparison_period_prev_list else [])
         comparison_period_mode = selector_data.get("comparison_period_mode")
         enable_period_type_annotation = (
             comparison_period_mode == COMPARISON_PERIOD_TYPES['PREVIOUS']['value']
@@ -2533,7 +2546,8 @@ class SqlaTable(
         if selector_data["is_dashboard"]:
             has_products = (
                 selector_data["selected_products"] or 
-                selector_data["basic_selected_products"]
+                selector_data["basic_selected_products"] or
+                selector_data["custom_selected_products"]
             )
             has_markets = (
                 selector_data["selected_markets"]
@@ -2612,7 +2626,76 @@ class SqlaTable(
 
         return cleaned_products
 
-    def _parse_selectors(self, query_obj: QueryObjectDict) -> SelectorValues: # JSON_DATASET
+    def _fetch_custom_products(self, ids: list[int]) -> dict[int, dict]:
+        """
+        По списку id достаёт кастомные продукты из PostgreSQL.
+        Возвращает {id: {"name": name, "tags": [tag1, tag2, ...]}, ...}
+        """
+
+        repo = CustomProductsRepository()
+
+        result = {}
+        for product in repo.get_by_ids(ids):
+            static_value = product.static_value if product.static_value else {}
+            tags = static_value if isinstance(static_value, list) else []
+            result[product.id] = {"name": product.name, "tags": tags}
+        return result
+
+    def _get_custom_products_version(self, query_obj: QueryObjectDict) -> Optional[str]:  # JSON_DATASET
+        """
+        Версия кастомных продуктов запроса для включения в cache key.
+
+        Parameters
+        ----------
+        query_obj : QueryObjectDict
+            Словарь запроса, из которого берутся селекторы
+
+        Returns
+        -------
+        Optional[str]
+            Строка вида "17:2026-07-07T13:35:44|21:..." или None,
+            если кастомных продуктов в запросе нет
+        """
+        selectors = query_obj.get("selectors", [])
+        if not selectors:
+            return None
+
+        custom_product_ids = []
+        for selector in selectors:
+            selector_type = selector.get("type_selector")
+            if selector_type == "Product":
+                selected_ids = selector.get("custom_selected_products", [])
+            elif selector_type == "100_Product":
+                selected_ids = selector.get("custom_selected_products_100", [])
+            else:
+                continue
+
+            if not selected_ids or selected_ids == [NO_SELECTOR]:
+                continue
+
+            for product_id in selected_ids:
+                if product_id not in custom_product_ids:
+                    custom_product_ids.append(product_id)
+
+        if not custom_product_ids:
+            return None
+
+        try:
+            versions = CustomProductsRepository().get_versions_by_ids(custom_product_ids)
+        except Exception:
+            logger.warning("Failed to compute custom products version for cache key")
+            return None
+
+        if not versions:
+            return None
+
+        version_parts = []
+        for product_id, updated_at in versions:
+            version_parts.append(f"{product_id}:{updated_at.isoformat()}")
+
+        return "|".join(version_parts) 
+
+    def _parse_selectors(self, query_obj: QueryObjectDict, ctx: JsonQueryContext) -> SelectorValues: # JSON_DATASET
         """
         Returns a dict with keys:
         period_list, comparison_period_list,
@@ -2628,7 +2711,9 @@ class SqlaTable(
 
         # получаем флаг группировки по периодам из query_obj
         group_by_period = query_obj.get("group_by_period", False)
-        
+        # получаем флаг использование Периода Сравнения -1
+        use_comparison_period_prev = query_obj.get("use_comparison_period_prev", False)
+
         if not selectors:
             raise ValueError("Missing selectors in query_obj for JSON dataset")
 
@@ -2656,24 +2741,36 @@ class SqlaTable(
         basic_selected_products = []
         basic_selected_products_100 = []
 
+        custom_selected_products = []
+        custom_selected_products_100 = []
+
         all_periods = []
         comparison_period_mode: Optional[str] = None
         period_list = []
         comparison_period_list = []
         period_selector_value: Optional[str] = None
 
+        comparison_period_prev_list = []
+
         # определять значения селекторов и конвертировать их в значения из бд только при наличии чарта на дашборде
         if is_dashboard:
             datasource = self._get_datasource_for_selectors("Period")
             
             selector_filters = [{"col": rls_restriction["column"], "val": rls_restriction["value"]}]
+
+            # загружаем таблицу периодов для селекторов периода
+            period_df = datasource._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=list(PERIOD_ORDER_SELECTOR_COLUMNS),
+                filters={rls_restriction["column"]: rls_restriction["value"]},
+            )
             
             for selector in selectors:
                 selector_type = selector.get("type_selector")
                 
                 if selector_type == "Period":
                     period_selector_value = selector.get("selected_period")
-                    period_list = self._process_period_selector(selector, datasource, selector_filters)
+                    period_list = self._process_period_selector(selector, datasource, selector_filters, period_df)
                     if period_list and period_list != [NO_SELECTOR]:
                         all_periods.extend(self._replace_no_selector(period_list))
                         
@@ -2687,11 +2784,25 @@ class SqlaTable(
                         comparison_period_mode = "custom"
 
                     comparison_period_list = self._process_comparison_period_selector(
-                        selector, datasource, period_list, selector_filters, group_by_period, period_selector_value
+                        selector, datasource, period_list, selector_filters, 
+                        group_by_period, period_selector_value, period_df
                     )
+
                     if comparison_period_list and comparison_period_list != [NO_SELECTOR]:
                         all_periods.extend(self._replace_no_selector(comparison_period_list))
-                        
+
+                    # Comparison Period -1
+                    if use_comparison_period_prev and comparison_period_list and comparison_period_list != [NO_SELECTOR]:
+                        comparison_period_prev_list = self._process_comparison_period_selector(
+                            selector, datasource, comparison_period_list,
+                            selector_filters, group_by_period, period_selector_value, period_df
+                        )
+                        # если период -1 неполный — не используем его
+                        if (not comparison_period_prev_list or len(comparison_period_prev_list) < len(comparison_period_list)):
+                            comparison_period_prev_list = []
+                        if comparison_period_prev_list and comparison_period_prev_list != [NO_SELECTOR]:
+                            all_periods.extend(self._replace_no_selector(comparison_period_prev_list))
+
                 elif selector_type == "Market":
                     selected_markets = selector.get("selected_markets", [])
                     if selected_markets and selected_markets != [NO_SELECTOR]:
@@ -2703,22 +2814,35 @@ class SqlaTable(
                         all_markets.extend(self._replace_no_selector(selected_markets_100))
                         
                 elif selector_type == "Product":
+                    # продукты из Продвинутого конструктора
                     selected_products = selector.get("selected_products", [])
+                    # базовые продукты (из Базового)
                     basic_selected_products_raw = selector.get("basic_selected_products", [])
-
                     # преобразуем basic_selected_products_raw в список словарей
                     basic_selected_products = self._parse_basic_products(basic_selected_products_raw)
-                    
+
+                    # кастомные продукты из продвинутого конструктора
+                    custom_selected_product_ids = selector.get("custom_selected_products", [])
+
                     # временная мера, пока фронт передает оба значения селектора продуктов
                     if basic_selected_products and basic_selected_products != [NO_SELECTOR]:
                         selected_products = []
         
                     if selected_products and selected_products != [NO_SELECTOR]:
                         all_products.extend(self._replace_no_selector(flatten_and_unique(selected_products)))
-                        
+
+                    if custom_selected_product_ids and custom_selected_product_ids != [NO_SELECTOR]:
+                        # запросим доп характеристики продуктов по их присланным айди
+                        custom_selected_products = self._fetch_custom_products(custom_selected_product_ids)
+                        # добавляем тэги кастомных продуктов
+                        # нужнос сдалать дедупликацию (мб через set?)
+                        for product_data in custom_selected_products.values():
+                            all_products.extend(product_data["tags"])
+
                 elif selector_type == "100_Product":
                     selected_products_100 = selector.get("selected_products_100", [])
                     basic_selected_products_100_raw = selector.get("basic_selected_products_100", [])
+                    custom_selected_product_ids_100 = selector.get("custom_selected_products_100", [])
 
                     # преобразуем basic_selected_products_100_raw в список словарей
                     basic_selected_products_100 = self._parse_basic_products(basic_selected_products_100_raw)
@@ -2729,6 +2853,11 @@ class SqlaTable(
         
                     if selected_products_100 and selected_products_100 != [NO_SELECTOR]:
                         all_products.extend(self._replace_no_selector(flatten_and_unique(selected_products_100)))
+
+                    if custom_selected_product_ids_100 and custom_selected_product_ids_100 != [NO_SELECTOR]:
+                        custom_selected_products_100 = self._fetch_custom_products(custom_selected_product_ids_100)
+                        for product_data in custom_selected_products_100.values():
+                            all_products.extend(product_data["tags"])
         else:
             # назначаем константные значения селекторов для preview чарта
             selected_markets = CHART_PREVIEW_DATA[MARKET_COLUMN]
@@ -2737,27 +2866,67 @@ class SqlaTable(
             selected_products_100 = CHART_PREVIEW_DATA["selected_products_100"]
             period_list = CHART_PREVIEW_DATA["selected_periods"]
             comparison_period_list = CHART_PREVIEW_DATA["selected_comparison_periods"]
+            comparison_period_prev_list = []
             comparison_period_mode = None
             all_periods = period_list + comparison_period_list
             all_markets = selected_markets + selected_markets_100
             all_products = selected_products + selected_products_100
 
+        # дедуплицируем тэги
+        all_products = list(dict.fromkeys(all_products))
+
+        # определяем необходимость спец символа для фактов
+        # выбраны продукты через Базовый конструктор (любой из двух селекторов Product/Product100)
+        basic_prod_chosen = bool(basic_selected_products or basic_selected_products_100)
+
+        if basic_prod_chosen and ctx.estimated_candidates:
+            all_basic_products = []
+            all_basic_products.extend(basic_selected_products)
+            all_basic_products.extend(basic_selected_products_100)
+
+            basic_prod_chosen = self._has_multi_product_basic_definition(
+                all_basic_products,
+                rls_restriction["value"],
+                self._get_datasource_for_selectors("Period").schema,
+            )
+        else:
+            basic_prod_chosen = False
+
+        # среди кастомных продуктов есть хотя бы один, состоящий из >1 продукта
+        all_custom_products = []
+        if isinstance(custom_selected_products, dict):
+            all_custom_products.extend(custom_selected_products.values())
+        if isinstance(custom_selected_products_100, dict):
+            all_custom_products.extend(custom_selected_products_100.values())
+
+        custom_prod_multi = False
+        for product_data in all_custom_products:
+            if len(product_data["tags"]) > 1:
+                custom_prod_multi = True
+                break
+        is_estimated_context = basic_prod_chosen or custom_prod_multi
+
         return {
                 "all_periods": all_periods, 
                 "period_list": self._replace_no_selector(period_list), 
-                "comparison_period_list": self._replace_no_selector(comparison_period_list), 
+                "comparison_period_list": self._replace_no_selector(comparison_period_list),
+                "comparison_period_prev_list": self._replace_no_selector(comparison_period_prev_list),
                 "all_markets": all_markets, 
                 "selected_markets": self._replace_no_selector(selected_markets), 
                 "selected_markets_100": self._replace_no_selector(selected_markets_100), 
-                "all_products": all_products, 
+                "all_products": all_products,
                 "selected_products": self._replace_no_selector(selected_products), 
                 "selected_products_100": self._replace_no_selector(selected_products_100), 
                 "basic_selected_products": basic_selected_products, 
                 "basic_selected_products_100": basic_selected_products_100, 
-                "is_dashboard": is_dashboard, 
+                "custom_selected_products": custom_selected_products,
+                "custom_selected_products_100": custom_selected_products_100,
+                "is_dashboard": is_dashboard,
                 "rls_restriction": rls_restriction,
                 "group_by_period": group_by_period,
-                "comparison_period_mode": comparison_period_mode
+                "comparison_period_mode": comparison_period_mode,
+                "use_comparison_period_prev": use_comparison_period_prev,
+                "is_estimated_context": is_estimated_context,
                 }
 
     def _annotate_virtual_table_period_type(
@@ -2895,13 +3064,22 @@ class SqlaTable(
 
         basic_selected_products = selector_data.get("basic_selected_products", [])
         basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        custom_selected_products = selector_data.get("custom_selected_products", {})
+        custom_selected_products_100 = selector_data.get("custom_selected_products_100", {})
+
         period_list = selector_data.get("period_list", [])
         comparison_period_list = selector_data.get("comparison_period_list", [])
         # добавляем условие на флаг агрегации по периодам
         group_by_period = selector_data.get("group_by_period", False)
         
-        prod_pre_agg_needed = bool(basic_selected_products or basic_selected_products_100)
-        per_pre_agg_needed = group_by_period and bool(len(period_list) > 1 or len(comparison_period_list) > 1)
+        prod_pre_agg_needed = bool(
+            basic_selected_products
+            or basic_selected_products_100
+            or custom_selected_products
+            or custom_selected_products_100
+        )
+        per_pre_agg_needed = group_by_period and bool(period_list or comparison_period_list)
         mkt_pre_agg_needed = False
 
         pre_agg_needed = prod_pre_agg_needed or per_pre_agg_needed or mkt_pre_agg_needed
@@ -2912,7 +3090,6 @@ class SqlaTable(
             per_pre_agg_needed=per_pre_agg_needed,
             mkt_pre_agg_needed=mkt_pre_agg_needed,
         )
-
 
     def _build_single_query(self, rows, columns_data, selector_data, COLUMN_MAPPING, json_row_values, pre_agg_config, query_obj, base_facts_list, data_viz_filtered, ctx: JsonQueryContext): # JSON_DATASET
         
@@ -3009,7 +3186,7 @@ class SqlaTable(
             prod_level = group_dict.get(PROD_LEVEL_COLUMN)
             prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
         
-            index = prod_level
+            index = prod_level # для отбора значения FULLDESC_SPLITTED среди 25 BREWERY/VLADIVOSTOK|-|25 BREWERY/VLADIVOSTOK|-|FLOT (25 BREWERY/VLADIVOSTOK)|-|SUPER PREMIUM
 
             # для второй и последующих групп пропускаем элементы с prod_level == 1
             if len(product_group) > 1 and prod_level == 1:
@@ -3026,15 +3203,106 @@ class SqlaTable(
             )
             final_prod_level = group_dict[PROD_LEVEL_COLUMN]
 
+        # отсекаем потомков, оставляя только сам выбранный узел
         if final_prod_level:
             conditions.append(column(PROD_LEVEL_COLUMN.lower()) == final_prod_level)
 
+        # оставляем только продукты выбранной иерархии
         if prod_hier_level:
             conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
     
         combined =  sa.and_(*conditions)
 
         return combined.self_group() # оборачиваем в () для OR условия
+    
+    def _build_products_where_condition(self, product_groups: list[list[dict]]) -> sa.ClauseElement: # JSON_DATASET
+        """
+        Build WHERE condition for all product groups (OR between groups).
+
+        Одноуровневые группы (одно имя на одной позиции пути) с одинаковыми
+        index, prod_level и prod_hier_level собираются в один IN.
+        Многоуровневые группы (путь сразу по нескольким уровням, например
+        компания + производитель) остаются отдельными AND-ветками — их
+        нельзя схлопнуть, так как позиции пути связаны попарно.
+        """
+
+        or_conditions = []
+        # {(index, prod_level, prod_hier_level): [prod_name, ...]}
+        grouped_names = {}
+
+        for product_group in product_groups:
+            prod_hier_level = product_group[0].get(PROD_HIER_LEVEL_COLUMN)
+
+            # многоуровневые группы оставляем как есть. многоуровневая группа — это один продукт, определённый через путь сразу
+            # по нескольким уровням иерархии (например, компания И производитель).
+            if len(product_group) > 1:
+                or_conditions.append(
+                    self._build_product_where_condition(product_group, prod_hier_level)
+                )
+                continue
+
+            group_dict = product_group[0]
+            prod_name = group_dict.get(PROD_NAME_COLUMN)
+            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
+            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+
+            # для первого и последнего уровня продукта, используем index = 1
+            if prod_level == 1 or prod_level_name == "ITEM":
+                index = 1
+            else:
+                index = prod_level - 1
+
+            # сохраняем имена продуктов, которые находятся на одном уровне базового продукта
+            key = (index, prod_level, prod_hier_level)
+            if key not in grouped_names:
+                grouped_names[key] = []
+            grouped_names[key].append(prod_name)
+
+        # строим sql выражения для фильтрации базовых продуктов
+        for key, prod_names in grouped_names.items():
+            index, prod_level, prod_hier_level = key
+
+            conditions = []
+            # используем временные таблицы для большого кол-ва базовых продуктов
+            conditions.append(self._build_prod_names_in_condition(index, prod_names))
+            # conditions.append(
+            #     literal_column(f"{FULLDESC_SPLITTED_COLUMN}[{index}]").in_([literal(name) for name in prod_names])
+            # )
+            # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
+            # значит базовый продукт разворачивается в несколько реальных продуктов
+            conditions.append(column(PROD_LEVEL_COLUMN.lower()) == prod_level)
+
+            # оставляем только продукты выбранной иерархии
+            if prod_hier_level:
+                conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
+
+            combined = sa.and_(*conditions)
+
+            or_conditions.append(combined.self_group()) # оборачиваем в () для OR условия
+
+        return sa.or_(*or_conditions)
+
+    def _build_prod_names_in_condition(self, index: int, prod_names: list) -> sa.ClauseElement: # JSON_DATASET
+        """
+        Build IN condition for product names on the given path position.
+        """
+        column_expr = literal_column(f"{FULLDESC_SPLITTED_COLUMN}[{index}]")
+
+        # для небольших списков временная таблица не нужна
+        if len(prod_names) <= BASIC_PROD_NAMES_INLINE_LIMIT:
+            return column_expr.in_(prod_names)
+
+        # создаем временную таблицу с именами продуктов
+        table_name = f"tmp_basic_prod_names_{uuid.uuid4().hex[:8]}"
+        self._temp_tables_info[table_name] = {
+            "ddl": "prod_name String",
+            "col_names": "prod_name",
+            "rows": [(name,) for name in prod_names],
+        }
+
+        names_table = sa.table(table_name, sa.column("prod_name"))
+
+        return column_expr.in_(sa.select(names_table.c.prod_name))
     
     def _build_product_case_when(self, product_group: list[dict], prod_hier_level: int) -> tuple:
         """
@@ -3117,6 +3385,7 @@ class SqlaTable(
         self,
         product_group: list[dict],
         prod_hier_level: int,
+        label_separator: str = " ",
     ) -> tuple | None:
         """Convert one product group to a row for the bucket defs temp table."""
         parts: list[tuple] = []
@@ -3147,8 +3416,458 @@ class SqlaTable(
         if not parts or final_prod_level is None:
             return None
 
-        return (" ".join(label_parts), int(prod_hier_level), final_prod_level, parts)
+        return (label_separator.join(label_parts), int(prod_hier_level), final_prod_level, parts)
     
+    def _temp_table_value(self, value) -> str: # JSON_DATASET
+        """Преобразует значение python в литерал ClickHouse для INSERT."""
+        if value is None:
+            return "NULL"
+        if isinstance(value, (int, float)):
+            return str(value)
+        if isinstance(value, str):
+            return "'" + value.replace("'", "''") + "'"
+        if isinstance(value, (list, tuple)):
+            inner = ", ".join(self._temp_table_value(x) for x in value)
+            return f"[{inner}]" if isinstance(value, list) else f"({inner})"
+        return "'" + str(value).replace("'", "''") + "'"
+
+    def _create_temp_table(self, cursor, table_name: str, ddl: str, col_names: str, rows: list) -> None: # JSON_DATASET
+        """
+        Создаёт временную таблицу в переданном соединении и заливает данные батчами.
+
+        TEMPORARY TABLE живёт до закрытия сессии, поэтому таблица должна создаваться
+        на том же соединении, где потом выполняется запрос.
+        """
+        create_sql = f"CREATE TEMPORARY TABLE {table_name} ({ddl}) ENGINE = Memory"
+        self.db_engine_spec.execute(cursor, create_sql)
+        cursor.fetchall()
+
+        offset = 0
+        while offset < len(rows):
+            chunk = rows[offset:offset + TEMP_TABLE_BATCH_SIZE]
+            rows_sql = ", ".join(
+                "(" + ", ".join(self._temp_table_value(cell) for cell in row) + ")"
+                for row in chunk
+            )
+            insert_sql = f"INSERT INTO {table_name} ({col_names}) VALUES {rows_sql}"
+            self.db_engine_spec.execute(cursor, insert_sql)
+            cursor.fetchall()
+            offset += TEMP_TABLE_BATCH_SIZE
+    
+    def _has_multi_product_basic_definition(
+        self,
+        basic_definitions: list,
+        order_id: str,
+        schema: str,
+    ) -> bool: # JSON_DATASET
+        """
+        Формируем sql скрипт для проверки количества продуктов, 
+        которые запрашивают выбранные характеристики базового продукта:
+        - hier_level, prod_level, prod_name на выбранном уровне
+
+        Базовый продукт определяет имя на конкретном уровне иерархии.
+        Под одним именем на одном уровне может быть несколько продуктов.
+
+        Пример sql:
+
+            SELECT count()
+            FROM schema.product_order
+            WHERE order_id = 8
+              AND ((splitByString('|-|', prod_name)[1] IN ('4BREWERS/VLADIMIR', '25 BREWERY/VLADIVOSTOK')
+                    AND prod_level = 2 AND hier_num = 1)
+                OR (splitByString('|-|', prod_name)[4] IN ('PREMIUM')
+                    AND prod_level = 5 AND hier_num = 1))
+
+        """
+        condition, temp_tables = self._build_basic_definition_condition(basic_definitions)
+
+        if condition is None:
+            return False
+
+        product_order_table = sa.table(PRODUCT_ORDER_TABLE_NAME)
+        product_order_table.schema = schema
+
+        qry = (
+            sa.select(sa.func.count())
+            .select_from(product_order_table)
+            .where(
+                sa.column("order_id") == int(order_id),
+                condition,
+            )
+        )
+
+        with self.database.get_sqla_engine_with_context() as engine:
+            sql = str(qry.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            ))
+        logger.info("_has_multi_product_basic_definition: %s", sql)
+
+        # временные таблицы session-scoped, поэтому создаём их в том же соединении,
+        # в котором выполняем запрос
+        conn_context = self.database.get_raw_connection(schema=schema)
+        conn = conn_context.__enter__()
+        cursor = conn.cursor()
+        temp_tables_created = []
+
+        try:
+            for table_name, prod_names in temp_tables.items():
+                # TEMPORARY TABLE автоматически удаляется при закрытии сессии
+                self._create_temp_table(
+                    cursor,
+                    table_name,
+                    ddl="prod_name String",
+                    col_names="prod_name",
+                    rows=[(name,) for name in prod_names],
+                )
+                temp_tables_created.append(table_name)
+            
+            self.db_engine_spec.execute(cursor, sql)
+            data = self.db_engine_spec.fetch_data(cursor)
+            products_count = data[0][0] if data else 0
+        finally:
+            # явное удаление гарантирует очистку даже при ошибках
+            for table_name in temp_tables_created:
+                try:
+                    self.db_engine_spec.execute(cursor, f"DROP TABLE IF EXISTS {table_name}")
+                    cursor.fetchall()
+                except Exception as cleanup_ex:
+                    logger.warning("Cleanup of temp table %s failed: %s", table_name, cleanup_ex)
+
+            try:
+                conn_context.__exit__(None, None, None)
+            except Exception:
+                pass
+
+        # если продуктов больше, чем определений, то определение содержит больше одного продукта
+        return products_count > len(basic_definitions)
+
+    def _build_basic_definition_condition(self, basic_definitions: list) -> sa.ClauseElement | None: # JSON_DATASET
+        """
+        Build WHERE condition for all basic product definitions in product_order.
+
+        Одноуровневые определения собираются в один IN — так же, как в
+        _build_products_where_condition, но по splitByString(prod_name),
+        с prod_level и hier_num вместо prod_hier_level.
+        """
+
+        or_conditions = []
+        temp_tables = {}
+        # {(index, prod_level, prod_hier_level): [prod_name, ...]}
+        grouped_names = {}
+        splitted_column = f"splitByString('{PROD_HIER_SEPARATOR}', {PROD_NAME_COLUMN.lower()})"
+
+        for product_group in basic_definitions:
+            # _parse_basic_products может вернуть одиночный словарь вместо списка
+            if isinstance(product_group, dict):
+                product_group = [product_group]
+
+            prod_hier_level = product_group[0].get(PROD_HIER_LEVEL_COLUMN)
+
+            # многоуровневые определения оставляем как есть
+            if len(product_group) > 1:
+                condition = self._build_basic_definition_group_condition(product_group, prod_hier_level)
+                if condition is not None:
+                    or_conditions.append(condition)
+                continue
+
+            group_dict = product_group[0]
+            prod_name = group_dict.get(PROD_NAME_COLUMN)
+            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
+            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+
+            if prod_name is None or prod_level is None:
+                continue
+
+            # для первого и последнего уровня продукта, используем index = 1
+            if prod_level == 1 or prod_level_name == "ITEM":
+                index = 1
+            else:
+                index = prod_level - 1
+
+            # сохраняем имена продуктов, которые находятся на одном уровне базового продукта
+            key = (index, prod_level, prod_hier_level)
+            if key not in grouped_names:
+                grouped_names[key] = []
+            grouped_names[key].append(prod_name)
+
+        # строим sql выражения для фильтрации базовых продуктов
+        for key, prod_names in grouped_names.items():
+            index, prod_level, prod_hier_level = key
+
+            column_expr = literal_column(f"{splitted_column}[{index}]")
+
+            # для небольших списков временная таблица не создаем
+            if len(prod_names) <= BASIC_PROD_NAMES_INLINE_LIMIT:
+                names_condition = column_expr.in_(prod_names)
+            else:
+                table_name = f"tmp_basic_prod_names_{uuid.uuid4().hex[:8]}"
+                temp_tables[table_name] = prod_names
+                names_table = sa.table(table_name, sa.column("prod_name"))
+                names_condition = column_expr.in_(sa.select(names_table.c.prod_name))
+
+            conditions = []
+            conditions.append(names_condition)
+
+            # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
+            # значит базовый продукт разворачивается в несколько реальных продуктов
+            conditions.append(column(PROD_LEVEL_COLUMN.lower()) == prod_level)
+
+            # оставляем только продукты выбранной иерархии
+            if prod_hier_level:
+                conditions.append(column(HIER_NUM_COLUMN.lower()) == prod_hier_level)
+
+            combined = sa.and_(*conditions)
+
+            or_conditions.append(combined.self_group()) # оборачиваем в () для OR условия
+
+        if not or_conditions:
+            return None
+
+        return sa.or_(*or_conditions), temp_tables
+    
+    def _build_basic_definition_group_condition(
+        self,
+        product_group: list[dict],
+        prod_hier_level: int,
+    ) -> sa.ClauseElement | None: # JSON_DATASET
+        """
+        Build WHERE condition for subtree of one basic product definition in product_order.
+
+        prod_name хранит полный путь по иерархии через PROD_HIER_SEPARATOR,
+        поэтому характеристики сравниваем по позициям разбитого пути.
+        prod_level строго больше уровня определения — отбираем только потомков,
+        сам узел определения не считаем.
+        """
+
+        conditions = []
+        final_prod_level = None
+        splitted_column = f"splitByString('{PROD_HIER_SEPARATOR}', {PROD_NAME_COLUMN.lower()})"
+
+        # итерируемся по словарям (признакам) групп продуктов
+        for group_dict in product_group:
+            prod_name = group_dict.get(PROD_NAME_COLUMN)
+            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
+            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+
+            if prod_name is None or prod_level is None:
+                continue
+
+            # для второй и последующих групп пропускаем элементы с prod_level == 1
+            if len(product_group) > 1 and prod_level == 1:
+                continue
+
+            # для первого и последнего уровня продукта, используем index = 1
+            if prod_level == 1 or prod_level_name == "ITEM":
+                index = 1
+            else:
+                index = prod_level - 1
+
+            conditions.append(
+                text(f"{splitted_column}[{index}]") == literal(prod_name)
+            )
+            final_prod_level = prod_level
+
+        if not conditions or final_prod_level is None:
+            return None
+
+        # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
+        # значит базовый продукт разворачивается в несколько реальных продуктов
+        conditions.append(column(PROD_LEVEL_COLUMN.lower()) == final_prod_level)
+
+        # оставляем только продукты выбранной иерархии
+        if prod_hier_level:
+            conditions.append(column(HIER_NUM_COLUMN.lower()) == prod_hier_level)
+
+        combined = sa.and_(*conditions)
+
+        return combined.self_group() # оборачиваем в () для OR условия
+    
+    def _build_custom_product_branch(
+        self,
+        base_req,                        # базовый SELECT FROM datamart без продуктового WHERE
+        where_conditions_info: list,     # список условий с тегами селекторов
+        custom_products: dict,           # {id: {"name": ..., "tags": [...]}} из selector_data
+        selector_type: str,              # 'Product' или 'Product100'
+        subquery_alias: str,             # SQL алиас подзапроса ('base_cp' или 'base_cp100')
+        skip_selector: str | None = None,     # 'Product100_basic' или 'Product_basic'
+    ) -> sa.Select:
+        """
+        Строит ветку запроса для кастомных продуктов.
+        subquery → INNER JOIN с cp_map (prd_tag, custom_product_name, custom_product_id).
+
+        cp_map создаётся как temp table в _temp_tables_info.
+        Один prd_tag может входить в несколько кастомных продуктов —
+        INNER JOIN задублирует строку (намеренный независимый счёт).
+
+        skip_selector — тег условий противоположного селектора:
+            Product ветка    → 'Product100_basic'
+            Product100 ветка → 'Product_basic'
+        """
+        # WHERE для подзапроса — все условия кроме противоположного селектора
+        subquery_where = []
+        for condition in where_conditions_info:
+            if skip_selector is None or condition.get('selector') != skip_selector:
+                subquery_where.append(condition.get('where_condition'))
+
+        # строим rows для cp_map: [(tag, name, id), ...]
+        # один tag может встречаться несколько раз — это намеренно
+        cp_rows = []
+        for product_id, data in custom_products.items():
+            for tag in data["tags"]:
+                cp_rows.append((tag, data["name"], str(product_id)))
+
+        all_custom_tags = [] 
+        for data in custom_products.values():
+            all_custom_tags.extend(data["tags"])
+
+        if all_custom_tags:
+            subquery_where.append(
+                self._get_in_condition_or_subquery(
+                    column(PRODUCT_COLUMN), all_custom_tags, self._temp_tables_info
+                )
+            )
+
+        base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+        base_req_subquery = base_req_filtered.subquery(subquery_alias)
+
+        # создаём temp table с маппингом prd_tag → custom_product_name
+        # выполняется до основного запроса через _temp_tables_info
+        cp_map_table_name = f"tmp_cp_map_{uuid.uuid4().hex[:8]}"
+        self._temp_tables_info[cp_map_table_name] = {
+            "ddl": "prd_tag String, custom_product_name String, custom_product_id String",
+            "col_names": "prd_tag, custom_product_name, custom_product_id",
+            "rows": cp_rows,
+        }
+
+        # ссылка на cp_map temp table
+        cp_map = sa.table(
+            cp_map_table_name,
+            sa.column("prd_tag"),
+            sa.column("custom_product_name"),
+            sa.column("custom_product_id"),
+        ).alias("cp_map")
+
+        # INNER JOIN по prd_tag — только строки с кастомными тегами проходят
+        join_condition = base_req_subquery.c[PRODUCT_COLUMN] == cp_map.c.prd_tag
+        join_clause = base_req_subquery.join(cp_map, join_condition, isouter=False)
+
+        # заменяем prod_name (prod_tags) на custom_product_id, а fulldesc на custom_product_name
+        output_columns = []
+        for col in base_req_subquery.c:
+            col_name = (col.key or "").lower()
+            if col_name == PRODUCT_COLUMN:
+                output_columns.append(
+                    sa.func.coalesce(
+                        sa.func.nullif(cp_map.c.custom_product_id, ''), col
+                    ).label(PRODUCT_COLUMN)
+                )
+            elif col_name == FULLDESC_COLUMN:
+                output_columns.append(
+                    sa.func.coalesce(
+                        sa.func.nullif(cp_map.c.custom_product_name, ''), col
+                    ).label(FULLDESC_COLUMN)
+                )
+            else:
+                output_columns.append(col)
+
+        # маркер типа селектора — используется в CASE WHEN при расчёте фактов
+        output_columns.append(sa.literal_column(f"'{selector_type}'").label("selector_type"))
+
+        return sa.select(*output_columns).select_from(join_clause)
+
+    def _build_basic_product_branch(
+        self,
+        base_req,                        # базовый SELECT FROM datamart без продуктового WHERE
+        where_conditions_info: list,     # список условий с тегами селекторов
+        basic_prod_hier_table: str,      # имя temp table с иерархиями (из pre_agg_config)
+        selector_type: str,              # 'Product' или 'Product100'
+        subquery_alias: str,             # SQL алиас подзапроса ('base_defs' или 'base_defs100')
+        skip_selector: str | None = None,     # 'Product100_basic' или 'Product_basic'
+        hier_table_alias: str | None = None,  # SQL алиас таблицы иерархий, если None — выводится из subquery_alias
+    ) -> sa.Select:
+        """
+        Строит ветку запроса для базовых продуктов.
+        subquery → LEFT JOIN с таблицей иерархий → фильтр arrayAll.
+        Возвращает Select для использования в UNION ALL или напрямую.
+
+        skip_selector — тег условий которые нужно исключить из WHERE этой ветки:
+            Product ветка    → 'Product100_basic'
+            Product100 ветка → 'Product_basic'
+        Если тег отсутствует в where_conditions_info — no-op, все условия включаются.
+        """
+        # формируем WHERE для base_req
+        # убираем условия противоположного продуктового селектора
+        subquery_where = []
+        for condition in where_conditions_info:
+            if skip_selector is None or condition.get('selector') != skip_selector:
+                subquery_where.append(condition.get('where_condition'))
+
+        # применяем WHERE к base_req — получаем отфильтрованный запрос для подзапроса
+        base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+
+        # оборачиваем в подзапрос — он станет основой для LEFT JOIN с таблицей иерархий
+        base_req_subquery = base_req_filtered.subquery(subquery_alias)
+
+        # ссылка на temp table с иерархиями базовых продуктов
+        # колонки:
+        #   label           — итоговое имя продукта
+        #   prod_hier_level — уровень иерархии
+        #   prod_level      — уровень продукта
+        #   parts           — Array(Tuple(позиция, значение)), путь в иерархии
+        #                     например: [(1, 'Total Beer'), (2, 'Beer')]
+        #                     используется в arrayAll для проверки совпадения пути
+        hier_table_alias = hier_table_alias or subquery_alias.replace("base_", "")  # base_defs → defs, base_defs100 → defs100
+        prod_hier = sa.table(
+            basic_prod_hier_table,
+            sa.column("label"),
+            sa.column("prod_hier_level"),
+            sa.column("prod_level"),
+            sa.column("parts"),
+        ).alias(hier_table_alias)
+
+        # LEFT JOIN base_req_subquery с таблицей иерархий по уровням продукта
+        join_condition = sa.and_(
+            base_req_subquery.c.prod_hier_level == prod_hier.c.prod_hier_level,
+            base_req_subquery.c.prod_level == prod_hier.c.prod_level,
+        )
+        join_clause = base_req_subquery.join(prod_hier, join_condition, isouter=True)
+
+        # фильтр: оставляем только строки где все части пути иерархии совпадают
+        # label IS NOT NULL — продукт найден в таблице иерархий
+        # arrayAll — каждая часть пути в fulldesc_splitted совпадает с parts
+        hierarchy_filter = sa.and_(
+            prod_hier.c.label.isnot(None),
+            text(
+                f"arrayAll(p -> {subquery_alias}.fulldesc_splitted[p.1] = p.2, {hier_table_alias}.parts)"
+            ),
+        )
+
+        # строим итоговые колонки — заменяем prod_name и fulldesc на label из таблицы иерархий
+        # для остальных колонок оставляем как есть
+        # COALESCE(NULLIF(label, ''), col) — берём label если не пустой, иначе оригинальное значение
+        label_col = prod_hier.c.label
+
+        output_columns = []
+        for col in base_req_subquery.c:
+            col_name = (col.key or "").lower()
+            if col_name == PRODUCT_COLUMN:
+                output_columns.append(
+                    sa.func.coalesce(sa.func.nullif(label_col, ''), col).label(PRODUCT_COLUMN)
+                )
+            elif col_name == FULLDESC_COLUMN:
+                output_columns.append(
+                    sa.func.coalesce(sa.func.nullif(label_col, ''), col).label(FULLDESC_COLUMN)
+                )
+            else:
+                output_columns.append(col)
+
+        # добавляем маркер типа селектора — используется в CASE WHEN при расчёте фактов
+        output_columns.append(sa.literal_column(f"'{selector_type}'").label("selector_type"))
+
+        # итоговый SELECT: подзапрос с LEFT JOIN на таблицу иерархий
+        return sa.select(*output_columns).select_from(join_clause).where(hierarchy_filter)
+
     # 1. base_req optimized
     def _build_base_req(self, rows, columns_data, base_facts_list, selector_data, pre_agg_config, fact_meta, ctx: JsonQueryContext): # JSON_DATASET
         
@@ -3203,16 +3922,27 @@ class SqlaTable(
 
         # WHERE для base_req
         # все условия WHERE для селекторов, чтобы разносить их по подзапросам
+        # where_conditions_info — список условий с тегами селекторов:
+        # [{'selector': 'rls', 'where_condition': ...},
+        #  {'selector': 'Period', 'where_condition': ...},
+        #  {'selector': 'Product_basic', 'where_condition': ...}, ...]
+        # используется в кейсах ниже — каждая ветка берёт только нужные условия
+        # и пропускает условия противоположной стороны по тегу selector
         where_conditions_info = []
-
         where_conditions_info.append({'selector': 'rls', 'where_condition': rls_condition})
         
+        # where_conditions — плоский список условий для and_(*)
+        # используется в кейсе 1 (обычные продукты без JOIN)
         where_conditions = [rls_condition]
 
         # добавляем обработку базовых продуктов при их наличии
         # selector_key параметр разделяет запросы по логике при cross join
         basic_selected_products = selector_data.get("basic_selected_products", [])
         basic_selected_products_100 = selector_data.get("basic_selected_products_100", [])
+
+        # кастомные продукты
+        custom_selected_products = selector_data.get("custom_selected_products", [])
+        custom_selected_products_100 = selector_data.get("custom_selected_products_100", [])
 
         for selector_name, selector_value in [
                 ("Period", "all_periods"),
@@ -3221,13 +3951,22 @@ class SqlaTable(
             ]:  
 
             # если селектор продуктов и есть базовые продукты, то пропускаем
-            if selector_name == 'Product' and (basic_selected_products or basic_selected_products_100):
+            if selector_name == 'Product' and (
+                basic_selected_products
+                or basic_selected_products_100
+                or custom_selected_products
+                or custom_selected_products_100
+            ):
                 continue
             else:
                 # на этом этапе нужно понимать, какое WHERE для какого селектора сфорировано
                 where_conditions_info.append(self._add_filter_to_query(selector_name, selector_data[selector_value], where_conditions, COLUMN_MAPPING, self._temp_tables_info))
                     
-        # применяем WHERE и CASE условия для базовых продуктов и базовых продуктов 100
+        # если выбраны базовые продукты — подготавливаем данные для JOIN:
+        # 1. создаёт temp table с иерархиями → _temp_tables_info
+        # 2. добавляет WHERE условия → where_conditions_info (теги 'Product_basic' / 'Product100_basic')
+        # 3. сохраняет имя temp table → pre_agg_config.basic_prod_hier_table
+        # кейсы ниже используют эти данные для построения LEFT JOIN
         select_columns = self._apply_basic_product_filters(
             selector_data,
             select_columns,
@@ -3237,9 +3976,14 @@ class SqlaTable(
             ctx
         )
 
-        # Разделяем обычные условия WHERE и условия для подзапросов с временными таблицами
+        # разделяем WHERE условия на два типа:
+        # обычные (IN-список) → new_where_conditions_info
+        # через temp table (большой список → подзапрос) → temp_table_subqueries
         temp_table_subqueries = []
-        
+
+        # where_conditions_info после обработки:
+        # temp table условия (is_temp_table=True) заменены на подзапросы SELECT FROM tmp_xxx
+        # все условия теперь одного вида — готовы к использованию в кейсах
         new_where_conditions_info = []
 
         for condition in where_conditions_info:
@@ -3250,10 +3994,13 @@ class SqlaTable(
                 # остальные условия пока не трогаем
                 new_where_conditions_info.append(condition)
         
-        # формируем запрос base_req в формате sqlalchemy
+        # base_req — основа запроса: SELECT ... FROM datamart_postview
+        # WHERE и JOIN добавляются ниже в зависимости от кейса
         base_req = select(select_columns).select_from(table_ref)
         
-        # Добавляем условия с подзапросами для временных таблиц
+        # для больших списков значений IN-условие заменяется на подзапрос к temp table:
+        # prd_tag IN (SELECT value FROM tmp_xxx)
+        # это обходит ограничение max_query_size в ClickHouse
         for condition in temp_table_subqueries:
             subq_info = condition.get('where_condition', {})
             selector = condition.get('selector', '')
@@ -3268,16 +4015,38 @@ class SqlaTable(
             condition = column(subq_info['column']).in_(subquery)
             new_where_conditions_info.append({'selector': selector, 'where_condition': condition})
 
-        # обработка темповых таблиц для базовых продуктов
-        defs_table = pre_agg_config.basic_prod_defs_table
-        defs_table_100 = pre_agg_config.basic_prod_defs_table_100
+        # переменные для кейсов ниже:
+        # basic_prod_hier_table / basic_prod_hier_table_100 — temp tables иерархий базовых продуктов
+        # selected_products / selected_products_100 — обычные теги из продвинутого конструктора
+        # custom_selected_products / custom_selected_products_100 — кастомные продукты {name: [tags]}
+        basic_prod_hier_table = pre_agg_config.basic_prod_hier_table
+        basic_prod_hier_table_100 = pre_agg_config.basic_prod_hier_table_100
         selected_products = (selector_data or {}).get("selected_products", [])
         selected_products_100 = (selector_data or {}).get("selected_products_100", [])
         
         # формируем base_req, который потом идет в _buld_base_pre_agg для агрегации по селекторам
 
-        # кейс 1: оба обычных продукта или только один продукт
-        if selected_products and selected_products_100:            
+        # кейс 1: A — только selected_products (нет 100, базовых, кастомных)
+        if (
+            selected_products
+            and not selected_products_100
+            and not basic_prod_hier_table_100
+            and not custom_selected_products
+            and not custom_selected_products_100
+        ):
+            for condition in new_where_conditions_info:
+                where_conditions.append(condition.get('where_condition'))
+
+            if where_conditions:
+                base_req = base_req.where(and_(*where_conditions))
+
+        # кейс 2: A + A100 — оба обычных продукта (Product и Product100)
+        if (
+            selected_products
+            and selected_products_100
+            and not custom_selected_products
+            and not custom_selected_products_100
+        ):
             # формируем WHERE условия для обоих селекторов
             for condition in new_where_conditions_info:
                 where_conditions.append(condition.get('where_condition'))
@@ -3286,405 +4055,710 @@ class SqlaTable(
             if where_conditions:
                 base_req = base_req.where(and_(*where_conditions))
 
-        # только selected_products (нет 100, нет базовых)
-        elif selected_products and not selected_products_100 and not defs_table and not defs_table_100:
+        # кейс 3: B - только базовый продукт
+        if (
+            basic_prod_hier_table
+            and not basic_prod_hier_table_100
+            and not selected_products_100
+            and not custom_selected_products_100
+        ):
+            base_req = self._build_basic_product_branch(
+                base_req, new_where_conditions_info,
+                basic_prod_hier_table, 'Product', 'base_defs',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+
+        # кейс 4: B + B100 -  оба базовых продукта
+        if (
+            basic_prod_hier_table
+            and basic_prod_hier_table_100
+        ):
+            product_branch = self._build_basic_product_branch(
+                base_req,
+                new_where_conditions_info,
+                basic_prod_hier_table,
+                'Product',
+                'base_defs',
+                skip_selector='Product100_basic',
+            )
+
+            product100_branch = self._build_basic_product_branch(
+                base_req,
+                new_where_conditions_info,
+                basic_prod_hier_table_100,
+                'Product100',
+                'base_defs100',
+                skip_selector='Product_basic',
+            )
+
+            pre_agg_config.has_selector_type = True
+
+            # формируем UNION ALL запрос
+            base_req = union_all(product_branch, product100_branch)
+
+        # кейс 5: B + A100 - базовый продукт + обычный продукт100
+        if (
+            basic_prod_hier_table
+            and selected_products_100
+            and not custom_selected_products_100
+        ):
+            product_branch = self._build_basic_product_branch(
+                base_req,
+                new_where_conditions_info,
+                basic_prod_hier_table,
+                'Product',
+                'base_defs',
+                skip_selector=None,
+            )
+
+            # Продукт100 селектор на обычных тегах Продвинутого Конструктора
+            subquery_where_100 = []
+
             for condition in new_where_conditions_info:
-                where_conditions.append(condition.get('where_condition'))
-            
-            if where_conditions:
-                base_req = base_req.where(and_(*where_conditions))
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
 
-        # кейс 1.1: только базовый продукт
-        if defs_table and not defs_table_100 and not selected_products_100:
-            # # создаем подзапрос base_req для джоина с defs_table
-            if defs_table:
-                # формируем WHERE для base_req
-                # убираем условия для Product100, так как они будут обрабатываться в defs_table_100
-                defs_where_conditions = []
+            # добавляем prod_tag IN (selected_products_100) — цикл это условие пропустил
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
 
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product100_basic':
-                        defs_where_conditions.append(condition.get('where_condition'))
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
 
-                # финальный base_req
-                base_defs_req = base_req
-                if defs_where_conditions:
-                    base_defs_req = base_req.where(and_(*defs_where_conditions))
+            base_req_subquery_100 = base_req_filtered_100.subquery("base")
 
-                base_defs = base_defs_req.subquery("base_defs")
-                from_clause = base_defs
-                defs = None
+            output_columns_100 = []
+            for col in base_req_subquery_100.c:
+                output_columns_100.append(col)
 
-                defs = sa.table(
-                    defs_table,
-                    sa.column("label"),
-                    sa.column("prod_hier_level"),
-                    sa.column("prod_level"),
-                    sa.column("parts"),
-                ).alias("defs")
-
-                join_defs_cond = sa.and_(
-                    base_defs.c.prod_hier_level == defs.c.prod_hier_level,
-                    base_defs.c.prod_level == defs.c.prod_level,
-                )
-                from_defs_clause = from_clause.join(defs, join_defs_cond, isouter=True)
-
-                array_defs_conds = []
-                
-                # оставляем только продукты из defs
-                array_defs_conds.append(
-                    sa.and_(
-                        defs.c.label.isnot(None),
-                        text("arrayAll(p -> base_defs.fulldesc_splitted[p.1] = p.2, defs.parts)"),
-                    )
-                )
-
-                # формируем expanded_cols для базовых продуктов
-                label_expr = defs.c.label
-
-                expanded_defs_cols = []
-                for col in base_defs.c:
-                    key = (col.key or "").lower()
-                    if key == PRODUCT_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(PRODUCT_COLUMN))
-                    elif key == FULLDESC_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(FULLDESC_COLUMN))
-                    else:
-                        expanded_defs_cols.append(col)
-
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_defs_cols.append(sa.literal_column("'Product'").label("selector_type"))
-
-            pre_agg_config.has_selector_type = True
-            
-            # формируем UNION ALL запрос
-            base_req = sa.select(*expanded_defs_cols).select_from(from_defs_clause).where(and_(*array_defs_conds))
-            
-        # кейс 2: оба базовых продукта
-        if defs_table and defs_table_100:
-            # # создаем подзапрос base_req для джоина с defs_table
-            if defs_table:
-                # формируем WHERE для base_req
-                # убираем условия для Product100, так как они будут обрабатываться в defs_table_100
-                defs_where_conditions = []
-
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product100_basic':
-                        defs_where_conditions.append(condition.get('where_condition'))
-
-                # финальный base_req
-                base_defs_req = base_req
-                if defs_where_conditions:
-                    base_defs_req = base_req.where(and_(*defs_where_conditions))
-
-                base_defs = base_defs_req.subquery("base_defs")
-                from_clause = base_defs
-                defs = None
-
-                defs = sa.table(
-                    defs_table,
-                    sa.column("label"),
-                    sa.column("prod_hier_level"),
-                    sa.column("prod_level"),
-                    sa.column("parts"),
-                ).alias("defs")
-
-                join_defs_cond = sa.and_(
-                    base_defs.c.prod_hier_level == defs.c.prod_hier_level,
-                    base_defs.c.prod_level == defs.c.prod_level,
-                )
-                from_defs_clause = from_clause.join(defs, join_defs_cond, isouter=True)
-
-                array_defs_conds = []
-                
-                # оставляем только продукты из defs
-                array_defs_conds.append(
-                    sa.and_(
-                        defs.c.label.isnot(None),
-                        text("arrayAll(p -> base_defs.fulldesc_splitted[p.1] = p.2, defs.parts)"),
-                    )
-                )
-
-                # формируем expanded_cols для базовых продуктов
-                label_expr = defs.c.label
-
-                expanded_defs_cols = []
-                for col in base_defs.c:
-                    key = (col.key or "").lower()
-                    if key == PRODUCT_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(PRODUCT_COLUMN))
-                    elif key == FULLDESC_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(FULLDESC_COLUMN))
-                    else:
-                        expanded_defs_cols.append(col)
-
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_defs_cols.append(sa.literal_column("'Product'").label("selector_type"))
-
-            if defs_table_100:
-                # формируем WHERE для base_req
-                # убираем условия для Product100, так как они будут обрабатываться в defs_table_100
-                defs100_where_conditions = []
-
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product_basic':
-                        defs100_where_conditions.append(condition.get('where_condition'))
-
-                # финальный base_req
-                base_defs100_req = base_req
-                if defs100_where_conditions:
-                    base_defs100_req = base_req.where(and_(*defs100_where_conditions))
-
-                base_defs100 = base_defs100_req.subquery("base_defs100")
-                from_clause = base_defs100
-                defs100 = None
-
-                defs100 = sa.table(
-                    defs_table_100,
-                    sa.column("label"),
-                    sa.column("prod_hier_level"),
-                    sa.column("prod_level"),
-                    sa.column("parts"),
-                ).alias("defs100")
-
-                join_defs100_cond = sa.and_(
-                    base_defs100.c.prod_hier_level == defs100.c.prod_hier_level,
-                    base_defs100.c.prod_level == defs100.c.prod_level,
-                )
-                from_defs100_clause = from_clause.join(defs100, join_defs100_cond, isouter=True)
-
-                array_defs100_conds = []
-                
-                # оставляем только продукты из defs
-                array_defs100_conds.append(
-                    sa.and_(
-                        defs100.c.label.isnot(None),
-                        text("arrayAll(p -> base_defs100.fulldesc_splitted[p.1] = p.2, defs100.parts)"),
-                    )
-                )
-
-                # формируем expanded_cols для базовых продуктов
-                label_expr = defs100.c.label
-
-                expanded_defs100_cols = []
-                for col in base_defs100.c:
-                    key = (col.key or "").lower()
-                    if key == PRODUCT_COLUMN:
-                        expanded_defs100_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(PRODUCT_COLUMN))
-                    elif key == FULLDESC_COLUMN:
-                        expanded_defs100_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(FULLDESC_COLUMN))
-                    else:
-                        expanded_defs100_cols.append(col)
-
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_defs100_cols.append(sa.literal_column("'Product100'").label("selector_type"))
+            # маркер типа селектора
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
 
             pre_agg_config.has_selector_type = True
             
             # формируем UNION ALL запрос
             base_req = union_all(
-                sa.select(*expanded_defs_cols).select_from(from_defs_clause).where(and_(*array_defs_conds)),
-                sa.select(*expanded_defs100_cols).select_from(from_defs100_clause).where(and_(*array_defs100_conds)),
+                product_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
             )
 
-        # # кейс 3: базовый продукт + обычный продукт100
-        if defs_table and selected_products_100:
-            if defs_table:
-                # формируем WHERE для base_req
-                # убираем условия для Product100, так как они будут обрабатываться в defs_table_100
-                defs_where_conditions = []
+        # кейс 6: A + B100 - обычный продукт + базовый продукт100
+        if (
+            selected_products
+            and basic_prod_hier_table_100
+            and not custom_selected_products
+        ):
+            # Продукт селектор на обычных тегах Продвинутого Конструктора
+            subquery_where = []
 
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product':
-                        defs_where_conditions.append(condition.get('where_condition'))
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
 
-                # финальный base_req
-                base_defs_req = base_req
-                if defs_where_conditions:
-                    base_defs_req = base_req.where(and_(*defs_where_conditions))
-
-                base_defs = base_defs_req.subquery("base_defs")
-                from_clause = base_defs
-                defs = None
-
-                defs = sa.table(
-                    defs_table,
-                    sa.column("label"),
-                    sa.column("prod_hier_level"),
-                    sa.column("prod_level"),
-                    sa.column("parts"),
-                ).alias("defs")
-
-                join_defs_cond = sa.and_(
-                    base_defs.c.prod_hier_level == defs.c.prod_hier_level,
-                    base_defs.c.prod_level == defs.c.prod_level,
-                )
-                from_defs_clause = from_clause.join(defs, join_defs_cond, isouter=True)
-
-                array_defs_conds = []
-                
-                # оставляем только продукты из defs
-                array_defs_conds.append(
-                    sa.and_(
-                        defs.c.label.isnot(None),
-                        text("arrayAll(p -> base_defs.fulldesc_splitted[p.1] = p.2, defs.parts)"),
-                    )
-                )
-
-                # формируем expanded_cols для базовых продуктов
-                label_expr = defs.c.label
-
-                expanded_defs_cols = []
-                for col in base_defs.c:
-                    key = (col.key or "").lower()
-                    if key == PRODUCT_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(PRODUCT_COLUMN))
-                    elif key == FULLDESC_COLUMN:
-                        expanded_defs_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(FULLDESC_COLUMN))
-                    else:
-                        expanded_defs_cols.append(col)
-
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_defs_cols.append(sa.literal_column("'Product'").label("selector_type"))
-
-            if selected_products_100:
-
-                selected_products_100_where_conditions = []
-                
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product_basic':
-                        selected_products_100_where_conditions.append(condition.get('where_condition'))
-
-                # добавляем prod_tag IN (selected_products_100) — цикл это условие пропустил
-                prod_tag_100_cond = self._get_in_condition_or_subquery(
-                    column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
-                )
-                if prod_tag_100_cond is not None:
-                    selected_products_100_where_conditions.append(prod_tag_100_cond)
-                
-                filtered_base_req = base_req
-
-                if selected_products_100_where_conditions:
-                    filtered_base_req = filtered_base_req.where(
-                        and_(*selected_products_100_where_conditions)
-                    )
-
-                base_subq = filtered_base_req.subquery("base")
-                
-                expanded_selected_products_100_cols = []
-                for col in base_subq.c:
-                    key = (col.key or "").lower()
-                    expanded_selected_products_100_cols.append(col)
-                
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_selected_products_100_cols.append(sa.literal_column("'Product100'").label("selector_type"))
-            
-            pre_agg_config.has_selector_type = True
-            
-            # формируем UNION ALL запрос
-            base_req = union_all(
-                sa.select(*expanded_defs_cols).select_from(from_defs_clause).where(and_(*array_defs_conds)),
-                sa.select(*expanded_selected_products_100_cols).select_from(base_subq),
+            # добавляем prod_tag IN (selected_products) — цикл это условие пропустил
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
             )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
 
-        # кейс 4: обычный продукт + базовый продукт100
-        if selected_products and defs_table_100:
-            if selected_products:
-                selected_products_where_conditions = []
-                
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product100_basic':
-                        selected_products_where_conditions.append(condition.get('where_condition'))
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
 
-                # добавляем prod_tag IN (selected_products) — цикл это условие пропустил
-                prod_tag_cond = self._get_in_condition_or_subquery(
-                    column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
-                )
-                if prod_tag_cond is not None:
-                    selected_products_where_conditions.append(prod_tag_cond)
-                
-                filtered_base_req = base_req
+            base_req_subquery = base_req_filtered.subquery("base")
 
-                if selected_products_where_conditions:
-                    filtered_base_req = filtered_base_req.where(
-                        and_(*selected_products_where_conditions)
-                    )
+            output_columns = []
+            for col in base_req_subquery.c:
+                output_columns.append(col)
 
-                base_subq = filtered_base_req.subquery("base")
-                
-                expanded_selected_products_cols = []
-                for col in base_subq.c:
-                    key = (col.key or "").lower()
-                    expanded_selected_products_cols.append(col)
-                
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_selected_products_cols.append(sa.literal_column("'Product'").label("selector_type"))
+            # маркер типа селектора
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
 
-            if defs_table_100:
-                # формируем WHERE для base_req
-                # убираем условия для Product100, так как они будут обрабатываться в defs_table_100
-                defs100_where_conditions = []
-
-                for condition in new_where_conditions_info:
-                    if condition.get('selector') != 'Product':
-                        defs100_where_conditions.append(condition.get('where_condition'))
-
-                # финальный base_req
-                base_defs100_req = base_req
-                if defs100_where_conditions:
-                    base_defs100_req = base_req.where(and_(*defs100_where_conditions))
-
-                base_defs100 = base_defs100_req.subquery("base_defs100")
-                from_clause = base_defs100
-                defs100 = None
-
-                defs100 = sa.table(
-                    defs_table_100,
-                    sa.column("label"),
-                    sa.column("prod_hier_level"),
-                    sa.column("prod_level"),
-                    sa.column("parts"),
-                ).alias("defs100")
-
-                join_defs100_cond = sa.and_(
-                    base_defs100.c.prod_hier_level == defs100.c.prod_hier_level,
-                    base_defs100.c.prod_level == defs100.c.prod_level,
-                )
-                from_defs100_clause = from_clause.join(defs100, join_defs100_cond, isouter=True)
-
-                array_defs100_conds = []
-                
-                # оставляем только продукты из defs
-                array_defs100_conds.append(
-                    sa.and_(
-                        defs100.c.label.isnot(None),
-                        text("arrayAll(p -> base_defs100.fulldesc_splitted[p.1] = p.2, defs100.parts)"),
-                    )
-                )
-
-                # формируем expanded_cols для базовых продуктов
-                label_expr = defs100.c.label
-
-                expanded_defs100_cols = []
-                for col in base_defs100.c:
-                    key = (col.key or "").lower()
-                    if key == PRODUCT_COLUMN:
-                        expanded_defs100_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(PRODUCT_COLUMN))
-                    elif key == FULLDESC_COLUMN:
-                        expanded_defs100_cols.append(sa.func.coalesce(sa.func.nullif(label_expr, ''), col).label(FULLDESC_COLUMN))
-                    else:
-                        expanded_defs100_cols.append(col)
-
-                # добавляем колонку селектора для разграничения обычных и базовых продуктов
-                expanded_defs100_cols.append(sa.literal_column("'Product100'").label("selector_type"))
+            product100_branch = self._build_basic_product_branch(
+                base_req,
+                new_where_conditions_info,
+                basic_prod_hier_table_100,
+                'Product100',
+                'base_defs100',
+                skip_selector=None,
+            )
 
             # для использования колонки selector_type в формировании CASE для расчета фактов
             pre_agg_config.has_selector_type = True
-            
-            # формируем UNION ALL запрос
+
+            # итоговый base_req: UNION ALL двух веток — обычный Product + базовый Product100
             base_req = union_all(
-                sa.select(*expanded_selected_products_cols).select_from(base_subq),
-                sa.select(*expanded_defs100_cols).select_from(from_defs100_clause).where(and_(*array_defs100_conds)),
+                sa.select(*output_columns).select_from(base_req_subquery),
+                product100_branch,
+            )
+
+        # кейс 7: C - только кастомный Product (без Product100)
+        if (
+            custom_selected_products
+            and not selected_products
+            and not selected_products_100
+            and not basic_prod_hier_table_100
+            and not custom_selected_products_100
+        ):
+            base_req = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+            pre_agg_config.has_selector_type = True
+
+        # кейс 8: C + A100 — кастомный Product + обычный Product100
+        if (
+            custom_selected_products
+            and selected_products_100
+            and not selected_products
+            and not custom_selected_products_100
+        ):
+            product_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            # Product100 — обычные теги из Продвинутого конструктора
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            # добавляем prod_tag IN (selected_products_100) — цикл это условие пропустил
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base")
+
+            output_columns_100 = []
+            for col in base_req_subquery_100.c:
+                output_columns_100.append(col)
+
+            # маркер типа селектора
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            pre_agg_config.has_selector_type = True
+
+            base_req = union_all(
+                product_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+            )
+
+        # кейс 9: C + B100 — кастомный Product + базовый Product100
+        if (
+            custom_selected_products
+            and basic_prod_hier_table_100
+            and not selected_products
+        ):
+            product_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector='Product100_basic',
+            )
+
+            product100_branch = self._build_basic_product_branch(
+                base_req, new_where_conditions_info,
+                basic_prod_hier_table_100, 'Product100', 'base_defs100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(product_branch, product100_branch)
+
+        # кейс 10: C + C100 — кастомный Product + кастомный Product100
+        if (
+            custom_selected_products
+            and custom_selected_products_100
+            and not selected_products
+            and not selected_products_100
+        ):
+            product_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            product100_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(product_branch, product100_branch)
+
+        # кейс 11: D — обычный + кастомный Product (без Product100)
+        if (
+            selected_products
+            and custom_selected_products
+            and not selected_products_100
+            and not basic_prod_hier_table_100
+            and not custom_selected_products_100
+        ):
+            # plain ветка — обычные теги
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            # добавляем prod_tag IN (selected_products) — цикл это условие пропустил
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = []
+            for col in base_req_subquery.c:
+                output_columns.append(col)
+
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка
+            custom_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch,
+            )
+
+        # кейс 12: D + A100 — (обычный + кастомный) Product + обычный Product100
+        if (
+            selected_products
+            and custom_selected_products
+            and selected_products_100
+            and not custom_selected_products_100
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка Product
+            custom_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            # plain ветка Product100
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base_100")
+
+            output_columns_100 = [col for col in base_req_subquery_100.c]
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+            )
+
+        # кейс 13: D + B100 — (обычный + кастомный) Product + базовый Product100
+        if (
+            selected_products
+            and custom_selected_products
+            and basic_prod_hier_table_100
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка Product
+            custom_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector='Product100_basic',
+            )
+
+            # базовая ветка Product100
+            product100_branch = self._build_basic_product_branch(
+                base_req, new_where_conditions_info,
+                basic_prod_hier_table_100, 'Product100', 'base_defs100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch,
+                product100_branch,
+            )
+
+        # кейс 14: D + C100 — (обычный + кастомный) Product + кастомный Product100
+        if (
+            selected_products
+            and custom_selected_products
+            and custom_selected_products_100
+            and not selected_products_100
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка Product
+            custom_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch,
+                custom_branch_100,
+            )
+
+        # кейс 15: C + D100 — кастомный Product + (обычный + кастомный) Product100
+        if (
+            custom_selected_products
+            and selected_products_100
+            and custom_selected_products_100
+            and not selected_products
+        ):
+            # кастомная ветка Product
+            product_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            # plain ветка Product100
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base_100")
+
+            output_columns_100 = [col for col in base_req_subquery_100.c]
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                product_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+                custom_branch_100,
+            )
+
+        # кейс 16: A + C100 — обычный Product + кастомный Product100
+        if (
+            selected_products
+            and custom_selected_products_100
+            and not custom_selected_products
+            and not selected_products_100
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch_100,
+            )
+
+        # кейс 17: B + C100 — базовый Product + кастомный Product100
+        if (
+            basic_prod_hier_table
+            and custom_selected_products_100
+            and not selected_products_100
+        ):
+            # базовая ветка Product
+            product_branch = self._build_basic_product_branch(
+                base_req, new_where_conditions_info,
+                basic_prod_hier_table, 'Product', 'base_defs',
+                skip_selector=None,
+            )
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(product_branch, custom_branch_100)
+
+        # кейс 18: D + D100 — (обычный + кастомный) Product + (обычный + кастомный) Product100
+        if (
+            selected_products
+            and custom_selected_products
+            and selected_products_100
+            and custom_selected_products_100
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # кастомная ветка Product
+            custom_branch = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products, 'Product', 'base_cp',
+                skip_selector=None,
+            )
+
+            # plain ветка Product100
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base_100")
+
+            output_columns_100 = [col for col in base_req_subquery_100.c]
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                custom_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+                custom_branch_100,
+            )
+
+        # кейс 19: A + D100 — обычный Product + (обычный + кастомный) Product100
+        if (
+            selected_products
+            and selected_products_100
+            and custom_selected_products_100
+            and not custom_selected_products
+        ):
+            # plain ветка Product
+            subquery_where = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product100_basic':
+                    subquery_where.append(condition.get('where_condition'))
+
+            product_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products, self._temp_tables_info
+            )
+            if product_filter is not None:
+                subquery_where.append(product_filter)
+
+            base_req_filtered = base_req.where(and_(*subquery_where)) if subquery_where else base_req
+            base_req_subquery = base_req_filtered.subquery("base")
+
+            output_columns = [col for col in base_req_subquery.c]
+            output_columns.append(sa.literal_column("'Product'").label("selector_type"))
+
+            # plain ветка Product100
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base_100")
+
+            output_columns_100 = [col for col in base_req_subquery_100.c]
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector=None,
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                sa.select(*output_columns).select_from(base_req_subquery),
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+                custom_branch_100,
+            )
+
+        # кейс 20: B + D100 — базовый Product + (обычный + кастомный) Product100
+        if (
+            basic_prod_hier_table
+            and selected_products_100
+            and custom_selected_products_100
+        ):
+            # базовая ветка Product
+            product_branch = self._build_basic_product_branch(
+                base_req, new_where_conditions_info,
+                basic_prod_hier_table, 'Product', 'base_defs',
+                skip_selector=None,
+            )
+
+            # plain ветка Product100
+            subquery_where_100 = []
+            for condition in new_where_conditions_info:
+                if condition.get('selector') != 'Product_basic':
+                    subquery_where_100.append(condition.get('where_condition'))
+
+            product100_filter = self._get_in_condition_or_subquery(
+                column(PRODUCT_COLUMN), selected_products_100, self._temp_tables_info
+            )
+            if product100_filter is not None:
+                subquery_where_100.append(product100_filter)
+
+            base_req_filtered_100 = base_req.where(and_(*subquery_where_100)) if subquery_where_100 else base_req
+            base_req_subquery_100 = base_req_filtered_100.subquery("base_100")
+
+            output_columns_100 = [col for col in base_req_subquery_100.c]
+            output_columns_100.append(sa.literal_column("'Product100'").label("selector_type"))
+
+            # кастомная ветка Product100
+            custom_branch_100 = self._build_custom_product_branch(
+                base_req, new_where_conditions_info,
+                custom_selected_products_100, 'Product100', 'base_cp100',
+                skip_selector='Product_basic',
+            )
+
+            pre_agg_config.has_selector_type = True
+            base_req = union_all(
+                product_branch,
+                sa.select(*output_columns_100).select_from(base_req_subquery_100),
+                custom_branch_100,
             )
         
         return base_req
@@ -3699,18 +4773,16 @@ class SqlaTable(
             ctx: JsonQueryContext
         ) -> list:
         """
-        Apply WHERE and CASE conditions for basic product constructor.
-        
-        Args:
-            basic_selected_products: Regular basic products list
-            basic_selected_products_100: 100% basic products list
-            select_columns: Current SELECT columns list
-            where_conditions: Current WHERE conditions list
-            selector_data: Full selector data including regular products
-            pre_agg_config: Pre-aggregation configuration dict
-            
-        Returns:
-            Updated select_columns list with fulldesc CASE applied
+        Подготавливает данные для JOIN с базовыми продуктами.
+
+        Если выбраны базовые продукты (basic_selected_products / basic_selected_products_100):
+        - создаёт temp tables с иерархиями продуктов → _temp_tables_info
+        - добавляет WHERE условия → where_conditions_info
+        (теги 'Product_basic' / 'Product100_basic')
+        - сохраняет имена temp tables → pre_agg_config.basic_prod_hier_table
+
+        Результат используется в кейсах _build_base_req для LEFT JOIN.
+        select_columns не изменяется.
         """
 
         basic_selected_products = selector_data.get("basic_selected_products", [])
@@ -3758,23 +4830,20 @@ class SqlaTable(
             ctx: JsonQueryContext
         ) -> list: 
         """
-        Apply WHERE and CASE conditions for basic products only.
+        Только базовый селектор Product (без 100).
+        Создаёт temp table с иерархиями и добавляет WHERE 'Product_basic'.
         """
-        # извлекаем базовые и обычные продукты из selector_data
+        # извлекаем базовые продукты из selector_data
         basic_selected_products = selector_data.get("basic_selected_products", [])
 
         cleaned_products = self._parse_basic_products(basic_selected_products)
         if not cleaned_products:
             return select_columns
-        
-        # добавляем WHERE условия для базовых продуктов при их наличии
-        product_or_conditions = [
-            self._build_product_where_condition(group, group[0].get(PROD_HIER_LEVEL_COLUMN)) 
-            for group in cleaned_products
-        ]
 
         # добавляем в where_conditions_info условия WHERE для базовых продуктов
-        where_conditions_info.append({'selector': 'Product_basic', 'where_condition': sa.or_(*product_or_conditions)})
+        where_conditions_info.append({
+            'selector': 'Product_basic', 
+            'where_condition': self._build_products_where_condition(cleaned_products)})
         
         defs_rows = []
         labels = []
@@ -3801,7 +4870,7 @@ class SqlaTable(
         # добавляем label для базовых продуктов
         pre_agg_config.then_concat_parts_product = labels
         # имя временной таблицы для базовых продуктов
-        pre_agg_config.basic_prod_defs_table = table_name
+        pre_agg_config.basic_prod_hier_table = table_name
 
         return select_columns
     
@@ -3815,7 +4884,8 @@ class SqlaTable(
             ctx: JsonQueryContext
         ) -> list:
         """
-        Apply WHERE and CASE conditions for both basic products.
+        Оба базовых селектора: Product и Product100.
+        Создаёт две temp tables и добавляет WHERE 'Product_basic' и 'Product100_basic'.
         """
         # извлекаем только базовые продукты из selector_data
         basic_selected_products = selector_data.get("basic_selected_products", [])
@@ -3829,18 +4899,14 @@ class SqlaTable(
             return select_columns
 
         # добавляем WHERE условия для базовых продуктов при их наличии
-        product_or_conditions = [
-            self._build_product_where_condition(group, group[0].get(PROD_HIER_LEVEL_COLUMN)) 
-            for group in cleaned_products
-        ]
-        
-        product_or_conditions_100 = [
-            self._build_product_where_condition(group, group[0].get(PROD_HIER_LEVEL_COLUMN)) 
-            for group in cleaned_products_100
-        ]
-
-        where_conditions_info.append({'selector': 'Product_basic', 'where_condition': sa.or_(*product_or_conditions)})
-        where_conditions_info.append({'selector': 'Product100_basic', 'where_condition': sa.or_(*product_or_conditions_100)})
+        where_conditions_info.append({
+            'selector': 'Product_basic', 
+            'where_condition': self._build_products_where_condition(cleaned_products),
+        })
+        where_conditions_info.append({
+            'selector': 'Product100_basic', 
+            'where_condition': self._build_products_where_condition(cleaned_products_100),
+        })
         
         # базовые продукты
         defs_rows = []
@@ -3861,7 +4927,7 @@ class SqlaTable(
             }
             # передаем в pre_agg_config
             pre_agg_config.then_concat_parts_product = labels
-            pre_agg_config.basic_prod_defs_table = table_name
+            pre_agg_config.basic_prod_hier_table = table_name
 
         # базовые продукты 100%
         defs_rows_100 = []
@@ -3882,7 +4948,7 @@ class SqlaTable(
             }
             # передаем в pre_agg_config        
             pre_agg_config.then_concat_parts_product_100 = labels_100
-            pre_agg_config.basic_prod_defs_table_100 = table_name_100
+            pre_agg_config.basic_prod_hier_table_100 = table_name_100
 
         return select_columns
     
@@ -3903,14 +4969,11 @@ class SqlaTable(
         if not cleaned_products_100:
             return select_columns
 
-        # добавляем WHERE условия для базовых 100 продуктов при их наличии
-        product_or_conditions_100 = [
-            self._build_product_where_condition(group, group[0].get(PROD_HIER_LEVEL_COLUMN)) 
-            for group in cleaned_products_100
-        ]
-
         # добавляем в where_conditions_info условия WHERE для базовых продуктов 100%
-        where_conditions_info.append({'selector': 'Product100_basic', 'where_condition': sa.or_(*product_or_conditions_100)})
+        where_conditions_info.append({
+            'selector': 'Product100_basic', 
+            'where_condition': self._build_products_where_condition(cleaned_products_100),
+        })
 
         defs_rows = []
         labels = []
@@ -3933,7 +4996,7 @@ class SqlaTable(
         }
 
         pre_agg_config.then_concat_parts_product_100 = labels
-        pre_agg_config.basic_prod_defs_table_100 = table_name
+        pre_agg_config.basic_prod_hier_table_100 = table_name
 
         return select_columns
     
@@ -4106,21 +5169,39 @@ class SqlaTable(
         # подготавливаем данные для проверки prod_tag IN для базовых продуктов
         in_basic_product_values = pre_agg_config.then_concat_parts_product
         in_basic_product_values_100 = pre_agg_config.then_concat_parts_product_100
-    
+
+        use_comparison_period_prev = selector_data.get("use_comparison_period_prev", False)
+        group_by_period = selector_data.get("group_by_period", False)
+        period_list = selector_data.get("period_list", [])
+        comparison_period_list = selector_data.get("comparison_period_list", [])
+        comparison_period_prev_list = selector_data.get("comparison_period_prev_list", [])
+
+        # объединяем comparison_period и comparison_period_prev если нужно
+        if use_comparison_period_prev:
+            comparison_values = (
+                ['comparison_period', 'comparison_period_prev'] if group_by_period
+                else comparison_period_list + comparison_period_prev_list
+            )
+        else:
+            comparison_values = (
+                ['comparison_period'] if group_by_period
+                else comparison_period_list
+            )
+
         # создаем словарь, где ключ - это колонка из json_structure, а значение - это список из пар (список выбранных значений селектора, ключ селектора)
         column_mappings = {
             PRODUCT_COLUMN.lower(): [
                 (in_basic_product_values if selector_data.get('basic_selected_products') else selector_data.get("selected_products"), SelectorKeys.PRODUCTS),
-                (in_basic_product_values_100 if selector_data.get('basic_selected_products_100') else selector_data.get("selected_products_100"), SelectorKeys.PRODUCTS_100)
+                (in_basic_product_values_100 if selector_data.get('basic_selected_products_100') else selector_data.get("selected_products_100"), SelectorKeys.PRODUCTS_100),
             ],
             PERIOD_COLUMN_NAME.lower(): [
-                (['period'] if len(selector_data.get("period_list")) > 1 and selector_data.get("group_by_period") else selector_data.get("period_list"), SelectorKeys.PERIOD),
-                (['comparison_period'] if len(selector_data.get("comparison_period_list")) > 1 and selector_data.get("group_by_period") else selector_data.get("comparison_period_list"), SelectorKeys.COMPARISON_PERIOD)
+                (['period'] if group_by_period else period_list, SelectorKeys.PERIOD),
+                (comparison_values, SelectorKeys.COMPARISON_PERIOD),
             ],
             MARKET_COLUMN.lower(): [
                 (selector_data.get("selected_markets"), SelectorKeys.MARKETS),
-                (selector_data.get("selected_markets_100"), SelectorKeys.MARKETS_100)
-            ]
+                (selector_data.get("selected_markets_100"), SelectorKeys.MARKETS_100),
+            ],
         }
 
         when_conditions = {}
@@ -4140,10 +5221,12 @@ class SqlaTable(
                     has_products = (
                         selector_data.get('basic_selected_products') 
                         or selector_data.get('selected_products')
+                        or selector_data.get('custom_selected_products')
                     )
                     has_products_100 = (
                         selector_data.get('basic_selected_products_100') 
                         or selector_data.get('selected_products_100')
+                        or selector_data.get('custom_selected_products_100')
                     )
                     if has_products:
                         when_conditions[SelectorKeys.PRODUCTS] = "selector_type = 'Product'"
@@ -4337,13 +5420,16 @@ class SqlaTable(
         Example result: 'CASE WHEN per_name IN ('value1'...) THEN 'period' WHEN per_name IN ('value2'...) THEN 'comparison_period' END AS per_name'"""
         period_list = selector_data.get('period_list', [])
         comparison_period_list = selector_data.get('comparison_period_list', [])
-        
+        comparison_period_prev_list = selector_data.get('comparison_period_prev_list', [])
+
         case_parts = []
         if period_list:
             case_parts.append(f"WHEN per_name IN ({self._format_for_sql_in(period_list)}) THEN 'period'")
         if comparison_period_list:
             case_parts.append(f"WHEN per_name IN ({self._format_for_sql_in(comparison_period_list)}) THEN 'comparison_period'")
-        
+        if comparison_period_prev_list:
+            case_parts.append(f"WHEN per_name IN ({self._format_for_sql_in(comparison_period_prev_list)}) THEN 'comparison_period_prev'")
+
         if not case_parts:
             raise ValueError("At least one period selector must be provided")
         
@@ -4517,7 +5603,7 @@ class SqlaTable(
         except Exception as ex:
             raise ValueError(f"Failed to get datasource for {selector}: {str(ex)}") from ex
         
-    def _process_period_selector(self, selector, datasource, selector_filters): # JSON_DATASET
+    def _process_period_selector(self, selector, datasource, selector_filters, period_df=None): # JSON_DATASET
         """Process period selector based on selector type and selected period"""
         selected_period = selector.get("selected_period")
         period_selector_type = selector.get("period_selector_type")
@@ -4528,25 +5614,28 @@ class SqlaTable(
                     return datasource.get_periods_by_selected_value(
                         selected_period=selected_period,
                         period_column_name=PERIOD_COLUMN_NAME.upper(),
-                        selector_filters=selector_filters
+                        selector_filters=selector_filters,
+                        period_df=period_df,
                     )
                 # фоллбэк: значение не predefined-ключ → обрабатываем как custom-диапазон
                 return datasource.get_custom_periods_by_selected_value(
                     selected_period=selected_period,
                     period_column_name=PERIOD_COLUMN_NAME.upper(),
-                    selector_filters=selector_filters
+                    selector_filters=selector_filters,
+                    period_df=period_df,
                 )
             elif period_selector_type == 'Custom':
                 return datasource.get_custom_periods_by_selected_value(
                     selected_period=selected_period,
                     period_column_name=PERIOD_COLUMN_NAME.upper(),
-                    selector_filters=selector_filters
+                    selector_filters=selector_filters,
+                    period_df=period_df,
                 )
             else:
                 raise ValueError(f"Unexpected period selector type: {period_selector_type}")
         return []
     
-    def _process_comparison_period_selector(self, selector, datasource, period_list, selector_filters, group_by_period=False, selected_period=None): # JSON_DATASET
+    def _process_comparison_period_selector(self, selector, datasource, period_list, selector_filters, group_by_period=False, selected_period=None, period_df=None): # JSON_DATASET
         """Process comparison period selector based on selector type and selected comparison period"""
         
         selected_comparison_period = selector.get("selected_comparison_period")
@@ -4558,26 +5647,30 @@ class SqlaTable(
                     return datasource.get_comparison_periods_year_analogous(
                         selected_periods=period_list,
                         period_column_name=PERIOD_COLUMN_NAME.upper(),
-                        selector_filters=selector_filters
+                        selector_filters=selector_filters,
+                        period_df=period_df,
                     )
                 elif selected_comparison_period == COMPARISON_PERIOD_TYPES['PREVIOUS']['value']:
                     if group_by_period and selected_period in ('YTD_month', 'YTD_week'):
                         return datasource.get_comparison_periods_year_analogous(
                             selected_periods=period_list,
                             period_column_name=PERIOD_COLUMN_NAME.upper(),
-                            selector_filters=selector_filters
+                            selector_filters=selector_filters,
+                            period_df=period_df,
                         )
                     return datasource.get_comparison_periods_previous(
                         selected_periods=period_list,
                         period_column_name=PERIOD_COLUMN_NAME.upper(),
                         selector_filters=selector_filters,
-                        group_by_period=group_by_period
+                        group_by_period=group_by_period,
+                        period_df=period_df,
                     )
             elif comparison_period_selector_type == 'Custom':
                 return datasource.get_custom_periods_by_selected_value(
                     selected_period=selected_comparison_period,
                     period_column_name=PERIOD_COLUMN_NAME.upper(),
-                    selector_filters=selector_filters
+                    selector_filters=selector_filters,
+                    period_df=period_df,
                 )
             else:
                 raise ValueError(f"Unexpected comparison period selector type: {comparison_period_selector_type}")

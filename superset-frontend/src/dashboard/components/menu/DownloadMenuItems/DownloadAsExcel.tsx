@@ -3,6 +3,7 @@ import { logging, SupersetClient, t } from '@superset-ui/core';
 import { useStore } from 'react-redux';
 import { Menu } from 'src/components/Menu';
 import { buildDashboardExcelPayload } from 'src/dashboard/util/excelExport';
+import { useBusinessEventLogger } from 'src/dashboard/util/businessLogging';
 
 export default function DownloadAsExcel({
   text,
@@ -15,6 +16,7 @@ export default function DownloadAsExcel({
   logEvent?: Function;
 }) {
   const store = useStore();
+  const logBusinessEvent = useBusinessEventLogger();
   const [isLoading, setIsLoading] = useState(false);
 
   const onSaveToExcel = async (e: React.MouseEvent) => {
@@ -62,6 +64,7 @@ export default function DownloadAsExcel({
       a.click();
       URL.revokeObjectURL(url);
 
+      logBusinessEvent('export', { export_format: 'xlsx' });
       logEvent?.('dashboard_save_to_excel');
     } catch (error) {
       logging.error(error);

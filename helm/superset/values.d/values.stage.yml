@@ -41,10 +41,29 @@ supersetCeleryFlower:
 
 redis:
   master:
+    # держит брокер celery, кэш чартов с TTL 300с и сессии: реально ~20 МБ
+    configuration: |
+      maxmemory 1500mb
+      maxmemory-policy allkeys-lru
     resources:
       limits:
-        cpu: 4
-        memory: 12Gi
+        cpu: 1
+        memory: 2Gi
       requests:
-        cpu: 4
-        memory: 12Gi 
+        cpu: 500m
+        memory: 1Gi
+
+# метабаза Superset как источник данных (запрос заказчика)
+metaDatasource:
+  enabled: true
+
+haproxy:
+  enabled: true
+  # 💡 Список серверов ClickHouse для проксирования
+  hosts:
+    - name: clickhouse-1
+      host: rc1d-kj91imag61kkdbr8.mdb.yandexcloud.net
+      port: 8443
+    - name: clickhouse-2
+      host: rc1d-83h556675mcl0ur5.mdb.yandexcloud.net
+      port: 8443

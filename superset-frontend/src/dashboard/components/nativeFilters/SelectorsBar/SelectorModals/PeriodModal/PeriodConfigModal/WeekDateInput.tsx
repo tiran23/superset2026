@@ -6,6 +6,7 @@ import Button from 'src/components/Button';
 import {styled, t} from '@superset-ui/core';
 import {Theme} from '@emotion/react';
 import Icons from 'src/components/Icons';
+import { getNearestAvailableYear, getYearBounds } from './yearUtils';
 
 const CalendarContainer = styled.div`
   width: ${({ theme }) => theme.gridUnit * 123}px;
@@ -136,6 +137,7 @@ interface Props {
   theme: Theme;
   locale: PickerLocale;
   currentYear?: number;
+  availableYears: Set<number>;
 }
 
 function WeekDateInput({
@@ -147,6 +149,7 @@ function WeekDateInput({
   theme,
   locale,
   currentYear = moment().isoWeekYear(),
+  availableYears,
 }: Props) {
   const [hoveredWeek, setHoveredWeek] = useState<string>();
   const [open, setOpen] = useState(false);
@@ -214,8 +217,43 @@ function WeekDateInput({
   };
 
   const [showYearSelector, setShowYearSelector] = useState(false);
+  const { minYear, maxYear } = getYearBounds(availableYears, year);
+
+  const canGoLower = showYearSelector ? minYear < year - 5 : year > minYear;
+  const canGoHigher = showYearSelector ? maxYear > year + 6 : year < maxYear;
+
+  const goToPrev = () => {
+    if (!canGoLower) {
+      return;
+    }
+    if (showYearSelector) {
+      setYear(year - 12);
+      return;
+    }
+    const target = getNearestAvailableYear(availableYears, year, -1);
+    if (target !== null) {
+      setYear(target);
+    }
+  };
+
+  const goToNext = () => {
+    if (!canGoHigher) {
+      return;
+    }
+    if (showYearSelector) {
+      setYear(year + 12);
+      return;
+    }
+    const target = getNearestAvailableYear(availableYears, year, 1);
+    if (target !== null) {
+      setYear(target);
+    }
+  };
 
   const selectYear = newYear => {
+    if (!availableYears.has(newYear)) {
+      return;
+    }
     setYear(newYear);
     setShowYearSelector(false);
   };
@@ -252,7 +290,9 @@ function WeekDateInput({
       <CalendarHeader>
         <Button
           buttonStyle="link"
-          onClick={() => setYear(year - (showYearSelector ? 12 : 1))}
+          onClick={goToPrev}
+          disabled={!canGoLower}
+          style={{ visibility: canGoLower ? 'visible' : 'hidden' }}
         >
           <StyledCaretLeftIcon iconSize="m" />
         </Button>
@@ -265,23 +305,30 @@ function WeekDateInput({
           {showYearSelector ? `${year - 5} - ${year + 6}` : year}
         </StyledYearButton>
         <Button
-          onClick={() => setYear(year + (showYearSelector ? 12 : 1))}
+          onClick={goToNext}
           buttonStyle="link"
+          disabled={!canGoHigher}
+          style={{ visibility: canGoHigher ? 'visible' : 'hidden' }}
         >
           <StyledCaretRightIcon iconSize="m" />
         </Button>
       </CalendarHeader>
       {showYearSelector && (
         <YearGrid>
-          {[...Array(12)].map((_, i) => (
-            <YearCell
-              key={i}
-              onClick={() => selectYear(year - 5 + i)}
-              role="button"
-            >
-              {year - 5 + i}
-            </YearCell>
-          ))}
+          {[...Array(12)].map((_, i) => {
+            const cellYear = year - 5 + i;
+            const available = availableYears.has(cellYear);
+            return (
+              <YearCell
+                key={i}
+                onClick={() => selectYear(cellYear)}
+                role="button"
+                style={available ? {} : disabledStyle}
+              >
+                {cellYear}
+              </YearCell>
+            );
+          })}
         </YearGrid>
       )}
       {!showYearSelector && (

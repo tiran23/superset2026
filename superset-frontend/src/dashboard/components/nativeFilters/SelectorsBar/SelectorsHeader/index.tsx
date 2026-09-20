@@ -83,6 +83,12 @@ const SelectorsHeader: FC<HeaderProps> = ({
     ({ dashboardInfo }) => dashboardInfo.id,
   );
 
+  const { useFilters, filters } = useSelector(
+    (state: RootState) => state.customizeOptions.factFilters,
+  );
+
+  const hasFactFilters = useFilters && filters.length > 0;
+
   return (
     <Wrapper>
       <TitleArea>
@@ -102,6 +108,7 @@ const SelectorsHeader: FC<HeaderProps> = ({
           <Icons.Bookmark iconColor={theme.colors.grayscale.base} />
         </HeaderButton>
         <HeaderButton
+          title={hasFactFilters ? t('Has fact filters') : ''}
           buttonStyle="link"
           buttonSize="xsmall"
           onClick={() => {
@@ -109,7 +116,13 @@ const SelectorsHeader: FC<HeaderProps> = ({
             openCustomizerBar();
           }}
         >
-          <Icons.Edit iconColor={theme.colors.grayscale.base} />
+          <Icons.Edit
+            iconColor={
+              hasFactFilters
+                ? theme.colors.warning.base
+                : theme.colors.grayscale.base
+            }
+          />
         </HeaderButton>
         <HeaderButton
           buttonStyle="link"

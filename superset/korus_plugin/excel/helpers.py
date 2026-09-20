@@ -11,7 +11,17 @@ from superset.constants import (
     SelectorKeys,
 )
 from superset.korus_plugin.excel.excel_typing import FormData
-from superset.korus_plugin.korus_export_enum import ExcelExportVizTypes
+from superset.korus_plugin.excel.export_context import DataframeSorting
+from superset.korus_plugin.excel.enums import ExcelExportVizTypes
+from re import sub as re_sub
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pandas import DataFrame
+
+
+def build_map(data : list[dict[str, str]], data_key: str) -> dict[str, int]:
+    return {item[data_key] : i for i, item in enumerate(data)}
 
 
 def check_for_selectors_in_string(
@@ -35,9 +45,8 @@ def check_for_selectors_in_string(
         return original
 
 
-def copy_sorting_from_selector_to_label(form_data: FormData, items: list[dict]) -> None:
+def copy_sorting_from_selector_to_label(excel_sorting: DataframeSorting, items: list[dict]) -> None:
     # добавляем сортировку по названию колонки аналогичную селекторам
-    excel_sorting = form_data.get("excelDataframeSorting", {})
     if not excel_sorting:
         return
     
@@ -179,3 +188,30 @@ def replace_string(
 ) -> str:
     return original.replace(string_to_replace, string_to_replace_with) if isinstance(original, str) else original
 
+
+def sort_rows_like_react_table(
+    df: DataFrame, sort_by: list[Any], ascending: list[bool]
+) -> DataFrame:
+    # react-table при desc разрешает ничьи обратным порядком строк
+    if not sort_by:
+        return df
+    if not ascending[0]:
+        df = df.iloc[::-1]
+    return df.sort_values(by=sort_by, ascending=ascending, kind="stable")
+
+
+def clean_sheet_name(original_sheet_name : str) -> str:
+    max_sheet_base_length = 28
+    forbidden_characters = r'[\\/*?:\[\]]'
+    default_sheet_name = "SupersetSheet"
+
+    if not original_sheet_name:
+        return default_sheet_name
+
+    cleaned_name = re_sub(forbidden_characters, '_', original_sheet_name)
+    cleaned_name = cleaned_name[:max_sheet_base_length]
+
+    if not cleaned_name:
+        cleaned_name = default_sheet_name 
+
+    return cleaned_name

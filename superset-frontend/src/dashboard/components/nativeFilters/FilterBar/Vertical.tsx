@@ -46,6 +46,10 @@ import SelectorsSetHeader from '../SelectorsBar/SelectorsSet/SelectorsSetHeader'
 import SelectorsSetBody from '../SelectorsBar/SelectorsSet/SelectorsSetBody';
 import { theme } from '../../../../preamble';
 import { SelectionModeType } from '../SelectorsBar/SelectorsSet/types';
+import {
+  FactFilterBarHeader,
+  FactFilterOptions,
+} from '../SelectorsBar/FactFiltersModal';
 
 const BarWrapper = styled.div<{ width: number }>`
   width: ${({ theme }) => theme.gridUnit * 8}px;
@@ -146,12 +150,15 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
   customizeActions,
   selectorsSetActions,
   setSelectorsSetActionsWidth,
+  setFactFiltersActionsWidth,
+  factFiltersActions,
   canEdit,
   dataMaskSelected,
   filtersOpen,
   selectorsOpen,
   customizerOpen,
   selectorsSetOpen,
+  factFiltersOpen,
   filterValues,
   height,
   isInitialized,
@@ -161,6 +168,7 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
   toggleSelectorsBar,
   toggleCustomizerBar,
   toggleSelectorsSetBar,
+  toggleFactFilterBar,
   width,
   selectors,
   updateSelected,
@@ -173,7 +181,27 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
   const [selectorsSetWidth, setSelectorsSetWidth] = useState(
     theme.gridUnit * 165,
   );
+  const [factFiltersWidth, setFactFiltersWidth] = useState(
+    theme.gridUnit * 130,
+  );
   const selectorsSetHeaderRef = useRef<HTMLDivElement | null>(null);
+
+  const hasActiveSelectors = useMemo(
+    () =>
+      Object.values(selectors).some(
+        (selector: { isActive: boolean }) => selector.isActive,
+      ),
+    [selectors],
+  );
+  // Users without CRUD Dashboard permission cannot open the standard
+  // filters panel when the dashboard has at least one selector.
+  const hideStandardFiltersIcon = !canEdit && hasActiveSelectors;
+
+  useEffect(() => {
+    if (hideStandardFiltersIcon && filtersOpen) {
+      toggleFiltersBar(false);
+    }
+  }, [hideStandardFiltersIcon, filtersOpen, toggleFiltersBar]);
 
   useLayoutEffect(() => {
     const headerEl = selectorsSetHeaderRef.current;
@@ -195,6 +223,16 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
           ? measuredWidthWithPadding
           : theme.gridUnit * 80,
       );
+      setFactFiltersWidth(
+        measuredWidthWithPadding > theme.gridUnit * 100
+          ? measuredWidthWithPadding
+          : theme.gridUnit * 100,
+      );
+      setFactFiltersActionsWidth(
+        measuredWidthWithPadding > theme.gridUnit * 100
+          ? measuredWidthWithPadding
+          : theme.gridUnit * 100,
+      );
     };
 
     const observer = new ResizeObserver(entries => {
@@ -213,10 +251,11 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
     [toggleFiltersBar],
   );
 
-  const openSelectorsBar = useCallback(
-    () => toggleSelectorsBar(true),
-    [toggleSelectorsBar],
-  );
+  const openSelectorsBar = useCallback(() => {
+    toggleFactFilterBar(false);
+    toggleSelectorsBar(true);
+  }, [toggleFactFilterBar, toggleSelectorsBar]);
+
   const openCustomizerBar = useCallback(() => {
     toggleCustomizerBar(true);
     toggleSelectorsSetBar(false);
@@ -275,7 +314,16 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
   const customizerControls = useMemo(
     () => (
       <SelectorsControlsWrapper>
-        <CustomizeControlsBody />
+        <CustomizeControlsBody toggleFactFilterBar={toggleFactFilterBar} />
+      </SelectorsControlsWrapper>
+    ),
+    [toggleFactFilterBar],
+  );
+
+  const factFiltersControls = useMemo(
+    () => (
+      <SelectorsControlsWrapper>
+        <FactFilterOptions />
       </SelectorsControlsWrapper>
     ),
     [],
@@ -346,11 +394,13 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
             iconSize="l"
             onClick={openSelectorsBar}
           />
-          <StyledFilterIcon
-            {...getFilterBarTestId('filter-icon')}
-            iconSize="l"
-            onClick={openFiltersBar}
-          />
+          {!hideStandardFiltersIcon && (
+            <StyledFilterIcon
+              {...getFilterBarTestId('filter-icon')}
+              iconSize="l"
+              onClick={openFiltersBar}
+            />
+          )}
           <StyledCustomizerIcon
             {...getFilterBarTestId('edit-icon')}
             iconSize="l"
@@ -412,10 +462,22 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
           )}
           {selectorsSetActions}
         </Bar>
+        <Bar
+          className={cx({ open: factFiltersOpen })}
+          width={factFiltersWidth}
+          style={{ left: width }}
+        >
+          <FactFilterBarHeader toggleFiltersBar={toggleFactFilterBar} />
+          <div css={tabPaneStyle} onScroll={onScroll}>
+            {factFiltersControls}
+          </div>
+          {factFiltersActions}
+        </Bar>
         <Bar className={cx({ open: customizerOpen })} width={width}>
           <CustomizerHeader
             toggleCustomizerBar={toggleCustomizerBar}
             openSelectorsBar={openSelectorsBar}
+            toggleFactFilterBar={toggleFactFilterBar}
           />
           {!isInitialized ? (
             <div css={{ height }}>

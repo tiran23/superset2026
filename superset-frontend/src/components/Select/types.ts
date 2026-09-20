@@ -66,6 +66,7 @@ export type AntdExposedProps = Pick<
   | 'value'
   | 'getPopupContainer'
   | 'menuItemSelectedIcon'
+  | 'dropdownAlign'
 >;
 
 export type SelectOptionsType = Exclude<AntdProps['options'], undefined>;

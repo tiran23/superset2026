@@ -179,7 +179,7 @@ const SliceHeader: FC<SliceHeaderProps> = ({
   );
 
   const canExplore = !editMode && supersetCanExplore;
-  const headerRowLimit = (formData as any)?.headerRowLimit ?? 2;
+  const headerRowLimit = (formData as any)?.headerRowLimit ?? 0;
 
   useEffect(() => {
     const headerElement = headerRef.current;

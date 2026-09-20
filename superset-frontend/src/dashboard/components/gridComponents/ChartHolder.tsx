@@ -20,18 +20,30 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ResizeCallback, ResizeStartCallback } from 're-resizable';
 import cx from 'classnames';
 import { useSelector } from 'react-redux';
-import { css } from '@superset-ui/core';
-import { LayoutItem, RootState } from 'src/dashboard/types';
+import { applyHundredPercentSelectorFallback, css } from '@superset-ui/core';
+import { DashboardLayout, LayoutItem, RootState } from 'src/dashboard/types';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import Chart from 'src/dashboard/containers/Chart';
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
 import { Draggable } from 'src/dashboard/components/dnd/DragDroppable';
+import ChartHeightModeControls, {
+  ChartHeightMetaUpdate,
+} from 'src/dashboard/components/menu/ChartHeightModeControls';
 import HoverMenu from 'src/dashboard/components/menu/HoverMenu';
 import ResizableContainer from 'src/dashboard/components/resizable/ResizableContainer';
 import getChartAndLabelComponentIdFromPath from 'src/dashboard/util/getChartAndLabelComponentIdFromPath';
+import {
+  countVerticalPercentUnits,
+  findStackingParentId,
+  getHeightPercent,
+  getPercentStackItemHeightPx,
+  isPercentHeightMode,
+} from 'src/dashboard/util/getChartPercentHeight';
+import useDashboardViewportHeight from 'src/dashboard/util/useDashboardViewportHeight';
 import useFilterFocusHighlightStyles from 'src/dashboard/util/useFilterFocusHighlightStyles';
 import { COLUMN_TYPE, ROW_TYPE } from 'src/dashboard/util/componentTypes';
 import {
+  CHART_HEIGHT_MODE_PERCENT,
   GRID_BASE_UNIT,
   GRID_GUTTER_SIZE,
   GRID_MIN_COLUMN_COUNT,
@@ -39,6 +51,7 @@ import {
 } from 'src/dashboard/util/constants';
 import { periodValueType, periodGranularity } from '../nativeFilters/constants';
 import { formatFulldesc } from '../nativeFilters/FilterBar/utils';
+import { getProductDataTag } from '../nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
 
 export const CHART_MARGIN = 32;
 
@@ -105,6 +118,13 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
 }) => {
   const { chartId } = component.meta;
   const isFullSize = fullSizeChartId === chartId;
+  const heightModeIsPercent =
+    component.meta.heightMode === CHART_HEIGHT_MODE_PERCENT;
+  const isPercentMode = isPercentHeightMode(component.meta);
+  const viewportHeight = useDashboardViewportHeight();
+  const layout = useSelector<RootState, DashboardLayout>(
+    state => state.dashboardLayout.present,
+  );
 
   const { lastNOptions } = useSelector(
     (state: RootState) => state.customizeOptions,
@@ -193,29 +213,54 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     parentComponent.type,
   ]);
 
-  const { chartWidth, chartHeight } = useMemo(() => {
+  const { chartWidth, chartHeight, containerHeight } = useMemo(() => {
     let chartWidth = 0;
     let chartHeight = 0;
+    let containerHeight = 0;
 
     if (isFullSize) {
       chartWidth = window.innerWidth - CHART_MARGIN;
       chartHeight = window.innerHeight - CHART_MARGIN;
+      containerHeight = window.innerHeight;
     } else {
       chartWidth = Math.floor(
         widthMultiple * columnWidth +
           (widthMultiple - 1) * GRID_GUTTER_SIZE -
           CHART_MARGIN,
       );
-      chartHeight = Math.floor(
-        component.meta.height * GRID_BASE_UNIT - CHART_MARGIN,
-      );
+
+      // Own %-height (not the row slot): siblings in a row can differ.
+      if (isPercentMode) {
+        const stackingParentId = findStackingParentId(component.id, layout);
+        const unitCount = stackingParentId
+          ? countVerticalPercentUnits(stackingParentId, layout)
+          : 1;
+        containerHeight = getPercentStackItemHeightPx(
+          getHeightPercent(component.meta),
+          viewportHeight,
+          unitCount,
+        );
+      } else {
+        containerHeight = component.meta.height * GRID_BASE_UNIT;
+      }
+      chartHeight = Math.floor(Math.max(containerHeight - CHART_MARGIN, 0));
     }
 
     return {
       chartWidth,
       chartHeight,
+      containerHeight,
     };
-  }, [columnWidth, component, isFullSize, widthMultiple]);
+  }, [
+    columnWidth,
+    component.id,
+    component.meta,
+    isFullSize,
+    isPercentMode,
+    layout,
+    viewportHeight,
+    widthMultiple,
+  ]);
 
   const handleDeleteComponent = useCallback(() => {
     deleteComponent(id, parentId);
@@ -229,6 +274,24 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
           meta: {
             ...component.meta,
             sliceNameOverride: nextName,
+          },
+        },
+      });
+    },
+    [component, updateComponents],
+  );
+
+  const handleHeightModeChange = useCallback(
+    (update: ChartHeightMetaUpdate) => {
+      updateComponents({
+        [component.id]: {
+          ...component,
+          meta: {
+            ...component.meta,
+            heightMode: update.heightMode,
+            ...(update.heightMode === CHART_HEIGHT_MODE_PERCENT
+              ? { heightPercent: update.heightPercent }
+              : {}),
           },
         },
       });
@@ -273,7 +336,9 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const periodSelectorValue = isPeriodSelectorActive
     ? selectors.period.initialSelectedOptions?.value || 'last_month'
     : 'No selector';
-  const periodType = selectors.period.isValueCustom
+  // тип берём из применённой опции, а не из isValueCustom: тот меняется
+  // сразу при выборе в селекторе, до нажатия «Применить»
+  const periodType = selectors.period.initialSelectedOptions?.isCustom
     ? periodValueType.custom
     : periodValueType.predefined;
 
@@ -314,24 +379,45 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     ? [marketSelectorValue]
     : marketSelectorValue;
 
+  const filteredSelectedProducts =
+    customizeOptions.factFilters.useFilters &&
+    !customizeOptions.factFilters.filtersDisabled &&
+    customizeOptions.factFilters.tempFilters.length > 0 &&
+    customizeOptions.factFilters.filteredProdTags.length > 0
+      ? selectors.product.selectedOptions.filter(option =>
+          customizeOptions.factFilters.filteredProdTags.includes(
+            getProductDataTag(option),
+          ),
+        )
+      : selectors.product.selectedOptions;
+
+  // `customData` is not preserved once the selection is persisted/restored.
+  const CUSTOM_PRODUCT_PREFIX = 'custom-';
+  const getCustomProductId = (option: any) =>
+    Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
+
   const isProductSelectorActive = selectors.product.isActive;
   const productSelectedOptions = isProductSelectorActive
-    ? selectors.product.selectedOptions
+    ? filteredSelectedProducts
     : null;
-  const selectedProducts = Array.isArray(productSelectedOptions)
-    ? productSelectedOptions?.map(
-        option =>
-          // option.productMode === 'basic' ? option.fullTitle :
-          option.value,
-      )
+  const productSelectedArray = Array.isArray(productSelectedOptions)
+    ? productSelectedOptions
     : productSelectedOptions
-      ? [
-          // productSelectedOptions.productMode === 'basic'
-          //   ? productSelectedOptions.fullTitle
-          //   :
-          productSelectedOptions.value,
-        ]
-      : ['No selector'];
+      ? [productSelectedOptions]
+      : [];
+
+  // Custom products are not expanded into selected_products — only their ids
+  // are sent as custom_selected_products
+  const selectedProducts = productSelectedOptions
+    ? productSelectedArray
+        .filter(option => option?.productMode !== 'custom')
+        .map(option => option.value)
+    : ['No selector'];
+
+  const customSelectedProducts = productSelectedArray
+    .filter(option => option?.productMode === 'custom')
+    .map(getCustomProductId)
+    .filter((id): id is number => !Number.isNaN(id));
 
   const productMode = Array.isArray(productSelectedOptions)
     ? productSelectedOptions[0]?.productMode
@@ -340,14 +426,13 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     productMode !== 'basic'
       ? ['No selector']
       : Array.isArray(productSelectedOptions)
-        ? productSelectedOptions?.map(
-            option =>
-              option?.containedProducts?.map(prod => ({
-                PROD_NAME: prod.name,
-                PROD_LEVEL: prod.level,
-                PROD_LEVEL_NAME: prod.type,
-                PROD_HIER_LEVEL: option.hierarchyId,
-              })),
+        ? productSelectedOptions?.map(option =>
+            option?.containedProducts?.map(prod => ({
+              PROD_NAME: prod.name,
+              PROD_LEVEL: prod.level,
+              PROD_LEVEL_NAME: prod.type,
+              PROD_HIER_LEVEL: option.hierarchyId,
+            })),
           )
         : productSelectedOptions
           ? [
@@ -364,7 +449,8 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const comparisonPeriodSelectorValue = isComparisonPeriodSelectorActive
     ? selectors.comparisonPeriod.initialSelectedOptions?.value || ''
     : 'No selector';
-  const comparisonPeriodType = selectors.comparisonPeriod.isValueCustom
+  const comparisonPeriodType = selectors.comparisonPeriod.initialSelectedOptions
+    ?.isCustom
     ? periodValueType.custom
     : periodValueType.predefined;
 
@@ -412,20 +498,24 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const product100SelectedOptions = isProduct100SelectorActive
     ? selectors.productAll.selectedOptions
     : null;
-  const selected100Products = Array.isArray(product100SelectedOptions)
-    ? product100SelectedOptions?.map(
-        option =>
-          // option.productMode === 'basic' ? option.fullTitle :
-          option.value,
-      )
+  const product100SelectedArray = Array.isArray(product100SelectedOptions)
+    ? product100SelectedOptions
     : product100SelectedOptions
-      ? [
-          // product100SelectedOptions.productMode === 'basic'
-          //   ? product100SelectedOptions.fullTitle
-          //   :
-          product100SelectedOptions.value,
-        ]
-      : ['No selector'];
+      ? [product100SelectedOptions]
+      : [];
+
+  // Custom products are not expanded into selected_products_100 — only their
+  // ids are sent as custom_selected_products_100
+  const selected100Products = product100SelectedOptions
+    ? product100SelectedArray
+        .filter(option => option?.productMode !== 'custom')
+        .map(option => option.value)
+    : ['No selector'];
+
+  const customSelected100Products = product100SelectedArray
+    .filter(option => option?.productMode === 'custom')
+    .map(getCustomProductId)
+    .filter((id): id is number => !Number.isNaN(id));
 
   const product100Mode = Array.isArray(product100SelectedOptions)
     ? product100SelectedOptions[0]?.productMode
@@ -434,14 +524,13 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     product100Mode !== 'basic'
       ? ['No selector']
       : Array.isArray(product100SelectedOptions)
-        ? product100SelectedOptions?.map(
-            option =>
-              option?.containedProducts?.map(prod => ({
-                PROD_NAME: prod.name,
-                PROD_LEVEL: prod.level,
-                PROD_LEVEL_NAME: prod.type,
-                PROD_HIER_LEVEL: option.hierarchyId,
-              })),
+        ? product100SelectedOptions?.map(option =>
+            option?.containedProducts?.map(prod => ({
+              PROD_NAME: prod.name,
+              PROD_LEVEL: prod.level,
+              PROD_LEVEL_NAME: prod.type,
+              PROD_HIER_LEVEL: option.hierarchyId,
+            })),
           )
         : product100SelectedOptions
           ? [
@@ -453,6 +542,22 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
               })),
             ]
           : ['No selector'];
+
+  const {
+    selectedMarket: requestSelectedMarket,
+    selectedProducts: requestSelectedProducts,
+    customSelectedProducts: requestCustomSelectedProducts,
+    basicSelectedProducts: requestBasicSelectedProducts,
+  } = applyHundredPercentSelectorFallback({
+    selectedMarket,
+    selectedProducts,
+    selected100Markets,
+    selected100Products,
+    basicSelectedProducts,
+    basicSelected100Products,
+    customSelectedProducts,
+    customSelected100Products,
+  });
 
   // const isFactSelectorActive = selectors.facts.isActive;
 
@@ -478,20 +583,18 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     ? selectors.marketAll.selectedOptions.map((el: any) => el.label)
     : [selectors.marketAll.selectedOptions?.label];
 
-  const selectedProductsLabels = Array.isArray(
-    selectors.product.selectedOptions,
-  )
-    ? selectors.product.selectedOptions.map((el: any) =>
+  const selectedProductsLabels = Array.isArray(filteredSelectedProducts)
+    ? filteredSelectedProducts.map((el: any) =>
         el.productMode === 'basic'
           ? el.label || el.fullTitle
           : el.fullTitle || el.label,
       )
     : [
-        selectors.product.selectedOptions?.productMode === 'basic'
-          ? selectors.product.selectedOptions?.label ||
-            selectors.product.selectedOptions?.fullTitle
-          : selectors.product.selectedOptions?.fullTitle ||
-            selectors.product.selectedOptions?.label,
+        filteredSelectedProducts?.productMode === 'basic'
+          ? filteredSelectedProducts?.label ||
+            filteredSelectedProducts?.fullTitle
+          : filteredSelectedProducts?.fullTitle ||
+            filteredSelectedProducts?.label,
       ];
 
   const selectedProductsLabels100 = Array.isArray(
@@ -632,7 +735,7 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
       title: dashboardTitle || '',
     },
     chart: {
-      title: component.meta.sliceName || '',
+      title: component.meta.sliceNameOverride || component.meta.sliceName || '',
     },
     company: {
       title: selectedCompany?.label || '',
@@ -671,11 +774,17 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
         <ResizableContainer
           id={component.id}
           adjustableWidth={parentComponent.type === ROW_TYPE}
-          adjustableHeight
+          adjustableHeight={!heightModeIsPercent}
           widthStep={columnWidth}
           widthMultiple={widthMultiple}
           heightStep={GRID_BASE_UNIT}
           heightMultiple={component.meta.height}
+          staticHeight={
+            heightModeIsPercent && containerHeight > 0
+              ? containerHeight
+              : undefined
+          }
+          staticHeightMultiple={undefined}
           minWidthMultiple={GRID_MIN_COLUMN_COUNT}
           minHeightMultiple={GRID_MIN_ROW_UNITS}
           maxWidthMultiple={availableColumnCount + widthMultiple}
@@ -685,7 +794,16 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
           editMode={editMode}
         >
           <div
-            ref={dragSourceRef}
+            ref={node => {
+              if (typeof dragSourceRef === 'function') {
+                dragSourceRef(node);
+              } else if (dragSourceRef) {
+                // eslint-disable-next-line no-param-reassign
+                (
+                  dragSourceRef as React.MutableRefObject<HTMLDivElement | null>
+                ).current = node;
+              }
+            }}
             data-test="dashboard-component-chart-holder"
             style={focusHighlightStyles}
             css={isFullSize ? fullSizeStyle : undefined}
@@ -697,6 +815,17 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
               outlinedComponentId ? 'fade-in' : 'fade-out',
             )}
           >
+            {editMode && (
+              <ChartHeightModeControls
+                id={component.id}
+                heightMode={component.meta.heightMode}
+                heightPercent={component.meta.heightPercent}
+                gridHeight={component.meta.height}
+                viewportHeight={viewportHeight}
+                previewHeightPx={containerHeight}
+                onChange={handleHeightModeChange}
+              />
+            )}
             {!editMode && (
               <AnchorLink
                 id={component.id}
@@ -730,22 +859,25 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
               extraControls={extraControls}
               isInView={isInView}
               selectedPeriod={selectedPeriod}
-              selectedMarket={selectedMarket}
+              periodType={currentPeriodType}
+              selectedMarket={requestSelectedMarket}
               selected100Markets={selected100Markets}
               selectedComparisonPeriod={selectedComparisonPeriod}
-              selectedProducts={selectedProducts}
+              selectedProducts={requestSelectedProducts}
+              customSelectedProducts={requestCustomSelectedProducts}
               selected100Products={selected100Products}
               selectedMarketLabels={selectedMarketsLabels}
               selected100MarketLabels={selectedMarketsLabels100}
               selectedProductLabels={selectedProductsLabels}
               selected100ProductLabels={selectedProductsLabels100}
+              customSelected100Products={customSelected100Products}
               selectedFact={selectedFact}
               customizeOptions={customizeOptions}
               selectedSelectorsForSorting={selectedSelectorsForSorting}
               selectorsDataLoaded={selectorsDataLoaded}
               rlsRestrictions={rlsRestrictions}
               korusExportInfo={korusExportInfo}
-              basicSelectedProducts={basicSelectedProducts}
+              basicSelectedProducts={requestBasicSelectedProducts}
               basicSelected100Products={basicSelected100Products}
             />
             {editMode && (

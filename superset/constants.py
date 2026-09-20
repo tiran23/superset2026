@@ -163,6 +163,8 @@ MODEL_API_RW_METHOD_PERMISSION_MAP = {
     "copy_dash": "write",
     "get_connection": "write",
     "create": "write",
+    "copy": "write",
+    "deep_copy": "write",
     "get_list_of_user_selectors": "read",
     "get_list_of_user_custom_selectors": "read",
     "share_all": "write",
@@ -172,6 +174,11 @@ MODEL_API_RW_METHOD_PERMISSION_MAP = {
     "period_map_find_by_key" : "read",
     "period_map_export_data" : "read",
     "period_map_import_data" : "write",
+    "upsert_fact_link_endpoint" : "write",
+    "delete_fact_link_endpoint" : "write",
+    "create_fact_links_bulk_endpoint": "write",
+    "export_fact_folders_data": "read",
+    "import_fact_folders_data": "write",
 }
 
 EXTRA_FORM_DATA_APPEND_KEYS = {
@@ -286,6 +293,12 @@ FACTS_COLUMNS_MAPPING = {
     "kgl": "E",
 }
 
+# Факты, доступные для сортировки в конструкторе продукта (ext_code из
+# bi_fact_list). Временный белый список: когда в справочнике появится флаг
+# доступности факта для сортировки, источником правды станет он, а эта
+# константа и её зеркало на фронте (SORT_FACT_EXT_CODES) уйдут.
+SORTING_FACTS = {"V", "U", "E"}
+
 SELECTOR_COLUMNS = {
         "Period_order": ["per_tag"],
         "Period_order names": ["per_name"],
@@ -324,6 +337,7 @@ TARGET_DATASOURCE = {
 } # общая таблица (datamart_postview), содержащя все данные (периоды, продукты, маркеты, факты)
 
 # Имена физических таблиц
+PRODUCT_ORDER_TABLE_NAME = "product_order"
 PRODUCT_TABLE_NAME = "product"
 ORDER_TABLE_NAME = "order"
 
@@ -348,6 +362,50 @@ PRODUCT_HIERARCHIES_RAW_TO_ALIAS: dict[str, str] = {
     "hier_level_num": "prod_level",
     "hier_level_name":"prod_level_name",
 }
+
+# Колонки product_order
+PRODUCT_ORDER_SELECTOR_COLUMNS = [
+    "prod_tag",
+    "prod_name", 
+    "prod_short_name",
+    "prod_level",
+    "prod_level_name",
+    "hier_num",
+    "prod_parent_tag",
+    "order_id",
+    "prod_display_order",
+]
+
+# Имена физических таблиц
+MARKET_ORDER_TABLE_NAME = "market_order"
+
+# Колонки market_order
+MARKET_ORDER_SELECTOR_COLUMNS = [
+    "mkt_tag",
+    "mkt_name",
+    "mkt_level",
+    #"mkt_level_name",
+    "mkt_parent_tag",
+    "order_id",
+    "mkt_display_order",
+]
+
+SOFT_CHARS_ORDER_TABLE = "soft_chars_order"
+
+PERIOD_ORDER_TABLE_NAME = "period_order"
+
+PERIOD_ORDER_SELECTOR_COLUMNS = [
+    "per_name",
+    "per_tag",
+    "order_id",
+]
+
+PRODUCT_ORDER_HIERARCHIES_COLUMNS = [
+    "prod_name",
+    "hier_num",
+    "prod_level",
+    "prod_level_name",
+]
 
 class SelectorKeys:
     """Константы для ключей селекторов в SQL генерации"""
@@ -443,9 +501,12 @@ PRODUCT_SELECTOR_COLUMNS = ["prod_tag", "prod_name", "prod_level", "prod_level_n
 BI_FACTS_COLUMNS_FOR_JSON = [
     "ext_code", "sdesc", "ldesc", "sdesc_ru", "ldesc_ru",
     "calc_rule", "calc_rule_ru", "calc_rule_ecode", "calc_rule_sql",
-    "fact_type", "definition", "aggr_per", "aggr_prod", "aggr_mkt"
+    "fact_type", "definition", "aggr_per", "aggr_prod", "aggr_mkt",
+    "source_data_column", "show_estimation_mark",
+    "name_rating", "display_order_rating",
 ]
-EXPORT_IMPORT_BI_FACTS_VERSION = "1.0.1"
+EXPORT_IMPORT_BI_FACTS_VERSION = "1.0.2"
+EXPORT_IMPORT_FACT_FOLDERS_VERSION = "1.0.0"
 IMPORT_STATUS_MAPPING = {
     "CHECKED": "checked",
     "IMPORTED": "imported",
@@ -553,6 +614,9 @@ LABEL_TRANSFORMATION_RULES = {
     }
 }
 
+# порог, после которого имена базовых продуктов уезжают во временную таблицу
+BASIC_PROD_NAMES_INLINE_LIMIT = 100
+
 AGG_MAPPING = {
     "Сумма": "SUM",
     "Маскимальные значения переменных": "MAX"
@@ -564,7 +628,19 @@ AGGR_PROD = "aggr_prod"
 
 VALID_AGG_FUNCTIONS = {"SUM", "MAX", "MIN", "AVG", "COUNT"} # валидные функции агрегации
 
+PROD_HIER_SEPARATOR = "|-|"
+
 EXCEL_EXPORT_PERIOD_COL_NAME = "per_short_name"
+EXCEL_EXPORT_SHEET_ZOOM = 80
+EXCEL_EXPORT_FIRST_COLUMN_WIDTH = 35
+EXCEL_EXPORT_COLUMN_WIDTH = 12
+# блок параметров: зазор до таблицы и границы ширины столбца со значениями
+EXCEL_EXPORT_PARAMS_GAP_WIDTH = 10
+EXCEL_EXPORT_PARAMS_VALUE_MIN_WIDTH = 25
+EXCEL_EXPORT_PARAMS_VALUE_MAX_WIDTH = 60
+# разделитель тысяч и десятичный знак Excel подставляет по локали системы
+EXCEL_EXPORT_NUMBER_FORMAT = "#,##0.0"
+EXCEL_EXPORT_HISTOGRAM_COLOR = "#ACE0C4"
 EXCEL_EXPORT_DEFAULT_REPLACE = "|-|"
 EXCEL_EXPORT_DEFAULT_REPLACE_WITH = " "
 EXCEL_EXPORT_DEFAULT_REMOVE = "|<--|"
@@ -660,6 +736,10 @@ TEMP_TABLE_THRESHOLD = 200
 # Размер батча для вставки данных во временные таблицы при оптимизации SQL запросов.
 # Данные вставляются порциями этого размера для эффективной работы с большими списками.
 TEMP_TABLE_BATCH_SIZE = 5000
+
+# Размер порции значений для IN, чтобы запрос не превысил max_query_size
+# ClickHouse (262144 байта).
+IN_CLAUSE_BATCH_SIZE = 3000
 
 
 class AppStringEnum(str, Enum):

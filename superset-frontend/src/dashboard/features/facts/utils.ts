@@ -4,7 +4,9 @@ import { getInfoBaseFacts } from 'src/dashboard/components/nativeFilters/Selecto
 import { message } from 'antd';
 import { t } from '@superset-ui/core';
 import { theme } from 'src/preamble';
-import { ChartSwap, FactColumn, FactGroup, GroupSwap } from './types';
+import { FactColumn, FactGroup, GroupSwap } from './types';
+import { normalizeSwapSelection, PersistedChartSwap } from './swapUtils';
+import Chart from '../../../types/Chart';
 
 export const getAvailableBaseFactsByOrderId = async (
   orderId: number,
@@ -25,7 +27,7 @@ export const getAvailableBaseFactsByOrderId = async (
         // allExternalCodes,
         [],
     }));
-  const response = json?.result
+  const response = json.result
     ?.filter((fact: any) => fact.fact_type === 'Базовый')
     .map((fact: any) => fact.ext_code);
 
@@ -44,7 +46,7 @@ export const extractBaseFactsFromSwap = (
 };
 
 export const getAvailableSwapsData = async (
-  swapElements?: ChartSwap[],
+  swapElements?: PersistedChartSwap[],
   orderId?: number,
   groupSwaps?: GroupSwap[],
 ) => {
@@ -106,6 +108,7 @@ export const getAvailableSwapsData = async (
   const resultSwaps = swapElements.map(swapElem => ({
     ...swapElem,
     swaps: swapElem.swaps
+      .map(normalizeSwapSelection)
       .map(swap => {
         const isDefaultValeActive = availableSwapIds.includes(
           swap.defaultValue?.id,
@@ -117,16 +120,21 @@ export const getAvailableSwapsData = async (
         );
 
         const newDefaultValue = isDefaultValeActive
-          ? swap.defaultValue
+          ? { ...swap.defaultValue, disable: false }
           : { ...swap.defaultValue, disable: true };
-        const newSelectedSwapId = availableSwapIds.includes(
-          swap.selectedSwapId || '',
-        )
-          ? swap.selectedSwapId
-          : filteredValues.find(v => !v.disable)?.id || newDefaultValue.id;
+        // Из выбора выкидываем недоступные факты
+        const availableSelectedIds = (swap.selectedSwapIds || []).filter(id =>
+          availableSwapIds.includes(id),
+        );
+        const fallbackSwapId =
+          filteredValues.find(v => !v.disable)?.id || newDefaultValue.id;
+        const newSelectedSwapIds = availableSelectedIds.length
+          ? availableSelectedIds
+          : ([fallbackSwapId].filter(Boolean) as string[]);
+
         return {
           ...swap,
-          selectedSwapId: newSelectedSwapId,
+          selectedSwapIds: newSelectedSwapIds,
           defaultValue: newDefaultValue,
           swapValues: filteredValues,
         };
@@ -165,8 +173,6 @@ export const getAvailableSwapsData = async (
 
   const hasMissingFacts = missingFacts.length > 0;
 
-  console.log(resultGroupSwaps, resultSwaps, availableSwapIds);
-
   resultGroupSwaps?.forEach(groupSwap => {
     if (groupSwap.options.length > 0 && groupSwap.selectedOptionId) {
       const selectedOption = groupSwap.options.find(
@@ -181,7 +187,7 @@ export const getAvailableSwapsData = async (
                 groupSwap.swapSliceId === swap.sliceId,
             );
             if (foundGroupOption) {
-              s.selectedSwapId = foundGroupOption.swapValueId;
+              s.selectedSwapIds = [foundGroupOption.swapValueId];
             }
           });
         });
@@ -194,4 +200,58 @@ export const getAvailableSwapsData = async (
     groupSwaps: resultGroupSwaps,
     hasMissingFacts,
   };
+};
+
+/** Свапы в том виде, в котором они лежат в `json_metadata` дашборда */
+export type FactsSelectorConfig = {
+  chartSwaps?: (PersistedChartSwap & { uuid?: string })[];
+  groupSwaps?: GroupSwap[];
+};
+
+/**
+ * Готовит свапы из конфигурации дашборда (ссылки на графики разрешаются по
+ * uuid) и считает доступность их значений для ордера.
+ *
+ * Вызывается при открытии дашборда и при каждой смене ордера, и всегда — до
+ * восстановления сохранённого выбора: `updateAllChartSwaps` перезаписывает и
+ * `chartSwaps`, и `tempChartSwaps`, поэтому пересчёт после восстановления
+ * затёр бы восстановленное.
+ */
+export const resolveFactSwapsForOrder = async (
+  factsSelector: FactsSelectorConfig,
+  charts: Chart[] | null,
+  orderId?: number,
+) => {
+  // Один и тот же график на разных стендах имеет разный sliceId
+  const findSliceId = (uuid?: string) =>
+    charts?.find(chart => chart.uuid === uuid)?.id?.toString();
+
+  const preparedChartSwaps = (factsSelector.chartSwaps ?? []).map(
+    chartSwap => ({
+      ...chartSwap,
+      sliceId: findSliceId(chartSwap.uuid) || chartSwap.sliceId,
+    }),
+  );
+
+  const preparedGroupSwaps = factsSelector.groupSwaps?.map(groupSwap => ({
+    ...groupSwap,
+    options: groupSwap.options.map(option => ({
+      ...option,
+      groupSwaps: option.groupSwaps.map(swap => {
+        const resolvedSliceId = findSliceId(swap.swapUuid);
+        if (swap.swapUuid && !resolvedSliceId) {
+          console.warn(
+            '[Селектор фактов] uuid группового свапа не найден среди чартов текущего стенда',
+            {
+              swapUuid: swap.swapUuid,
+              originalSwapSliceId: swap.swapSliceId,
+            },
+          );
+        }
+        return { ...swap, swapSliceId: resolvedSliceId || swap.swapSliceId };
+      }),
+    })),
+  }));
+
+  return getAvailableSwapsData(preparedChartSwaps, orderId, preparedGroupSwaps);
 };

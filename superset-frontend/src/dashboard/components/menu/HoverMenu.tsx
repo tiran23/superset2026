@@ -46,6 +46,19 @@ const HoverStyleOverrides = styled.div`
     flex-direction: column;
     justify-content: center;
     align-items: center;
+
+    /*
+      Bridge the gap between floating menu and parent so :hover / opacity
+      don't drop while moving onto the icons.
+    */
+    &::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 100%;
+      width: ${({ theme }) => theme.gridUnit * 7}px;
+    }
   }
 
   .hover-menu--left > :nth-child(n):not(:only-child):not(:last-child) {
@@ -62,6 +75,16 @@ const HoverStyleOverrides = styled.div`
     flex-direction: row;
     justify-content: center;
     align-items: center;
+
+    /* Bridge downward into the parent only (not full-width over the header) */
+    &::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 100%;
+      height: ${({ theme }) => theme.gridUnit * 6}px;
+    }
   }
 `;
 

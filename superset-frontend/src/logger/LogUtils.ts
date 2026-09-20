@@ -47,6 +47,7 @@ export const LOG_ACTIONS_DATASET_CREATION_TABLE_CANCELLATION =
   'dataset_creation_table_cancellation';
 export const LOG_ACTIONS_DATASET_CREATION_SUCCESS = 'dataset_creation_success';
 export const LOG_ACTIONS_SPA_NAVIGATION = 'spa_navigation';
+export const LOG_ACTIONS_BUSINESS_DASHBOARD_EVENT = 'business_dashboard_event';
 export const LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA =
   'confirm_overwrite_dashboard_metadata';
 export const LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_IMAGE =
@@ -55,6 +56,7 @@ export const LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_PDF =
   'dashboard_download_as_pdf';
 export const LOG_ACTIONS_DASHBOARD_SAVE_TO_EXCEL = 'dashboard_save_to_excel';
 export const LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_CSV = 'dashboard_download_as_csv';
+export const LOG_ACTIONS_DASHBOARD_AI_ANALYSIS = 'dashboard_ai_analysis';
 export const LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF = 'chart_download_as_pdf';
 export const LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE = 'chart_download_as_image';
 export const LOG_ACTIONS_CHART_DOWNLOAD_AS_CSV = 'chart_download_as_csv';

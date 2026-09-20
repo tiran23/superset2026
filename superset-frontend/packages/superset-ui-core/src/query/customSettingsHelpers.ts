@@ -1,29 +1,286 @@
 import { CurrencyFormatter } from '../currency-format';
-import { getNumberFormatter } from '../number-format';
+import { getNumberFormatter, NumberFormats } from '../number-format';
+import { LegendMode } from './types/Legend';
+
+const D3_FORMAT_SPEC =
+  /^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(\.(\d+))?(~)?([a-z%])?$/i;
+
+export function getFormatTickStep(format?: string): number | undefined {
+  if (!format) return undefined;
+  const match = D3_FORMAT_SPEC.exec(format);
+  if (!match) return undefined;
+  const [, , , , , , , , , precision, trim, type] = match;
+  if (trim) return undefined;
+  if (type === 'd') return 1;
+  if (precision === undefined) return undefined;
+  const decimals = Number(precision);
+  if (type === 'f') return 10 ** -decimals;
+  if (type === '%') return 10 ** -(decimals + 2);
+  return undefined;
+}
+
+export function getValueAxisTickStep(
+  format: string | undefined,
+  options?: { forcePercent?: boolean; logAxis?: boolean },
+): number | undefined {
+  if (options?.logAxis) return undefined;
+  const effectiveFormat =
+    options?.forcePercent && (!format || format === NumberFormats.SMART_NUMBER)
+      ? NumberFormats.PERCENT
+      : format;
+  return getFormatTickStep(effectiveFormat);
+}
+
+function roundToStep(value: number, step: number, mode: 'ceil' | 'floor') {
+  if (!Number.isFinite(value) || !Number.isFinite(step) || step <= 0) {
+    return value;
+  }
+  const steps =
+    mode === 'ceil'
+      ? Math.ceil(value / step - 1e-9)
+      : Math.floor(value / step + 1e-9);
+  return Number((steps * step).toPrecision(12));
+}
+
+// Space below the lowest value so the bottom datum is not glued to the axis line
+const MIN_PADDING_RATIO = 0.1;
 
 export function computeDynamicYAxisMin(
   series: { name?: any; data?: unknown }[],
   yValueIndex: number,
-  seriesFilter?: (name: string) => boolean,
+  options?: {
+    stacked?: boolean;
+    seriesFilter?: (name: string) => boolean;
+    tickStep?: number;
+  },
 ): number | undefined {
-  let globalMin: number | undefined;
-  const filtered = seriesFilter
-    ? series.filter(s => seriesFilter(String(s.name || '')))
+  const filtered = options?.seriesFilter
+    ? series.filter(s => options.seriesFilter!(String(s.name || '')))
     : series;
+
+  const pad = (value: number) => {
+    const padded = value - Math.abs(value) * MIN_PADDING_RATIO;
+    return options?.tickStep
+      ? roundToStep(padded, options.tickStep, 'floor')
+      : padded;
+  };
+
+  if (options?.stacked) {
+    // Visible stack bottom = per-column sum of negative segments only. Columns
+    // without a negative segment sit on the baseline, so when nothing is
+    // negative there is no bound to set — cutting a stack from below would
+    // misrepresent the proportions the stack exists to show.
+    const negativeSums = new Map<string, number>();
+    filtered.forEach(s => {
+      if (!Array.isArray(s.data)) return;
+      (s.data as unknown[]).forEach(point => {
+        const arr = getDatumValueArray(point);
+        if (!arr) return;
+        const val = arr[yValueIndex];
+        if (typeof val === 'number' && Number.isFinite(val) && val < 0) {
+          const key = String(arr[1 - yValueIndex]);
+          negativeSums.set(key, (negativeSums.get(key) || 0) + val);
+        }
+      });
+    });
+    if (negativeSums.size === 0) return undefined;
+    return pad(Math.min(...Array.from(negativeSums.values())));
+  }
+
+  let globalMin: number | undefined;
   filtered.forEach(s => {
     if (!Array.isArray(s.data)) return;
     (s.data as unknown[]).forEach(point => {
-      if (Array.isArray(point)) {
-        const val = point[yValueIndex];
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          if (globalMin === undefined || val < globalMin) globalMin = val;
-        }
+      const arr = getDatumValueArray(point);
+      const val = arr?.[yValueIndex];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        if (globalMin === undefined || val < globalMin) globalMin = val;
       }
     });
   });
   if (globalMin === undefined) return undefined;
-  return globalMin - Math.abs(globalMin) * 0.1;
+  return pad(globalMin);
 }
+
+// Rounds the data max up to the decimal precision of the "nice" tick step
+// so the max label matches the precision of the other tick labels
+function ceilToNiceStepPrecision(value: number): number {
+  if (!Number.isFinite(value) || value === 0) return value;
+  const rawStep = Math.abs(value) / 5;
+  const exponent = Math.floor(Math.log10(rawStep));
+  const fraction = rawStep / 10 ** exponent;
+  const niceFraction =
+    fraction < 1.5 ? 1 : fraction < 3 ? 2 : fraction < 7 ? 5 : 10;
+  const step = niceFraction * 10 ** exponent;
+  const decimals = Math.max(0, -Math.floor(Math.log10(step)));
+  const factor = 10 ** decimals;
+  // the epsilon keeps float noise (e.g. 25.000000001) from bumping the ceil
+  return Math.ceil(value * factor - 1e-9) / factor;
+}
+
+export function computeDynamicYAxisMax(
+  series: { name?: any; data?: unknown }[],
+  yValueIndex: number,
+  options?: {
+    stacked?: boolean;
+    seriesFilter?: (name: string) => boolean;
+    headroomRatio?: number;
+    tickStep?: number;
+  },
+): number | undefined {
+  const filtered = options?.seriesFilter
+    ? series.filter(s => options.seriesFilter!(String(s.name || '')))
+    : series;
+
+  // Value labels sit above the topmost datum, so they need room beyond it.
+  // Applied before the nice-step rounding to keep the max label's precision
+  // in line with the other ticks.
+  const withHeadroom = (value: number) =>
+    value + Math.abs(value) * (options?.headroomRatio || 0);
+
+  const roundUp = (value: number) =>
+    options?.tickStep
+      ? roundToStep(value, options.tickStep, 'ceil')
+      : ceilToNiceStepPrecision(value);
+
+  if (options?.stacked) {
+    // Visible stack top = per-column sum of positive segments only; a signed
+    // sum would undercount columns that mix positive and negative values.
+    const positiveSums = new Map<string, number>();
+    filtered.forEach(s => {
+      if (!Array.isArray(s.data)) return;
+      (s.data as unknown[]).forEach(point => {
+        const arr = getDatumValueArray(point);
+        if (!arr) return;
+        const val = arr[yValueIndex];
+        if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+          const key = String(arr[1 - yValueIndex]);
+          positiveSums.set(key, (positiveSums.get(key) || 0) + val);
+        }
+      });
+    });
+    if (positiveSums.size === 0) return undefined;
+    return roundUp(
+      withHeadroom(Math.max(...Array.from(positiveSums.values()))),
+    );
+  }
+
+  let globalMax: number | undefined;
+  filtered.forEach(s => {
+    if (!Array.isArray(s.data)) return;
+    (s.data as unknown[]).forEach(point => {
+      const arr = getDatumValueArray(point);
+      const val = arr?.[yValueIndex];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        if (globalMax === undefined || val > globalMax) globalMax = val;
+      }
+    });
+  });
+  // Rounded up only to tick precision (not to the next nice value, which is
+  // what produces the big visual gap this option exists to remove).
+  return globalMax === undefined ? undefined : roundUp(withHeadroom(globalMax));
+}
+
+// Room for a value label drawn above the topmost datum, as a share of the data
+// max. Percentage-based so it works for both orientations without knowing the
+// plot size in pixels.
+const VALUE_LABEL_HEADROOM_RATIO = 0.05;
+
+/**
+ * Declaration a chart's transformProps attaches to its echart options as
+ * `__dynamicAxisBounds` when the "dynamic axis min/max" options are on and no
+ * explicit bound takes precedence. The bounds themselves are computed later, by
+ * applyCustomSettings, because only there is the series set final: the "Others"
+ * series has been appended and the fact limits have been applied. Consumed and
+ * stripped before the options reach ECharts.
+ */
+export type DynamicAxisBoundsSpec = {
+  // Which option key holds the value (non-category) axis. Charts swap x and y
+  // for horizontal orientation
+  axisKey: 'xAxis' | 'yAxis';
+  axisIndex?: number;
+  // Position of the value inside a datum tuple: 1 when vertical, 0 when the
+  // chart is transposed
+  valueIndex: 0 | 1;
+  stacked?: boolean;
+  applyMin?: boolean;
+  applyMax?: boolean;
+  // Whether value labels are drawn outside the datum and need room above it
+  labelHeadroom?: boolean;
+  // Grid the bounds must land on, from the precision of the axis format
+  tickStep?: number;
+  // Narrows the final series to the ones the axis actually scales to —
+  // annotation layers, forecast bands and secondary-axis series are excluded by
+  // the chart that knows about them
+  seriesPredicate?: (series: any) => boolean;
+};
+
+export const applyDynamicAxisBounds = (
+  options: any,
+  spec: DynamicAxisBoundsSpec,
+) => {
+  const {
+    axisKey,
+    axisIndex = 0,
+    valueIndex,
+    stacked,
+    applyMin,
+    applyMax,
+    labelHeadroom,
+    tickStep,
+    seriesPredicate,
+  } = spec;
+
+  const rawAxis = options?.[axisKey];
+  const axis = Array.isArray(rawAxis) ? rawAxis[axisIndex] : rawAxis;
+  // A category axis carries no numeric bounds; charts that build a multi-level
+  // category axis can land here for the key the value axis normally occupies
+  if (!axis || axis.type === 'category') {
+    return options;
+  }
+
+  const allSeries = Array.isArray(options?.series) ? options.series : [];
+  const series = seriesPredicate
+    ? allSeries.filter(seriesPredicate)
+    : allSeries;
+  if (!series.length) {
+    return options;
+  }
+
+  const bounds: { min?: number; max?: number } = {};
+
+  if (applyMax) {
+    const max = computeDynamicYAxisMax(series, valueIndex, {
+      stacked,
+      headroomRatio: labelHeadroom ? VALUE_LABEL_HEADROOM_RATIO : 0,
+      tickStep,
+    });
+    if (max !== undefined) bounds.max = max;
+  }
+
+  if (applyMin) {
+    const min = computeDynamicYAxisMin(series, valueIndex, {
+      stacked,
+      tickStep,
+    });
+    if (min !== undefined) bounds.min = min;
+  }
+
+  if (bounds.min === undefined && bounds.max === undefined) {
+    return options;
+  }
+
+  const nextAxis = { ...axis, ...bounds };
+
+  return {
+    ...options,
+    [axisKey]: Array.isArray(rawAxis)
+      ? rawAxis.map((entry: any, index: number) =>
+          index === axisIndex ? nextAxis : entry,
+        )
+      : nextAxis,
+  };
+};
 
 export const OTHERS_SERIES_NAME = 'Others';
 export const OTHERS_ITEM_STYLE = { color: 'rgba(0,0,0,0.1)' };
@@ -87,6 +344,14 @@ export const extractNumericValue = (item: any): number =>
   +(Object.values(item).find(
     (value: any) => typeof value === 'number',
   ) as number) || 0;
+
+// "Others" may be float noise (e.g. -1.4e-14) instead of an exact 0
+const VALUE_EPSILON = 1e-6;
+const RELATIVE_EPSILON = 1e-9;
+
+export const isResidualNoise = (residual: number, magnitude: number): boolean =>
+  Math.abs(residual) <=
+  Math.max(VALUE_EPSILON, Math.abs(magnitude) * RELATIVE_EPSILON);
 
 export const getDatumValueArray = (datum: any): any[] | null => {
   if (Array.isArray(datum)) {
@@ -158,33 +423,62 @@ export const formatDataLabel = (data: any, formData: any, series: any) => {
   const isNull = (isHorizontal ? data[0] : data[1]) === 0;
   const isOthers = series.name === OTHERS_SERIES_NAME;
 
-  return {
+  const dataObject = {
     value: data,
     label: {
       ...series.label,
       show: isNull ? false : series?.label?.show,
-      color: isOthers ? 'rgba(0,0,0,1)' : series.label?.color,
       position: getLabelPosition(formData, series),
     },
   };
+
+  if (isOthers) {
+    dataObject.label.color = 'rgba(0,0,0,1)';
+  }
+
+  return dataObject;
 };
 
 // --- "Others" series builders ---
 
 export const buildBarOthersSeries = (
   foundBarSeries: any,
-  othersData: any[],
+  othersData: any[] = [],
   options: any,
   formData: any,
   thresholdLimit: number,
 ) => {
   const isHorizontal = formData.orientation === 'horizontal';
-
+  const { othersDataMap } = formData;
+  const othersDataMapped = othersDataMap
+    ? othersDataMap.map((item: any) => ({
+        [formData.xAxis?.label || formData.xAxis]: item.xAxisPrimary,
+        xAxisSecondary: item.xAxisSecondary,
+        value: othersData
+          .map((el: any) => {
+            if (
+              item.xAxisPrimary ===
+                el[formData.xAxis?.label || formData.xAxis] &&
+              Object.keys(el).some(key =>
+                key.split(' | ').includes(item.xAxisSecondary),
+              )
+            ) {
+              return el[
+                Object.keys(el).find(key =>
+                  key.split(' | ').includes(item.xAxisSecondary),
+                ) || ''
+              ];
+            }
+            return null;
+          })
+          .find((el: any) => el !== null),
+      }))
+    : othersData;
   return {
     ...(foundBarSeries || {}),
     id: OTHERS_SERIES_NAME,
     name: OTHERS_SERIES_NAME,
-    data: othersData.map((item: any, index: number) => {
+    data: othersDataMapped.map((item: any, index: number) => {
       const dataSum = options.series
         .filter((s: any) => s.type === 'bar')
         .reduce(
@@ -192,11 +486,16 @@ export const buildBarOthersSeries = (
             acc + (curr.data[index]?.[isHorizontal ? 0 : 1] || 0),
           0,
         );
-      const axisValue = item[formData.xAxis?.label || formData.xAxis];
+      const axisValue = othersDataMap
+        ? index
+        : item[formData.xAxis?.label || formData.xAxis];
       const othersValue = extractNumericValue(item);
-      const othersPercentage = (othersValue - dataSum) / (dataSum / 100);
-      const showValue = Math.abs(othersPercentage) >= thresholdLimit;
-      const value = showValue ? othersValue - dataSum : null;
+      const residual = othersValue - dataSum;
+      const othersPercentage = residual / (dataSum / 100);
+      const showValue =
+        Math.abs(othersPercentage) >= thresholdLimit &&
+        !isResidualNoise(residual, dataSum);
+      const value = showValue ? residual : null;
 
       return isHorizontal ? [value, axisValue] : [axisValue, value];
     }),
@@ -204,22 +503,68 @@ export const buildBarOthersSeries = (
   };
 };
 
+const computePieOthersValue = (
+  seriesData: any[],
+  othersData: any[],
+  thresholdLimit: number,
+): number | null => {
+  const seriesValue = (seriesData || []).reduce(
+    (acc: number, curr: any) => acc + (curr?.value || 0),
+    0,
+  );
+  const othersValue = (othersData || []).reduce(
+    (acc: number, curr: any) => acc + extractNumericValue(curr),
+    0,
+  );
+  if (!othersValue) return null;
+  const residual = othersValue - seriesValue;
+  const othersPercentage = residual / (othersValue / 100);
+  const showValue =
+    Math.abs(othersPercentage) >= thresholdLimit &&
+    !isResidualNoise(residual, othersValue);
+  return showValue ? residual : null;
+};
+
+const isVisibleBarValue = (value: any): boolean =>
+  typeof value === 'number' &&
+  Number.isFinite(value) &&
+  !isResidualNoise(value, value);
+
+const isVisiblePieValue = (value: any): boolean =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+export const hasVisibleBarOthers = (
+  addedSeries: any,
+  isHorizontal: boolean,
+): boolean => {
+  if (!addedSeries?.data?.length) return false;
+  const valueIndex = isHorizontal ? 0 : 1;
+  return addedSeries.data.some((datum: any) => {
+    const valueArr = Array.isArray(datum) ? datum : datum?.value;
+    if (!Array.isArray(valueArr)) return false;
+    return isVisibleBarValue(valueArr[valueIndex]);
+  });
+};
+
+export const hasVisiblePieOthers = (
+  seriesList: any[],
+  othersData: any[],
+  thresholdLimit: number,
+): boolean => {
+  if (!seriesList?.length || !othersData?.length) return false;
+  return seriesList.some((series: any) =>
+    isVisiblePieValue(
+      computePieOthersValue(series?.data || [], othersData, thresholdLimit),
+    ),
+  );
+};
+
 export const appendPieOthersData = (
   series: any,
   othersData: any[],
   thresholdLimit: number,
 ) => {
-  const seriesValue = series.data.reduce(
-    (acc: number, curr: any) => acc + curr.value,
-    0,
-  );
-  const othersValue = othersData.reduce(
-    (acc: number, curr: any) => acc + extractNumericValue(curr),
-    0,
-  );
-  const othersPercentage = (othersValue - seriesValue) / (othersValue / 100);
-  const showValue = Math.abs(othersPercentage) >= thresholdLimit;
-  const value = showValue ? othersValue - seriesValue : null;
+  const value = computePieOthersValue(series.data, othersData, thresholdLimit);
 
   return {
     ...series,
@@ -559,20 +904,33 @@ function getLegendDisplayLabel(label: string): string {
 
 /**
  * Side-channel payload consumed by Echart.tsx to render a custom React DOM
- * legend for top/bottom orientation.  Always produced for top/bottom legends.
+ * legend.  Always produced for top/bottom legends, and for left/right
+ * legends when the legend is shown.
  *
  * Font-size selection is handled entirely in the DOM via CustomLegend:
- * it starts at `fontSize`, shrinks toward `minFontSize` until items fit in
- * one page, then paginates if they still don't fit.
+ * for top/bottom it starts at `fontSize` and shrinks toward `minFontSize`
+ * until items fit in one page, then paginates; for left/right the shrink is
+ * width-driven (labels wrap, then truncate) and pagination handles height.
  */
 export type CustomLegendInfo = {
   allData: string[];
-  /** Exact pixel height the legend must occupy (= chartHeight × legendMaxHeight%). */
-  maxHeight: number;
+  /** Top/bottom: exact pixel height the legend must occupy (= chartHeight × legendMaxHeight%). */
+  maxHeight?: number;
+  /** Left/right: exact pixel width the legend must occupy (= chartWidth × legendMaxWidth%). */
+  maxWidth?: number;
   /** Initial (maximum) font size — CustomLegend shrinks down to minFontSize as needed. */
   fontSize: number;
   minFontSize: number;
-  orientation: 'top' | 'bottom';
+  orientation: 'top' | 'bottom' | 'left' | 'right';
+  /** Optional formatter to apply lastN/display transformations to series names. */
+  formatter?: (name: string) => string;
+  reserved?: boolean;
+  /**
+   * Pack pagination pages starting from the last item so the first page holds
+   * the remainder — pages then mirror the unreversed page contents when the
+   * legend order is reversed.
+   */
+  fillFromEnd?: boolean;
 };
 
 function longestLabelString(legendData: string[]): string {
@@ -679,16 +1037,24 @@ export const buildLegendOptions = (
   addedSeries: any,
   chartWidth = 0,
   chartHeight = 0,
+  showOthersInLegend = true,
 ): {
   legend: any;
   customLegend: CustomLegendInfo | null;
   estimatedLegendHeight: number | null;
   estimatedLegendWidth: number | null;
 } => {
-  const base = addedSeries
-    ? [...(options.legend?.data ?? []), OTHERS_SERIES_NAME]
-    : [...(options.legend?.data ?? [])];
-  const data = formData.reverseLegend ? base.reverse() : base;
+  const base =
+    addedSeries && showOthersInLegend
+      ? [...(options.legend?.data ?? []), OTHERS_SERIES_NAME]
+      : [...(options.legend?.data ?? [])];
+  // обрезаем данные для легенды если включен лимит по dimensions
+  const limitedBase =
+    formData.factLimitsEnabled && formData.factLimitBy === 'dimensions'
+      ? applyFactLimitsToTableData(base, formData)
+      : base;
+
+  const data = formData.reverseLegend ? limitedBase.reverse() : limitedBase;
 
   const isTopBottom =
     formData.legendOrientation === 'top' ||
@@ -718,7 +1084,14 @@ export const buildLegendOptions = (
   let estimatedLegendHeight: number | null = null;
   let estimatedLegendWidth: number | null = null;
 
-  if (isTopBottom && legendMaxHeight && chartWidth > 0 && options.legend?.show !== false) {
+  const isLegendReserved = formData.showLegend === LegendMode.Reserved;
+
+  if (
+    isTopBottom &&
+    legendMaxHeight &&
+    chartWidth > 0 &&
+    options.legend?.show !== false
+  ) {
     // Top/bottom legends always use the custom React DOM legend component.
     // Font-size selection (initialFontSize → minFontSize) and pagination are
     // handled inside CustomLegend via real DOM measurements — no JS estimation.
@@ -728,6 +1101,11 @@ export const buildLegendOptions = (
       fontSize: initialFontSize,
       minFontSize: legendMinFontSize,
       orientation: formData.legendOrientation as 'top' | 'bottom',
+      formatter:
+        typeof options.legend?.formatter === 'function'
+          ? options.legend.formatter
+          : undefined,
+      reserved: isLegendReserved,
     };
     // The legend lives outside the ECharts canvas in a flex wrapper, so the
     // grid must not reserve space for it.  Setting estimatedLegendHeight = 0
@@ -736,10 +1114,49 @@ export const buildLegendOptions = (
     estimatedLegendHeight = 0;
     // Hide the ECharts built-in legend entirely.
     adaptiveOverrides = { show: false };
+  } else if (
+    !isTopBottom &&
+    legendMaxWidth &&
+    chartHeight > 0 &&
+    options.legend?.show !== false
+  ) {
+    // Left/right legends use the custom React DOM legend component, like
+    // top/bottom.  Width-driven font shrink (initialFontSize → minFontSize),
+    // label wrapping/truncation and pagination are handled inside CustomLegend
+    // via real DOM measurements — no JS estimation.
+    customLegend = {
+      allData: data,
+      maxWidth: legendMaxWidth,
+      fontSize: initialFontSize,
+      minFontSize: legendMinFontSize,
+      orientation: formData.legendOrientation as 'left' | 'right',
+      formatter:
+        typeof options.legend?.formatter === 'function'
+          ? options.legend.formatter
+          : undefined,
+      reserved: isLegendReserved,
+      fillFromEnd: !!formData.reverseLegend,
+    };
+    // The legend lives outside the ECharts canvas in a flex wrapper, so the
+    // grid (and pie series) must not reserve space for it.  Setting
+    // estimatedLegendWidth = 0 makes applyCustomSettings cancel the
+    // reservation baked in by transformProps.
+    estimatedLegendWidth = 0;
+    // Hide the ECharts built-in legend entirely.
+    adaptiveOverrides = { show: false };
   } else if (!isTopBottom && legendMaxWidth && chartHeight > 0) {
+    // Hidden left/right legend: keep the legacy estimation path so the grid
+    // math stays byte-for-byte identical.
+    const legendFormatter =
+      typeof options.legend?.formatter === 'function'
+        ? options.legend.formatter
+        : null;
+    const dataForEstimation = legendFormatter
+      ? data.map((name: string) => legendFormatter(name))
+      : data;
     const { fontSize, textOverflow, showTooltip, legendType, legendHeight } =
       computeLegendVerticalAdaptiveProps(
-        data,
+        dataForEstimation,
         chartHeight,
         legendMaxWidth,
         initialFontSize,
@@ -796,6 +1213,346 @@ export const buildLegendOptions = (
   };
 
   return { legend, customLegend, estimatedLegendHeight, estimatedLegendWidth };
+};
+
+const DATA_SERIES_TYPES = new Set(['bar', 'line', 'scatter']);
+
+export type FactLimitBy =
+  | 'axis'
+  | 'dimensions'
+  | 'axis_level_1'
+  | 'axis_level_2';
+
+export const getFactLimit = (formData: any): number | null => {
+  const enabled =
+    formData.factLimitsEnabled ?? formData.fact_limits_enabled ?? false;
+  if (!enabled) {
+    return null;
+  }
+  const limit = Number(formData.factLimit ?? formData.fact_limit);
+  if (!Number.isFinite(limit) || limit <= 0) {
+    return null;
+  }
+  return limit;
+};
+
+export const applyFactLimitsToTableData = (
+  data: any[] | undefined,
+  formData: any,
+): any[] => {
+  const limit = getFactLimit(formData);
+  if (!limit || !Array.isArray(data)) {
+    return data || [];
+  }
+  return data.slice(0, limit);
+};
+
+export const applyFactLimitsToPivotRows = (
+  data: any[],
+  limit: number | null | undefined,
+  groupbyRowKeys: string[] = [],
+): any[] => {
+  if (!limit || limit <= 0 || !data?.length) {
+    return data || [];
+  }
+
+  if (!groupbyRowKeys.length) {
+    return data.slice(0, limit);
+  }
+
+  const allowedRowKeys = new Set<string>();
+  for (const record of data) {
+    const rowKey = groupbyRowKeys
+      .map(key => String(record?.[key] ?? ''))
+      .join('\0');
+    if (!allowedRowKeys.has(rowKey) && allowedRowKeys.size < limit) {
+      allowedRowKeys.add(rowKey);
+    }
+  }
+
+  return data.filter(record => {
+    const rowKey = groupbyRowKeys
+      .map(key => String(record?.[key] ?? ''))
+      .join('\0');
+    return allowedRowKeys.has(rowKey);
+  });
+};
+
+const isDataSeries = (series: any) =>
+  DATA_SERIES_TYPES.has(series?.type as string);
+
+const getCategoryAxis = (options: any, isHorizontal: boolean) => {
+  const axisKey = isHorizontal ? 'yAxis' : 'xAxis';
+  const axis = options[axisKey];
+  return Array.isArray(axis) ? axis[0] : axis;
+};
+
+const setCategoryAxisData = (
+  options: any,
+  isHorizontal: boolean,
+  data: any[],
+) => {
+  const axisKey = isHorizontal ? 'yAxis' : 'xAxis';
+  const axis = options[axisKey];
+  if (Array.isArray(axis)) {
+    return {
+      ...options,
+      [axisKey]: axis.map((entry: any, index: number) =>
+        index === 0 ? { ...entry, data } : entry,
+      ),
+    };
+  }
+  return {
+    ...options,
+    [axisKey]: { ...axis, data },
+  };
+};
+
+const filterSeriesDataByIndices = (
+  series: any[],
+  keptIndices: Set<number>,
+): any[] => {
+  const sortedKept = [...keptIndices].sort((a, b) => a - b);
+  const indexMap = new Map(
+    sortedKept.map((oldIdx, newIdx) => [oldIdx, newIdx]),
+  );
+
+  return series.map(entry => ({
+    ...entry,
+    data: entry.data
+      ?.filter((point: any) => {
+        const values = getDatumValueArray(point);
+        return values && keptIndices.has(values[0]);
+      })
+      .map((point: any) => {
+        const values = getDatumValueArray(point);
+        if (!values) {
+          return point;
+        }
+        const newIdx = indexMap.get(values[0]);
+        if (newIdx === undefined) {
+          return point;
+        }
+        if (Array.isArray(point)) {
+          return [newIdx, values[1]];
+        }
+        return {
+          ...point,
+          value: [newIdx, values[1]],
+        };
+      }),
+  }));
+};
+
+const isOthersSeries = (entry: any) => entry?.name === OTHERS_SERIES_NAME;
+
+const limitSeriesByDimensions = (series: any[], limit: number) => {
+  let kept = 0;
+  return series.filter(entry => {
+    // "Others" is the remainder of the dimensions, not one of them: it neither
+    // consumes a slot nor gets dropped
+    if (!isDataSeries(entry) || isOthersSeries(entry)) {
+      return true;
+    }
+    if (kept < limit) {
+      kept += 1;
+      return true;
+    }
+    return false;
+  });
+};
+
+const limitPieSeries = (series: any[], limit: number) =>
+  series.map(entry => {
+    if (entry?.type !== 'pie' || !Array.isArray(entry.data)) {
+      return entry;
+    }
+    // appendPieOthersData appends the "Others" slice last, so a plain slice
+    // would drop it before the real dimensions are exhausted
+    const others = entry.data.filter(isOthersSeries);
+    const dimensions = entry.data.filter(
+      (datum: any) => !isOthersSeries(datum),
+    );
+    return {
+      ...entry,
+      data: [...dimensions.slice(0, limit), ...others],
+    };
+  });
+
+const limitByAxis = (options: any, formData: any, limit: number) => {
+  const isHorizontal = formData.orientation === 'horizontal';
+  const axisValueIndex = isHorizontal ? 1 : 0;
+  const categoryAxis = getCategoryAxis(options, isHorizontal);
+  const axisLabels = categoryAxis?.data;
+
+  let result = options;
+
+  if (Array.isArray(axisLabels) && axisLabels.length > 0) {
+    const allowedLabels = axisLabels.slice(0, limit);
+    const allowed = new Set(allowedLabels);
+    result = setCategoryAxisData(result, isHorizontal, allowedLabels);
+    result = {
+      ...result,
+      series: result.series.map((entry: any) => ({
+        ...entry,
+        data: entry.data?.filter((point: any) => {
+          const values = getDatumValueArray(point);
+          if (!values) {
+            return true;
+          }
+          return allowed.has(values[axisValueIndex]);
+        }),
+      })),
+    };
+    return result;
+  }
+
+  result = {
+    ...result,
+    series: result.series.map((entry: any) => ({
+      ...entry,
+      data: entry.data?.filter((point: any, index: number) => index < limit),
+    })),
+  };
+
+  return result;
+};
+
+const limitCustomBarByAxisLevel = (
+  options: any,
+  level: 'axis_level_1' | 'axis_level_2',
+  limit: number,
+) => {
+  const xAxes = options.xAxis;
+  if (!Array.isArray(xAxes) || xAxes.length < 2) {
+    return limitByAxis(options, { orientation: 'vertical' }, limit);
+  }
+
+  const [axis0, axis1] = xAxes;
+  const axis0Data = axis0?.data || [];
+  const axis1Data = axis1?.data || [];
+  const level2Count = axis1Data.length || 1;
+  const level1Count =
+    level2Count > 0 ? axis0Data.length / level2Count : axis0Data.length;
+  const totalPoints = axis0Data.length;
+  const keptIndices = new Set<number>();
+
+  for (let i = 0; i < totalPoints; i += 1) {
+    const idx1 = i % level1Count;
+    const idx2 = Math.floor(i / level1Count);
+    if (level === 'axis_level_1' && idx1 < limit) {
+      keptIndices.add(i);
+    }
+    if (level === 'axis_level_2' && idx2 < limit) {
+      keptIndices.add(i);
+    }
+  }
+
+  const sortedKept = [...keptIndices].sort((a, b) => a - b);
+  const newAxis0Data = sortedKept.map(i => axis0Data[i]);
+  const remainingLevel2Indices = [
+    ...new Set(sortedKept.map(i => Math.floor(i / level1Count))),
+  ].sort((a, b) => a - b);
+  const newAxis1Data = remainingLevel2Indices.map(i => axis1Data[i]);
+
+  return {
+    ...options,
+    xAxis: [
+      { ...axis0, data: newAxis0Data },
+      { ...axis1, data: newAxis1Data },
+    ],
+    series: filterSeriesDataByIndices(options.series, keptIndices),
+  };
+};
+
+const syncLegendWithSeries = (options: any) => {
+  if (!options.legend || !Array.isArray(options.series)) {
+    return options;
+  }
+  const seriesNames = options.series
+    .filter(isDataSeries)
+    .map((entry: any) => entry.name)
+    .filter(Boolean);
+  if (!seriesNames.length) {
+    return options;
+  }
+  return {
+    ...options,
+    legend: {
+      ...options.legend,
+      data: seriesNames,
+    },
+  };
+};
+
+const syncPieLegend = (options: any) => {
+  const pieSeries = options.series?.find((entry: any) => entry?.type === 'pie');
+  if (!pieSeries || !options.legend) {
+    return options;
+  }
+  const legendData = (pieSeries.data || [])
+    .map((entry: any) => entry?.name)
+    .filter(Boolean);
+  if (!legendData.length) {
+    return options;
+  }
+  return {
+    ...options,
+    legend: {
+      ...options.legend,
+      data: legendData,
+    },
+  };
+};
+
+export const applyFactLimitsToOptions = (options: any, formData: any) => {
+  // Бар-чарт с сортировкой по факту применяет лимит раньше, к строкам оси в
+  // extractSeries — там же порядок зеркалится по «Y-Axis Sort Ascending».
+  // Повторно резать нельзя: при неуникальных значениях оси limitByAxis оставит
+  // в сериях больше точек, чем меток на оси.
+  if (options.__factLimitApplied) {
+    return options;
+  }
+
+  const limit = getFactLimit(formData);
+  if (!limit) {
+    return options;
+  }
+
+  const { vizType } = formData;
+  const isPie = vizType === 'pie';
+  const isCustomBar = vizType === 'bar-custom-stack';
+  const limitBy: FactLimitBy =
+    formData.factLimitBy || formData.fact_limit_by || 'axis';
+
+  if (isPie) {
+    return syncPieLegend({
+      ...options,
+      series: limitPieSeries(options.series, limit),
+    });
+  }
+
+  if (isCustomBar) {
+    if (limitBy === 'dimensions') {
+      return syncLegendWithSeries({
+        ...options,
+        series: limitSeriesByDimensions(options.series, limit),
+      });
+    }
+    if (limitBy === 'axis_level_1' || limitBy === 'axis_level_2') {
+      return limitCustomBarByAxisLevel(options, limitBy, limit);
+    }
+    return limitByAxis(options, formData, limit);
+  }
+
+  if (limitBy === 'dimensions') {
+    return syncLegendWithSeries({
+      ...options,
+      series: limitSeriesByDimensions(options.series, limit),
+    });
+  }
+
+  return limitByAxis(options, formData, limit);
 };
 
 // --- Series processing ---

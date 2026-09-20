@@ -1,17 +1,34 @@
 import React, { memo, useEffect, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
+import { message } from 'antd';
+import { isEqual } from 'lodash';
 import Select from '../../../../../../../components/Select/Select';
-import { Input } from '../../../../../../../components/Input';
+import { Input, InputNumber } from '../../../../../../../components/Input';
 import { FactsGroups } from './FactsGroups';
-import { FactGroup, SwapData } from '../../../../../../features/facts/types';
+import { SortableFactsSelect } from './SortableFactsSelect';
+import { CopyPasteButtons } from './CopyPasteButtons';
+import { useSwapClipboard } from './SwapClipboardContext';
+import { FactColumn, FactGroup, SwapData } from '../../../../../../features/facts/types';
 import { StyledHeader } from '../components';
 import { AntdCheckbox } from '../../../../../../../components';
+import {
+  buildOptionPayload,
+  getAllowedColumns,
+  isFactGroup,
+  notifyPasteResult,
+  pasteGroupItem,
+  pasteGroupOption,
+  pasteSingleOption,
+  resolveClipboardRead,
+} from '../utils/swapClipboard';
 
 interface Props {
   key: number;
   sliceId: number;
   swap: SwapData;
   dsData: any;
+  // Кастомизация недоступна, если у графика несколько плейсхолдеров
+  allowCustomize: boolean;
   onSwapChange: (updatedSwap: SwapData) => void;
 }
 
@@ -25,7 +42,9 @@ const StyledContainer = styled.div`
 
 const GapContainer = styled.div`
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: ${({ theme }) => theme.gridUnit * 2}px;
 `;
 
 const LineContainer = styled.div`
@@ -36,18 +55,42 @@ const LineContainer = styled.div`
 const CheckboxContainer = styled.div`
   display: flex;
   align-items: center;
-  width: calc(50% - ${({ theme }) => theme.gridUnit * 2}px);
-  gap: ${({ theme }) => theme.gridUnit}px;
+  min-width: calc(50% - ${({ theme }) => theme.gridUnit * 2}px);
+  gap: ${({ theme }) => theme.gridUnit * 2}px;
+  flex-wrap: wrap;
 `;
 
 const getHeaderText = (header: string) => <StyledHeader>{header}</StyledHeader>;
 
+const normalizeCount = (value: number | null) =>
+  Math.max(1, Math.round(Number(value) || 1));
+
 export const PlaceholderItem = memo(
-  ({ key, swap, onSwapChange, dsData, sliceId }: Props) => {
+  ({ key, swap, onSwapChange, dsData, sliceId, allowCustomize }: Props) => {
     const [name, setName] = useState(swap.name);
     const [group, setGroup] = useState(swap.group);
     const [defaultValue, setDefaultValue] = useState(swap.defaultValue);
     const [swapValues, setSwapValues] = useState(swap.swapValues);
+    const { copy, read } = useSwapClipboard();
+    const [canCustomize, setCanCustomize] = useState(
+      swap.canCustomize ?? false,
+    );
+    const [constructorCount, setConstructorCount] = useState<number | null>(
+      swap.constructorCount ?? 1,
+    );
+    // Плейсхолдер без множественного выбора всегда занимает один слот на дашборде
+    const [dashboardCount, setDashboardCount] = useState<number | null>(
+      swap.canGroup ? swap.dashboardCount ?? 1 : 1,
+    );
+
+    // Кастомизация и группа фактов взаимоисключающи: в модалке кастомизации
+    // раскладываются по папкам справочника только отдельные факты, не группы
+    const isCustomizable = allowCustomize && !group && canCustomize;
+
+    const safeConstructorCount = normalizeCount(constructorCount);
+    const safeDashboardCount = swap.canGroup
+      ? Math.min(normalizeCount(dashboardCount), safeConstructorCount)
+      : 1;
 
     const updateSwap = () => {
       onSwapChange({
@@ -56,13 +99,44 @@ export const PlaceholderItem = memo(
         defaultValue,
         swapValues,
         group,
+        canCustomize: isCustomizable,
+        constructorCount: safeConstructorCount,
+        dashboardCount: safeDashboardCount,
       });
     };
 
     useEffect(() => {
       const timeoutId = setTimeout(updateSwap, 300);
       return () => clearTimeout(timeoutId);
-    }, [name, defaultValue, swapValues, group]);
+    }, [
+      name,
+      defaultValue,
+      swapValues,
+      group,
+      canCustomize,
+      constructorCount,
+      dashboardCount,
+    ]);
+
+    // Значения приводятся к допустимым по потере фокуса, чтобы не мешать вводу
+    const onConstructorCountBlur = () => {
+      setConstructorCount(safeConstructorCount);
+      // На дашборде нельзя показать больше плейсхолдеров, чем создано в конструкторе
+      setDashboardCount(safeDashboardCount);
+    };
+
+    const onDashboardCountBlur = () => setDashboardCount(safeDashboardCount);
+
+    useEffect(() => {
+      setName(current => (current === swap.name ? current : swap.name));
+      setGroup(current => (current === swap.group ? current : swap.group));
+      setDefaultValue(current =>
+        isEqual(current, swap.defaultValue) ? current : swap.defaultValue,
+      );
+      setSwapValues(current =>
+        isEqual(current, swap.swapValues) ? current : swap.swapValues,
+      );
+    }, [swap.name, swap.group, swap.defaultValue, swap.swapValues]);
 
     const datasourceColumns =
       dsData?.result?.columns.map(c => ({
@@ -70,13 +144,130 @@ export const PlaceholderItem = memo(
         value: c.column_name,
       })) || [];
 
+    const allowedColumns = getAllowedColumns(datasourceColumns);
+
+    const toFactColumn = (columnName: string) => ({
+      id: `${columnName}-${sliceId}`,
+      columnName,
+      columnType: 'column' as const,
+    });
+
+    // Факты, доступные для списка в селекторе: все колонки датасета, кроме
+    // факта по умолчанию
+    const selectorFactOptions = datasourceColumns
+      .filter(c => c.value !== defaultValue.columnName)
+      .map(c => toFactColumn(c.value));
+
+    const copyOption = () => {
+      copy(
+        buildOptionPayload({
+          ...swap,
+          name,
+          group,
+          defaultValue,
+          swapValues,
+        }),
+      );
+    };
+
+    const pasteOption = async () => {
+      const clipboardPayload = resolveClipboardRead(await read());
+      if (!clipboardPayload) {
+        return;
+      }
+
+      if (clipboardPayload.kind === 'group-item') {
+        if (!group) {
+          message.error(t('Cannot paste a group item into a single option'));
+          return;
+        }
+        const result = pasteGroupItem(
+          clipboardPayload,
+          allowedColumns,
+          sliceId,
+        );
+        if (!result.ok) {
+          message.error(result.error);
+          return;
+        }
+        setSwapValues([...(swapValues as FactGroup[]), result.value]);
+        notifyPasteResult(result.skipped);
+        return;
+      }
+
+      if (group) {
+        const result = pasteGroupOption(
+          clipboardPayload,
+          allowedColumns,
+          sliceId,
+        );
+        if (!result.ok) {
+          message.error(result.error);
+          return;
+        }
+        setName(result.value.name);
+        if (result.value.defaultGroup && isFactGroup(defaultValue)) {
+          setDefaultValue({
+            ...result.value.defaultGroup,
+            id: defaultValue.id,
+          });
+        }
+        setSwapValues(result.value.swapValues);
+        notifyPasteResult(result.skipped);
+        return;
+      }
+
+      const defaultColumnName = isFactGroup(defaultValue)
+        ? undefined
+        : defaultValue.columnName;
+      const result = pasteSingleOption(
+        clipboardPayload,
+        allowedColumns,
+        sliceId,
+        defaultColumnName,
+      );
+      if (!result.ok) {
+        message.error(result.error);
+        return;
+      }
+      setName(result.value.name);
+      setSwapValues(result.value.swapValues);
+      notifyPasteResult(result.skipped);
+    };
+
+    const optionCopyPaste = (
+      <CopyPasteButtons
+        mode="option"
+        onCopy={copyOption}
+        onPaste={pasteOption}
+      />
+    );
+
     return (
       <StyledContainer>
-        {swap.canGroup && (
-          <GapContainer>
+        <GapContainer>
+          <CheckboxContainer>
+            <AntdCheckbox
+              checked={isCustomizable}
+              disabled={group || !allowCustomize}
+              onChange={e => {
+                setCanCustomize(e.target.checked);
+                // Нужные факты пользователь отберёт в модалке кастомизации,
+                // поэтому в список селектора складываем сразу все
+                if (e.target.checked) {
+                  setSwapValues(selectorFactOptions);
+                } else {
+                  setSwapValues([]);
+                }
+              }}
+            />
+            <span>{t('Can be customized')}</span>
+          </CheckboxContainer>
+          {swap.canGroup && (
             <CheckboxContainer>
               <AntdCheckbox
                 checked={group}
+                disabled={isCustomizable}
                 onChange={e => {
                   setGroup(e.target.checked);
                   setDefaultValue(
@@ -92,9 +283,10 @@ export const PlaceholderItem = memo(
                 }}
               />
               <span>{t('Group of facts')}</span>
+              {group && optionCopyPaste}
             </CheckboxContainer>
-          </GapContainer>
-        )}
+          )}
+        </GapContainer>
         <LineContainer>
           <div style={{ flex: 1 }}>
             <label htmlFor={`selectorName-${key}`} style={{ margin: 0 }}>
@@ -107,7 +299,7 @@ export const PlaceholderItem = memo(
             />
           </div>
           <div style={{ flex: 1 }}>
-            {swap.group ? (
+            {group ? (
               <FactsGroups
                 isSingle
                 isDefault
@@ -130,16 +322,12 @@ export const PlaceholderItem = memo(
                     columnType: 'column',
                   });
                 }}
-                header={getHeaderText(
-                  swap.group
-                    ? t('Group of facts (by default)')
-                    : t('Fact (by default)'),
-                )}
+                header={getHeaderText(t('Fact (by default)'))}
               />
             )}
           </div>
         </LineContainer>
-        {swap.group ? (
+        {group ? (
           <FactsGroups
             data={swapValues as FactGroup[]}
             onDataChange={data => setSwapValues(data)}
@@ -147,24 +335,51 @@ export const PlaceholderItem = memo(
             datasourceColumns={datasourceColumns}
           />
         ) : (
-          <Select
-            mode="multiple"
-            allowClear
+          <SortableFactsSelect
             options={datasourceColumns.filter(
               c => c.value !== defaultValue.columnName,
             )}
-            value={swapValues.map(s => s.columnName)}
+            value={(swapValues as FactColumn[]).map(s => s.columnName)}
             onChange={(vals: string[]) => {
-              setSwapValues(
-                vals.map(v => ({
-                  id: `${v}-${sliceId}`,
-                  columnName: v,
-                  columnType: 'column',
-                })),
-              );
+              setSwapValues(vals.map(toFactColumn));
             }}
             header={getHeaderText(t("Fact's list in selector"))}
+            headerExtra={optionCopyPaste}
           />
+        )}
+        {isCustomizable && (
+          <LineContainer>
+            <div style={{ flex: 1 }}>
+              <label htmlFor={`dashboardCount-${key}`} style={{ margin: 0 }}>
+                {getHeaderText(t('Dashboard count'))}
+              </label>
+              <InputNumber
+                id={`dashboardCount-${key}`}
+                style={{ width: '100%' }}
+                min={1}
+                max={safeConstructorCount}
+                precision={0}
+                disabled={!swap.canGroup}
+                value={dashboardCount}
+                onChange={value => setDashboardCount(value as number | null)}
+                onBlur={onDashboardCountBlur}
+              />
+            </div>
+            <div style={{ flex: 1 }}>
+              <label htmlFor={`constructorCount-${key}`} style={{ margin: 0 }}>
+                {getHeaderText(t('Constructor count'))}
+              </label>
+              <InputNumber
+                id={`constructorCount-${key}`}
+                style={{ width: '100%' }}
+                min={1}
+                precision={0}
+                value={constructorCount}
+                onChange={value => setConstructorCount(value as number | null)}
+                onBlur={onConstructorCountBlur}
+              />
+            </div>
+          </LineContainer>
         )}
       </StyledContainer>
     );

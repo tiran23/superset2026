@@ -67,16 +67,19 @@ function mapStateToProps(
     setControlValue,
 
     selectedPeriod,
+    periodType,
     selectedMarket,
     selectedProducts,
+    customSelectedProducts,
     selectedFact,
     selected100Markets,
     selected100Products,
-    selectedComparisonPeriod,
+    customSelected100Products,
     selectedMarketLabels,
     selected100MarketLabels,
     selectedProductLabels,
     selected100ProductLabels,
+    selectedComparisonPeriod,
 
     selectedSelectorsForSorting = {},
     selectorsDataLoaded,
@@ -112,12 +115,15 @@ function mapStateToProps(
 
   formData.dashboardId = dashboardInfo.id;
   formData.selectedPeriod = selectedPeriod;
+  formData.periodType = periodType;
   formData.selectedMarket = selectedMarket;
   formData.selectedProducts = selectedProducts;
+  formData.customSelectedProducts = customSelectedProducts;
 
   formData.selectedComparisonPeriod = selectedComparisonPeriod;
   formData.selected100Markets = selected100Markets;
   formData.selected100Products = selected100Products;
+  formData.customSelected100Products = customSelected100Products;
   formData.selectedFact = selectedFact;
   formData.selectedMarketLabels = selectedMarketLabels;
   formData.selected100MarketLabels = selected100MarketLabels;
@@ -149,6 +155,14 @@ function mapStateToProps(
 
   formData.basicSelectedProducts = basicSelectedProducts;
   formData.basicSelected100Products = basicSelected100Products;
+
+  formData.additional_product_levels = formData.show_product_attribute_columns
+    ? (customizeOptions?.additionalProductLevels ?? [])
+    : [];
+  formData.additional_product_attributes =
+    formData.show_product_attribute_columns
+      ? (customizeOptions?.productAttributes ?? [])
+      : [];
 
   let newFormData = formData;
   if (selectors.selectors?.facts?.isActive) {

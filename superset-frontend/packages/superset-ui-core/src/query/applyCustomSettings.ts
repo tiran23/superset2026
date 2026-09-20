@@ -13,7 +13,6 @@ import {
   hasVisibleBarOthers,
   hasVisiblePieOthers,
 } from './customSettingsHelpers';
-import { getEchartLabelColor } from './getEchartLabelColor';
 
 const DEFAULT_COLOR = '#262626';
 
@@ -377,40 +376,12 @@ export const applyCustomSettings = (
       othersData,
       thresholdLimit,
     ).map((series: any) => {
-      // теперь проверяем не только метки, но и внутри каждого бара метки (eugene)
-      // (можно забирать данные с первого объекта с меткой он у всех будет одинаковый)
-      const { position: labelPosition } = series.label ?? {};
-      const { position: dataLabelPosition } = series.data?.[0].label ?? {};
-
-      const isInsideByLabel =
-        typeof labelPosition === 'string' && labelPosition.includes('inside');
-      const isInsideByDataLabel =
-        typeof dataLabelPosition === 'string' &&
-        dataLabelPosition.includes('inside');
-
-      const barColor = series.itemStyle?.color;
-
-      let labelColor = series.label?.color;
-
       // исправлен порядок присвоения цвета для лейбла, для выходящих за пределы диаграммы лейблов
-      if (series.label && (!isInsideByLabel || !isInsideByDataLabel)) {
-        labelColor = DEFAULT_COLOR;
-      } else {
-        labelColor = getEchartLabelColor(barColor, DEFAULT_COLOR);
+      if (series.label && !series.label?.position?.includes('inside')) {
+        series.label.color = DEFAULT_COLOR;
       }
 
-      return {
-        ...series,
-        label: {
-          ...series.label,
-          color: labelColor,
-        },
-        // убираем все связанное с hover-эффектами и пр. в этом слое
-        emphasis: {
-          ...series.emphasis,
-          disabled: true,
-        },
-      };
+      return series;
     }),
   };
 

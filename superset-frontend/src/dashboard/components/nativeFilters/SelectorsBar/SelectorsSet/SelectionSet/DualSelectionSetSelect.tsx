@@ -26,11 +26,12 @@ import {
 } from '../../../../../reducers/selectionSetsSlice';
 import { saveSelectionToStorage } from '../../../../../reducers/utils/utils';
 import SelectionSetItem from './SelectionSetItem';
-import { getSelectionFirstOptions } from '../../../FilterBar/utils';
+import { getSelectionSetValue } from '../api/selectorsSetApi';
 import {
   selectorName,
   selectorNamePlural,
   selectorSingleToPluralMap,
+  setSelectionMode,
 } from '../../../constants';
 import SelectionNotFound from './SelectionNotFound';
 import SpinLoader from '../../../components/SpinLoader';
@@ -232,6 +233,26 @@ export const DualSelectionSetSelect = ({
     [mySetsAll],
   );
 
+  // Preview lazy-loads the selection value on click; each column only covers
+  // its own selector type (plus comparisonPeriod for periods).
+  const buildPreviewSelectors = (type: keyof SelectionSetsState) => [
+    type,
+    ...(type === setSelectionMode.period ? ['comparisonPeriod'] : []),
+  ];
+  const previewSelectors = useMemo(
+    () => buildPreviewSelectors(selectionType),
+    [selectionType],
+  );
+  const previewSelectorsAll = useMemo(
+    () => buildPreviewSelectors(selectionTypeAll),
+    [selectionTypeAll],
+  );
+
+  const loadPreviewValue = useCallback(async (setId: number) => {
+    const { selectorsValue } = await getSelectionSetValue(setId);
+    return selectorsValue;
+  }, []);
+
   const iconType: SelectionSetIconVariant = useMemo(() => {
     if (!selectedValue && !selectedValueAll)
       return selectionSetIconVariantMap.grayBorder;
@@ -382,10 +403,13 @@ export const DualSelectionSetSelect = ({
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (
-        wrapperRef.current &&
-        !wrapperRef.current.contains(event.target as Node)
-      ) {
+      const target = event.target as HTMLElement;
+      // Preview popovers (incl. dynamic product preview) are portaled outside
+      // the wrapper — clicking them must not close the dropdown.
+      if (target.closest('.ant-popover')) {
+        return;
+      }
+      if (wrapperRef.current && !wrapperRef.current.contains(target)) {
         setIsOpen(false);
       }
     };
@@ -448,11 +472,8 @@ export const DualSelectionSetSelect = ({
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTerm}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionType,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectors}
                     handleSelect={handleSelect}
                     selectedId={selectedValue?.id}
                   />
@@ -484,11 +505,8 @@ export const DualSelectionSetSelect = ({
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTerm}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionType,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectors}
                     handleSelect={handleSelect}
                     selectedId={selectedValue?.id}
                   />
@@ -523,11 +541,8 @@ export const DualSelectionSetSelect = ({
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTermAll}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionTypeAll,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectorsAll}
                     handleSelect={handleSelectAll}
                     selectedId={selectedValueAll?.id}
                   />
@@ -560,11 +575,8 @@ export const DualSelectionSetSelect = ({
                     title={set.name}
                     isMine={set.is_mine}
                     searchTerm={searchTermAll}
-                    firstOptions={getSelectionFirstOptions(
-                      set.values_preview,
-                      set.value_count,
-                      selectionTypeAll,
-                    )}
+                    onPreviewLoad={() => loadPreviewValue(set.id)}
+                    activeSelectors={previewSelectorsAll}
                     handleSelect={handleSelectAll}
                     selectedId={selectedValueAll?.id}
                   />

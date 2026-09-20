@@ -27,16 +27,20 @@ import {
   AdhocColumn,
   AnnotationLayer,
   applyCustomSettings,
-  computeDynamicYAxisMin,
   AxisType,
+  DynamicAxisBoundsSpec,
+  OTHERS_SERIES_NAME,
   buildCustomFormatters,
   CurrencyFormatter,
   ensureIsArray,
   GenericDataType,
   getCustomFormatter,
+  getFactLimit,
   getIsolatedColorScale,
   getMetricLabel,
   getNumberFormatter,
+  getStarredFactLabels,
+  getValueAxisTickStep,
   getXAxisCategoryFormatter,
   getXAxisLabel,
   isDefined,
@@ -48,6 +52,7 @@ import {
   sortBySelector,
   t,
   TimeseriesChartDataResponseResult,
+  withFactStar,
 } from '@superset-ui/core';
 import { EChartsCoreOption, SeriesOption } from 'echarts';
 import { LineStyleOption } from 'echarts/types/src/util/types';
@@ -84,11 +89,14 @@ import {
   getYAxisFormatter,
 } from '../utils/formatters';
 import {
+  applyFactSortLimitAndMirror,
   calculateLowerLogTick,
   dedupSeries,
   extractDataTotalValues,
   extractSeries,
   extractShowValueIndexes,
+  getFactLimitedIndices,
+  extractStackedSignTotals,
   getAdvancedLegendProps,
   getAxisType,
   getColtypesMapping,
@@ -111,7 +119,6 @@ import {
   OrientationType,
   TimeseriesChartTransformedProps,
 } from './types';
-import { addDividerMarkLine } from '../utils/devider';
 
 const inQuotesReplace = (text: string) => {
   if (!text) {
@@ -211,11 +218,11 @@ export default function transformProps(
     timeCompare,
     stack,
     tooltipTimeFormat,
-    tooltipValueFormat,
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
     dynamicYAxisMin,
+    dynamicYAxisMax,
     xAxis: xAxisOrig,
     xAxisBounds,
     xAxisForceCategorical,
@@ -310,6 +317,48 @@ export default function transformProps(
     return key ? getSelectedSelectors(key) : [];
   };
 
+  // Факт-лимит по оси применяется к строкам до сборки серий, чтобы
+  // «Y-Axis Sort Ascending» мог зеркалить уже урезанный порядок.
+  // Только для бар-чарта и только когда лимит режет ось, а не серии.
+  const rawFormData = chartProps.rawFormData as any;
+  const factSortEnabled = Boolean(
+    rawFormData?.use_sort_by_fact && rawFormData?.sort_by_fact,
+  );
+  const factLimitBy = rawFormData?.factLimitBy ?? rawFormData?.fact_limit_by;
+  const factRowLimit =
+    rawFormData?.viz_type === 'echarts_timeseries_bar' &&
+    factSortEnabled &&
+    (!factLimitBy || factLimitBy === 'axis')
+      ? getFactLimit(rawFormData)
+      : null;
+  // одно выражение на extractSeries и на выравнивание thresholdValues ниже —
+  // иначе они разъедутся, если isMultiSeries снова станет вычисляемым
+  const effectiveXAxisSortAsc = isMultiSeries ? undefined : xAxisSortAsc;
+  // индексы считаются по rebasedData: extractSeries строит свои строки из него
+  // в том же порядке, и thresholdValues выровнен по нему же.
+  // substituteColumn — тот же признак, по которому ниже заполняется xAxis.data,
+  // то есть по нему же limitByAxis выбирал свою ветку отбора
+  const factLimitAxisValues = rebasedData.map(
+    row => row[substituteColumn || xAxisLabel],
+  );
+  const factLimitedIndices = getFactLimitedIndices(
+    factLimitAxisValues,
+    factRowLimit,
+    Boolean(substituteColumn),
+  );
+  // В ветке с явной осью limitByAxis выставлял axis.data = axisLabels.slice(0, limit)
+  // отдельно от фильтра серий по вхождению — при дублях меток на оси остаётся
+  // меньше, чем точек в сериях.
+  const factLimitedAxisLabels =
+    factLimitedIndices && substituteColumn && factRowLimit
+      ? applyFactSortLimitAndMirror(factLimitAxisValues, {
+          keptIndices: factLimitAxisValues
+            .slice(0, factRowLimit)
+            .map((_value, index) => index),
+          xAxisSortAsc: effectiveXAxisSortAsc,
+        })
+      : null;
+
   const [rawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
     rebasedData,
     {
@@ -324,7 +373,7 @@ export default function transformProps(
         xAxisSort,
         formData.customizeOptions?.externalCodes || [],
       ),
-      xAxisSortAsc: isMultiSeries ? undefined : xAxisSortAsc,
+      xAxisSortAsc: effectiveXAxisSortAsc,
       sortSeriesType,
       sortSeriesAscending,
       xAxisSortSeries: isMultiSeries ? xAxisSortSeries : undefined,
@@ -332,6 +381,8 @@ export default function transformProps(
         ? xAxisSortSeriesAscending
         : undefined,
       enableCustomSort: true,
+      useSortByFact: formData.use_sort_by_fact,
+      factLimitedIndices,
     },
     selectedSelectors,
   );
@@ -342,12 +393,27 @@ export default function transformProps(
     labelHideThreshold !== '' &&
     xAxisPointCount > Number(labelHideThreshold);
 
+  // thresholdValues выровнен по строкам rebasedData и читается форматтером как
+  // thresholdValues[dataIndex], но через extractSeries не проходит — применяем
+  // к нему то же преобразование, что и к строкам, иначе пороги скрытия подписей
+  // уедут на чужие категории. (showValueIndexes считается ниже уже по
+  // переупорядоченным rawSeries, ему правка не нужна.)
+  const alignedThresholdValues = applyFactSortLimitAndMirror(thresholdValues, {
+    keptIndices: factLimitedIndices,
+    xAxisSortAsc: effectiveXAxisSortAsc,
+  });
+
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
     onlyTotal,
     isHorizontal,
     legendState,
   });
+  const { positiveStackedValues, negativeStackedValues } =
+    extractStackedSignTotals(rawSeries, {
+      isHorizontal,
+      legendState,
+    });
   const seriesContexts = extractForecastSeriesContexts(
     Object.values(rawSeries).map(series => series.name as string),
   );
@@ -358,6 +424,10 @@ export default function transformProps(
   const series: SeriesOption[] = [];
 
   const forcePercentFormatter = Boolean(contributionMode || isAreaExpand);
+  const valueAxisTickStep = getValueAxisTickStep(yAxisFormat, {
+    forcePercent: forcePercentFormatter,
+    logAxis,
+  });
   const percentFormatter = getPercentFormatter(yAxisFormat);
   const defaultFormatter = currencyFormat?.symbol
     ? new CurrencyFormatter({ d3Format: yAxisFormat, currency: currencyFormat })
@@ -420,8 +490,10 @@ export default function transformProps(
         onlyTotal,
         stackedValueLabelsMode: resolvedStackedValueLabelsMode,
         totalStackedValues: sortedTotalValues,
+        positiveStackedValues,
+        negativeStackedValues,
         showValueIndexes,
-        thresholdValues,
+        thresholdValues: alignedThresholdValues,
         richTooltip,
         sliceId,
         isHorizontal,
@@ -531,20 +603,50 @@ export default function transformProps(
     yAxisMin = calculateLowerLogTick(minPositiveValue);
   }
 
-  if (dynamicYAxisMin && yAxisMin === undefined) {
-    const minVal = computeDynamicYAxisMin(
-      rawSeries,
-      isHorizontal ? 0 : 1,
-      name =>
-        extractForecastSeriesContext(name).type ===
-        ForecastSeriesEnum.Observation,
-    );
-    if (minVal !== undefined) yAxisMin = minVal;
-  }
+  const applyDynamicMin = Boolean(dynamicYAxisMin) && yAxisMin === undefined;
+  const applyDynamicMax =
+    Boolean(dynamicYAxisMax) &&
+    yAxisMax === undefined &&
+    stack !== StackControlsValue.Stream;
+
+  // transformSeries strips the forecast suffix off `name` but keeps it on `id`
+  const seriesKey = (s: any) => String(s?.id ?? s?.name ?? '');
+  const plottedSeriesIds = new Set(rawSeries.map(seriesKey));
+  const dynamicAxisBounds: DynamicAxisBoundsSpec | undefined =
+    applyDynamicMin || applyDynamicMax
+      ? {
+          axisKey: isHorizontal ? 'xAxis' : 'yAxis',
+          valueIndex: isHorizontal ? 0 : 1,
+          stacked: Boolean(stack),
+          applyMin: applyDynamicMin,
+          applyMax: applyDynamicMax,
+          labelHeadroom:
+            Boolean(showValue) &&
+            !labelsHidden &&
+            resolvedStackedValueLabelsMode !== 'segments',
+          tickStep: valueAxisTickStep,
+          seriesPredicate: (s: any) =>
+            // annotation layers are drawn on the same axis but must not scale it
+            (plottedSeriesIds.has(seriesKey(s)) ||
+              s?.name === OTHERS_SERIES_NAME) &&
+            extractForecastSeriesContext(seriesKey(s)).type ===
+              ForecastSeriesEnum.Observation,
+        }
+      : undefined;
 
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {
     chartLevel: undefined,
   };
+
+  // Подписи фактов из estimatedFacts помечаем звёздочкой в легенде и тултипах.
+  // Значения оси X через этот форматтер не проходят - там только категории.
+  const seriesNameFormatter = withFactStar(
+    getXAxisCategoryFormatter(true, chartLevel) ?? String,
+    getStarredFactLabels(
+      queryData?.estimatedFacts,
+      formData.customizeOptions?.externalCodes,
+    ),
+  );
 
   const tooltipFormatter =
     xAxisDataType === GenericDataType.Temporal
@@ -577,12 +679,16 @@ export default function transformProps(
     LegendOrientation.Bottom,
   ].includes(legendOrientation);
   const LEGEND_RIGHT_GAP = 16;
+  const extraMargin = Number(legendMargin) || 0;
   const effectiveLegendMargin =
     isTopBottomLegend && legendMaxHeight
-      ? Number(legendMaxHeight)
+      ? Number(legendMaxHeight) + extraMargin
       : !isTopBottomLegend && legendMaxWidth
         ? Number(legendMaxWidth) +
-          (legendOrientation === LegendOrientation.Right ? LEGEND_RIGHT_GAP : 0)
+          (legendOrientation === LegendOrientation.Right
+            ? LEGEND_RIGHT_GAP
+            : 0) +
+          extraMargin
         : legendMargin;
 
   const padding = getPadding(
@@ -608,9 +714,11 @@ export default function transformProps(
     .map(entry => entry.name || '')
     .concat(extractAnnotationLabels(annotationLayers, annotationData));
 
-  const xAxisRaw = substituteColumn
-    ? series[0]?.data?.map(r => (isHorizontal ? r[1] : r[0]))
-    : undefined;
+  const xAxisRaw =
+    factLimitedAxisLabels ??
+    (substituteColumn
+      ? series[0]?.data?.map(r => (isHorizontal ? r[1] : r[0]))
+      : undefined);
 
   // const xAxisData = xAxisRaw
   //   ? sortBySelector(xAxisRaw, selectorsMap)
@@ -651,7 +759,8 @@ export default function transformProps(
     ...defaultYAxis,
     type: logAxis ? AxisType.Log : AxisType.Value,
     min: yAxisMin,
-    max: (value: { max: number }) => value.max * 1.01,
+    max: yAxisMax,
+    minInterval: valueAxisTickStep,
     minorTick: { show: minorTicks },
     minorSplitLine: { show: minorSplitLine },
     axisLabel: {
@@ -682,6 +791,9 @@ export default function transformProps(
     },
     xAxis,
     yAxis,
+    __dynamicAxisBounds: dynamicAxisBounds,
+    // Факт-лимит уже применён к строкам выше
+    __factLimitApplied: factLimitedIndices !== null,
     tooltip: {
       ...getDefaultTooltip(refs),
       show: !inContextMenu,
@@ -707,17 +819,15 @@ export default function transformProps(
             return;
           }
           const originalNumberFormatter = getNumberFormatter(',d');
-          const tooltipFormatter = getNumberFormatter(tooltipValueFormat);
           // if there are no dimensions, key is a verbose name of a metric,
           // otherwise it is a comma separated string where the first part is metric name
           const formatterKey =
             groupBy.length === 0 ? inverted[key] : labelMap[key]?.[0];
           const content = formatForecastTooltipSeries({
             ...value,
-            seriesName: getXAxisCategoryFormatter(true, chartLevel)(key),
-            formatter: tooltipValueFormat
-              ? tooltipFormatter
-              : yAxisFormat === 'treshold-billion'
+            seriesName: seriesNameFormatter(key),
+            formatter:
+              yAxisFormat === 'treshold-billion'
                 ? originalNumberFormatter
                 : forcePercentFormatter
                   ? percentFormatter
@@ -762,7 +872,7 @@ export default function transformProps(
       padding: [5, 0, 0, 0],
       data: legendData.filter(el => el !== substituteColumn) as string[],
       formatter: value => {
-        const val = getXAxisCategoryFormatter(true, chartLevel)(value);
+        const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },

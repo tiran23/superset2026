@@ -10,7 +10,7 @@ const BI_FACT_CODE_PATTERN = /^[A-Za-z_][A-Za-z0-9_%]*$/;
 const BI_FACT_AGGREGATE_PATTERN =
   /^(SUM|AVG|MIN|COUNT|MAX|COUNT_DISTINCT|LM)\s*\(\s*([A-Za-z_][A-Za-z0-9_%]*)\s*\)$/i;
 
-// враппер функции (для будущего резолва вложенных фактов
+//  функции для будущего резолва вложенных фактов
 const BI_FACT_WRAPPER_FUNCTIONS = new Set([
   'SUM',
   'AVG',
@@ -21,7 +21,7 @@ const BI_FACT_WRAPPER_FUNCTIONS = new Set([
   'LM',
 ]);
 
-// нормализуем все биай факты по пути
+// нормализуем все факты по пути
 // убираем с них все возможные агрегатные функции или подобное
 const normalizeDashboardBiFactCode = (biFactCode: string): string[] => {
   const trimmed = biFactCode.trim();
@@ -55,7 +55,16 @@ const normalizeCalcRuleToken = (
     return token;
   }
 
-  const suffixes = ['_cur', '_tp', '_pp', '_prev', 'cur', 'tp', 'pp', 'prev'];
+  const suffixes = [
+    '_CUR',
+    '_TP',
+    '_TM',
+    '_COMP',
+    '_cur',
+    '_tp',
+    '_tm',
+    '_comp',
+  ];
 
   const normalizedToken = suffixes
     .map(suffix => {
@@ -121,7 +130,7 @@ export const resolveAllBiFacts = (
 
   let index = 0;
 
-  // обходим граф по слоям, правило FIFO (первый зашел, первый вышел)
+  // обходим граф по слоям
   while (index < queue.length) {
     const currentCode = queue[index];
     index += 1;

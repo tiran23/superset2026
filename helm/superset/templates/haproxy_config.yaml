@@ -1,0 +1,62 @@
+{{- if .Values.haproxy.enabled -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ template "superset.fullname" . }}-haproxy-config
+  labels:
+    app.kubernetes.io/component: haproxy
+data:
+  haproxy.cfg: |
+    global
+        log stdout format raw local0
+        maxconn 4096
+        daemon
+
+    defaults
+        log global
+        mode http
+        option httplog
+        option dontlog-normal
+        option dontlognull
+        retries 3
+        timeout connect 5000
+        timeout client 1800000
+        timeout server 1800000
+
+    # Managed ClickHouse меняет IP хоста при переезде, а haproxy по умолчанию
+    # резолвит имя только при старте — без этой секции он держит мёртвый адрес
+    # до ручного рестарта пода.
+    resolvers cluster-dns
+        parse-resolv-conf
+        resolve_retries 3
+        timeout resolve 2s
+        timeout retry 1s
+        hold valid 10s
+        hold obsolete 30s
+        hold nx 5s
+        hold refused 5s
+        hold timeout 5s
+        hold other 5s
+
+    backend clickhouse_backend
+        mode http
+        balance leastconn
+
+        {{- if .Values.haproxy.stickySession.enabled }}
+        # Прилипание по сессии ClickHouse: session_id из URL (его шлёт clickhouse-connect).
+        # новые сессии раскидываются leastconn на менее загруженную ноду (ровная нагрузка).
+        stick-table type string len 64 size 100k expire 30m
+        stick on url_param(session_id)
+        {{- end }}
+
+        {{- $global := . }}
+        {{- range $index, $host := .Values.haproxy.hosts }}
+        server {{ $host.name | default (printf "clickhouse-%d" $index) }} {{ $host.host }}:{{ $host.port }} {{ if $global.Values.haproxy.sslVerifyDisabled }}ssl verify none{{ else }}ssl{{ end }} check inter 5s rise 2 fall 3 resolvers cluster-dns resolve-prefer ipv4 init-addr last,libc,none
+        {{- end }}
+
+    # ----- Фронтенд для приема трафика от Superset -----
+    frontend clickhouse_frontend
+        mode http
+        bind *:{{ .Values.haproxy.service.port }}
+        default_backend clickhouse_backend
+{{- end }}

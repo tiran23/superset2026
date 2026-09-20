@@ -1,4 +1,6 @@
-from typing import Any
+from typing import Any, Mapping
 
-FormData = dict[str, Any]
+# настройки чарта с фронта: внутри экспорта только читаются,
+# служебные данные передаются через ExportContext
+FormData = Mapping[str, Any]
 VizParams = dict[str, Any]

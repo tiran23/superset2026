@@ -26,6 +26,7 @@ import {StyledModal} from 'src/components/Modal';
 import useEffectEvent from 'src/hooks/useEffectEvent';
 import type {DataNode, TreeProps} from 'antd/es/tree';
 import Footer from 'src/dashboard/components/nativeFilters/components/Footer/Footer';
+import { matchesSearch, parseSearchQuery } from 'src/utils/advancedSearch';
 import {selectorModalType, selectorName,} from 'src/dashboard/components/nativeFilters/constants';
 import MarketConfigurePane from './MarketConfigurePane';
 import {getTextFromElement} from '../../utils';
@@ -142,7 +143,7 @@ function MarketConfigModal({
     }
 
     setCheckedData(checkedNodes);
-    setCurrentMarketId(checkedNodes[0].key);
+    setCurrentMarketId(checkedNodes.length ? checkedNodes[0].key : '0');
   };
 
   const handleRearrange = (dragIndex: number, targetIndex: number) => {
@@ -153,6 +154,27 @@ function MarketConfigModal({
   };
 
   const getKeys = (data: DataNode[]) => data.map(element => element.key);
+
+  const handleNodeMenuSelect = (
+    _action: string,
+    _node: DataNode,
+    targetNodes: { key: DataNode['key']; title: string }[],
+  ) => {
+    if (!targetNodes.length) {
+      return;
+    }
+
+    setCheckedData(prev => {
+      const toAdd = targetNodes.filter(
+        node => !prev.some(item => item.key === node.key),
+      );
+      if (!toAdd.length) {
+        return prev;
+      }
+      return [...prev, ...toAdd].slice(0, maxQuantity);
+    });
+    setCurrentMarketId(targetNodes[0].key);
+  };
 
   const handleTitleTabChange = (marketId: string) => {
     setCurrentMarketId(marketId);
@@ -204,8 +226,9 @@ function MarketConfigModal({
     allKeys: DataNode[],
     searchValue = '',
   ) => {
-    const searchedData = allKeys.filter(
-      item => item.title?.toLowerCase().includes(searchValue.toLowerCase()),
+    const parsedSearch = parseSearchQuery(searchValue);
+    const searchedData = allKeys.filter(item =>
+      matchesSearch((item.title as string) ?? '', parsedSearch),
     );
 
     const filteredData = searchedData.filter(
@@ -261,6 +284,8 @@ function MarketConfigModal({
           withCount
           withSelectAll
           withToggle
+          withNodeMenu
+          onNodeMenuSelect={handleNodeMenuSelect}
         />
       </div>
     ),

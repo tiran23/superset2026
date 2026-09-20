@@ -1,4 +1,4 @@
-from marshmallow import fields, Schema, EXCLUDE
+from marshmallow import fields, Schema, EXCLUDE, validate
 
 from superset.user_custom_selectors.constants import UserCustomSelectorsValueType
 
@@ -53,3 +53,10 @@ class UserCustomSelectorsShareIntSchema(Schema):
 
     ids = fields.List(fields.Integer(), required=True)
     is_shared_internal = fields.Boolean(required=True)
+
+class UserCustomSelectorsCopyTypeSchema(Schema):
+    """Schema for copy/deep_copy request body"""
+    copy_type = fields.String(required=False, missing="mine", validate=validate.OneOf(["mine", "shared"]))
+
+    class Meta:
+        ordered = True

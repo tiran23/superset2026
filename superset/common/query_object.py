@@ -93,6 +93,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     korus_export_info: KorusExportInfo | None
     rls_restriction: dict[str, Any]
     group_by_period: bool | None
+    use_comparison_period_prev: bool | None
+    fixed_period: dict[str, Any]
     from_dttm: datetime | None
     granularity: str | None
     inner_from_dttm: datetime | None
@@ -128,6 +130,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         korus_export_info: KorusExportInfo | None = None,
         rls_restriction: dict[str, Any] | None = None,
         group_by_period: bool | None = None,
+        use_comparison_period_prev: bool | None = None,
+        fixed_period: dict[str, Any] | None = None,
         granularity: str | None = None,
         is_rowcount: bool = False,
         is_timeseries: bool | None = None,
@@ -155,6 +159,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.korus_export_info = korus_export_info or []
         self.rls_restriction = rls_restriction or {}
         self.group_by_period = group_by_period or False
+        self.use_comparison_period_prev = use_comparison_period_prev or False
+        self.fixed_period = fixed_period or {}
         self.granularity = granularity
         self.is_rowcount = is_rowcount
         self._set_is_timeseries(is_timeseries)
@@ -337,6 +343,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             "korus_export_info": self.korus_export_info,
             "rls_restriction": self.rls_restriction,
             "group_by_period": self.group_by_period,
+            "use_comparison_period_prev": self.use_comparison_period_prev,
+            "fixed_period": self.fixed_period,
             "from_dttm": self.from_dttm,
             "granularity": self.granularity,
             "inner_from_dttm": self.inner_from_dttm,
@@ -446,7 +454,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             selected_metrics = self.metrics or []
             
             if selected_metrics:
-                facts_mapping = self.datasource.get_facts_mapping_for_metrics(selected_metrics)
+                facts_mapping, estimated_candidates = self.datasource.get_facts_mapping_for_metrics(selected_metrics)
 
                 if facts_mapping:
                     facts_str = str(sorted(
@@ -454,6 +462,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                     ))
                     cache_dict["facts_mapping"] = facts_str
         
+                cache_dict["estimated_candidates"] = str(sorted(estimated_candidates))
+
         return md5_sha_from_dict(cache_dict, default=json_int_dttm_ser, ignore_nan=True)
 
     def exec_post_processing(self, df: DataFrame) -> DataFrame:

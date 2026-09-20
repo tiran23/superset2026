@@ -30,4 +30,11 @@ redis:
         memory: 4Gi
       requests:
         cpu: 4
-        memory: 4Gi 
+        memory: 4Gi
+
+haproxy:
+  enabled: true
+  hosts:
+    - name: clickhouse-1
+      host: rc1b-1ehu7hnjqaqj6jf9.mdb.yandexcloud.net
+      port: 8443

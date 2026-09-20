@@ -19,6 +19,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Callable, TYPE_CHECKING
 
+import pandas as pd
+
 from flask_babel import _
 
 from superset import app
@@ -96,6 +98,67 @@ def _get_query(
     return result
 
 
+def _enrich_with_product_attributes(
+    df: pd.DataFrame,
+    form_data: dict,
+) -> pd.DataFrame:
+    """
+    Добавляет доп. колонки характеристик продукта в DataFrame.
+    Данные берутся из form_data.additional_product_attributes —
+    предзагруженных фронтом через POST /api/v1/chart/product_attributes.
+    Работает только если show_product_attribute_columns=True и данные есть.
+    """
+    if not form_data.get("show_product_attribute_columns"):
+        return df
+
+    attributes = form_data.get("additional_product_attributes")
+    levels = form_data.get("additional_product_levels")
+
+    if not attributes or not levels or df.empty:
+        return df
+
+    # ищем колонку prod_tag в df (может иметь хэш-суффикс, например prod_tag_1d9db2)
+    prod_tag_col = next(
+        (c for c in df.columns if str(c).lower().startswith("prod_tag")),
+        None,
+    )
+    if prod_tag_col is None:
+        return df
+
+    try:
+        attr_df = pd.DataFrame(attributes)
+        if "prod_tag" not in attr_df.columns:
+            return df
+
+        # оставляем только нужные колонки
+        level_cols = [lvl for lvl in levels if lvl in attr_df.columns]
+        keep_cols = ["prod_tag"] + level_cols
+        attr_df = attr_df[keep_cols].drop_duplicates(subset=["prod_tag"])
+
+        df = df.merge(attr_df, left_on=prod_tag_col, right_on="prod_tag", how="left")
+        # убираем дублирующую колонку prod_tag из attr_df если имя в df отличается
+        if prod_tag_col != "prod_tag" and "prod_tag" in df.columns:
+            df = df.drop(columns=["prod_tag"])
+
+        for col in level_cols:
+            if col in df.columns:
+                df[col] = df[col].astype(object).where(df[col].notna(), "")
+
+        # ставим уровневые колонки сразу после fulldesc (или prod_tag, как запасной якорь),
+        # чтобы в плоской таблице доп. характеристики шли рядом с продуктом, а не в самом конце.ф
+        base_cols = list(df.columns[: -len(level_cols)])
+        anchor = next(
+            (c for c in base_cols if str(c).lower().startswith("fulldesc")),
+            prod_tag_col if prod_tag_col in base_cols else None,
+        )
+        if anchor:
+            i = base_cols.index(anchor) + 1
+            df = df[base_cols[:i] + level_cols + base_cols[i:]]
+    except Exception:  # noqa: BLE001
+        pass  # не ломаем основной запрос из-за ошибки обогащения
+
+    return df
+
 def _get_full(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -107,6 +170,8 @@ def _get_full(
     df = payload["df"]
     status = payload["status"]
     if status != QueryStatus.FAILED:
+        df = _enrich_with_product_attributes(df, query_context.form_data)
+        payload["df"] = df
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
@@ -141,6 +206,7 @@ def _get_full(
             "coltypes": payload.get("coltypes"),
             "rowcount": payload.get("rowcount"),
             "sql_rowcount": payload.get("sql_rowcount"),
+            "fixed_period_available": payload.get("fixed_period_available"),
         }
 
     return payload

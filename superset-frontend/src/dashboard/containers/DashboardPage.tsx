@@ -17,19 +17,11 @@
  * under the License.
  */
 import React, { FC, useEffect, useMemo, useRef } from 'react';
-import tinycolor from 'tinycolor2';
 import { Global } from '@emotion/react';
 import { useHistory } from 'react-router-dom';
 import {
   CategoricalColorNamespace,
-  CategoricalScheme,
-  getCategoricalSchemeRegistry,
-  getSequentialSchemeRegistry,
   getSharedLabelColor,
-  setDefaultColor,
-  setGlobalColorSchemeOverride,
-  setGlobalSequentialColorSchemeOverride,
-  SequentialScheme,
   SharedLabelColorSource,
   t,
   useTheme,
@@ -44,14 +36,13 @@ import {
 } from 'src/hooks/apiResources';
 import { hydrateDashboard } from 'src/dashboard/actions/hydrate';
 import { setDatasources } from 'src/dashboard/actions/datasources';
-import { resetDashboardInfo, updateLabelColorsFromPalette } from 'src/dashboard/actions/dashboardInfo';
+import { resetDashboardInfo } from 'src/dashboard/actions/dashboardInfo';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
 
 import { LocalStorageKeys, setItem } from 'src/utils/localStorageHelpers';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
-import { setColorScheme, setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
-import { FONT_OPTIONS } from 'src/features/home/constants';
+import { setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
 import {
   getFilterValue,
   getPermalinkValue,
@@ -92,8 +83,11 @@ import { getUserCompanies } from '../reducers/ordersSlice';
 import {
   getExternalCodes,
   getPeriodMappings,
+  setFactFilterDatasource,
+  setFactFilterEnabled,
+  setFactFilterSettings,
 } from '../reducers/customizeSlice';
-import { getAvailableSwapsData } from '../features/facts/utils';
+import { resolveFactSwapsForOrder } from '../features/facts/utils';
 
 export const DashboardPageIdContext = React.createContext('');
 
@@ -136,7 +130,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const error = dashboardApiError || chartsApiError;
   const { dashboard_title, css, metadata, id = 0 } = dashboard || {};
 
-  const chartsIds = useMemo(() => charts?.map(chart => chart.id), [charts]);
+  const chartsIds = charts?.map(chart => chart.id);
 
   const { selectors }: InitialState = useSelector(
     (state: RootState) => state.selectors,
@@ -234,11 +228,13 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           const selectorsToGet = [];
 
           if (factsSelector) {
+            // Доступность фактов зависит от ордера, поэтому тот же пересчёт
+            // повторяется при смене ордера в `useSelectorsLoader`
             const { chartSwaps, groupSwaps, hasMissingFacts } =
-              await getAvailableSwapsData(
-                factsSelector.chartSwaps,
+              await resolveFactSwapsForOrder(
+                factsSelector,
+                charts,
                 selectedOrder?.id,
-                factsSelector.groupSwaps,
               );
 
             if (hasMissingFacts) {
@@ -271,6 +267,12 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
 
             if (el.type_selector === 'groups') {
               dispatch(setGroupsEnabled(el.selected));
+            }
+
+            if (el.type_selector === 'facts_filters') {
+              dispatch(setFactFilterSettings(el.filter_settings || []));
+              dispatch(setFactFilterEnabled(el.selected || false));
+              dispatch(setFactFilterDatasource(el.datasource || undefined));
             }
             if (el.type_selector === selectorType.period) {
               if (el.selected) {
@@ -446,76 +448,6 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       dispatch(setDatasources(datasets));
     }
   }, [addDangerToast, datasets, datasetsApiError, dispatch]);
-
-  const paletteKey = selectedOrder?.colorPalette?.join(',') ?? '';
-  useEffect(() => {
-    if (!selectedOrder || !(readyToRender && Boolean(hasDashboardInfoInitiated))) return;
-    const palette = selectedOrder.colorPalette;
-    if (!palette?.length) {
-      setGlobalColorSchemeOverride(undefined);
-      return;
-    }
-    const paletteHash = palette.join('').replace(/#/g, '');
-    const schemeId = `order-${selectedOrder.id}-${paletteHash}`;
-    const seqSchemeId = `order-seq-${selectedOrder.id}-${paletteHash}`;
-
-    getCategoricalSchemeRegistry().registerValue(
-      schemeId,
-      new CategoricalScheme({ id: schemeId, label: selectedOrder.label, colors: palette }),
-    );
-    getSequentialSchemeRegistry().registerValue(
-      seqSchemeId,
-      new SequentialScheme({
-        id: seqSchemeId,
-        label: selectedOrder.label,
-        colors: [
-          tinycolor(palette[0]).lighten(20).toHexString(),
-          palette[0],
-          tinycolor(palette[0]).darken(20).toHexString(),
-        ],
-      }),
-    );
-
-    setGlobalColorSchemeOverride(schemeId);
-    setGlobalSequentialColorSchemeOverride(seqSchemeId);
-    getSharedLabelColor().updateColorMap(undefined, schemeId);
-    dispatch(setColorScheme(schemeId));
-    dispatch(updateLabelColorsFromPalette(palette, chartsIds ?? []));
-    return () => {
-      setGlobalColorSchemeOverride(undefined);
-      setGlobalSequentialColorSchemeOverride(undefined);
-    };
-  }, [selectedOrder?.id, paletteKey, readyToRender, hasDashboardInfoInitiated, dispatch, chartsIds]);
-
-  const orderStyleKey = `${selectedOrder?.id}-${selectedOrder?.fontFamily}-${selectedOrder?.fontSize}-${selectedOrder?.textColor}`;
-  useEffect(() => {
-    if (!selectedOrder || !(readyToRender && Boolean(hasDashboardInfoInitiated))) return;
-    const { fontFamily, fontSize, textColor } = selectedOrder;
-
-    setDefaultColor(textColor ?? '#262626');
-
-    const styleId = 'order-custom-style';
-    let el = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!el) {
-      el = document.createElement('style');
-      el.id = styleId;
-      document.head.appendChild(el);
-    }
-    const safeFontFamily = fontFamily && FONT_OPTIONS.includes(fontFamily) ? fontFamily : undefined;
-    const fontFamilyCss = safeFontFamily ? `font-family: ${safeFontFamily} !important;` : '';
-    const fontSizeCss = fontSize ? `font-size: ${fontSize}px !important;` : '';
-    el.textContent = fontFamilyCss || fontSizeCss
-      ? `.dashboard-content * { ${fontFamilyCss} ${fontSizeCss} }`
-      : '';
-
-    chartsIds?.forEach(id => dispatch(triggerQuery(true, id)));
-
-    return () => {
-      setDefaultColor('#262626');
-      const styleEl = document.getElementById(styleId);
-      styleEl?.remove();
-    };
-  }, [orderStyleKey, readyToRender, hasDashboardInfoInitiated, dispatch, chartsIds]);
 
   useEffect(() => {
     if (!compainesLoaded) {

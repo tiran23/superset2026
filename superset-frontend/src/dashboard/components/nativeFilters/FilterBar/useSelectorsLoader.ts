@@ -11,13 +11,24 @@ import {
   applyConfig,
   LastNOptionsType,
   ProductGroupOption,
+  restoreFactFilters,
   setProductGroupOptions,
 } from 'src/dashboard/reducers/customizeSlice';
 import {
+  setHasMissingBaseFacts,
   updateAllChartSwaps,
   updateAllGroupSwaps,
 } from 'src/dashboard/features/facts/factsSlice';
+import {
+  FactsSelectorConfig,
+  resolveFactSwapsForOrder,
+} from 'src/dashboard/features/facts/utils';
+import { ChartSwap, GroupSwap } from 'src/dashboard/features/facts/types';
 import { RootState } from 'src/dashboard/types';
+import {
+  shouldLogDashboardOpen,
+  useBusinessEventLogger,
+} from 'src/dashboard/util/businessLogging';
 import { InitialState } from 'src/dashboard/features/selectors/types';
 import { SelectionSetsState } from '../../../reducers/selectionSetsSlice';
 import { selectorName, selectorType } from '../constants';
@@ -25,6 +36,7 @@ import {
   getChartSwapsUpdateData,
   getGroupSwapsUpdateData,
   getSelectorsFromStorage,
+  notifyIfFactFiltersNotApplied,
   handleComparisonPeriodSelector,
   handleMarketAllSelector,
   handleMarketSelector,
@@ -61,12 +73,36 @@ export function useSelectorsLoader() {
   const charts = useSelector(state => state.charts);
   const chartsIds = Object.keys(charts);
 
-  const { hasMissingBaseFacts, chartSwaps, groupSwaps } = useSelector(
+  const { chartSwaps, groupSwaps } = useSelector(
     (state: RootState) => state.facts,
+  );
+
+  // Конфигурация свапов лежит в json_metadata дашборда: по ней пересчитывается
+  // доступность фактов при смене ордера
+  const factsSelectorConfig = useSelector<any, FactsSelectorConfig | undefined>(
+    ({ dashboardInfo }) =>
+      dashboardInfo?.metadata?.selector_configuration?.find(
+        (el: { type_selector: string }) =>
+          el.type_selector === selectorType.facts,
+      ),
+  );
+
+  const factFiltersEnabled = useSelector(
+    (state: RootState) => state.customizeOptions.factFilters.useFilters,
   );
 
   const prevOrderIdRef = useRef(selectedOrder?.id);
   const isMountedRef = useRef(true);
+
+  // «дашборд готов» достигается из нескольких веток ниже, поэтому дедуплицируем
+  const logBusinessEvent = useBusinessEventLogger();
+  const logDashboardOpen = (isDefaultState: boolean) => {
+    // до загрузки ордера ключ ещё поменяется, и open задвоится
+    if (!dashboardId || !isOrderLoaded) return;
+    const key = `${dashboardId}:${selectedOrder?.id ?? ''}`;
+    if (!shouldLogDashboardOpen(key)) return;
+    logBusinessEvent('open', { is_default_state: isDefaultState });
+  };
   useEffect(
     () => () => {
       isMountedRef.current = false;
@@ -268,17 +304,60 @@ export function useSelectorsLoader() {
     }
   };
 
+  const updateFactFiltersFromStorage = (
+    factFilters: NonNullable<
+      StorageSelectorData['customizeOptions']
+    >['factFilters'],
+  ) => {
+    if (factFilters) {
+      const filters = factFilters.filters ?? [];
+      dispatch(
+        restoreFactFilters({
+          filters,
+          // Only applied `filters` are persisted; rebuild `tempFilters` as their
+          // mirror so `filters`/`tempFilters`/`filteredProdTags` stay consistent.
+          filtersDisabled: factFilters.filtersDisabled,
+          filteredProdTags: factFilters.filteredProdTags ?? [],
+        }),
+      );
+      notifyIfFactFiltersNotApplied(
+        factFilters,
+        factFiltersEnabled,
+        theme.colors.error.dark1,
+      );
+    } else {
+      // No saved fact filters — reset to defaults
+      dispatch(
+        restoreFactFilters({
+          filters: [],
+          filtersDisabled: undefined,
+          filteredProdTags: [],
+        }),
+      );
+    }
+  };
+
   const updateChartSwapsFromStorage = (
     localChartSwaps: StorageSelectorData['factsChartSwaps'],
     localGroupSwaps: StorageSelectorData['factsGroupSwaps'],
+    // Пересчитанные под текущий ордер свапы: в стейте их ещё нет, а
+    // восстанавливать сохранённый выбор нужно уже поверх них
+    availableSwaps?: {
+      chartSwaps: ChartSwap[];
+      groupSwaps?: GroupSwap[];
+    },
   ) => {
-    // отключаем обновление фактов из хранилища если есть недостающие базовые факты
-    const updatedChartSwaps = hasMissingBaseFacts
-      ? chartSwaps
-      : getChartSwapsUpdateData(localChartSwaps, chartSwaps);
-    const updatedGroupSwaps = hasMissingBaseFacts
-      ? groupSwaps
-      : getGroupSwapsUpdateData(localGroupSwaps, groupSwaps);
+    // Недоступные на текущем ордере факты отсекаются точечно, внутри
+    // `getChartSwapsUpdateData` / `getGroupSwapsUpdateData`: недостающий базовый
+    // факт у одного значения не должен отменять восстановление целиком
+    const updatedChartSwaps = getChartSwapsUpdateData(
+      localChartSwaps,
+      availableSwaps?.chartSwaps ?? chartSwaps,
+    );
+    const updatedGroupSwaps = getGroupSwapsUpdateData(
+      localGroupSwaps,
+      availableSwaps?.groupSwaps ?? groupSwaps,
+    );
     dispatch(updateAllGroupSwaps({ groupSwaps: updatedGroupSwaps }));
     dispatch(updateAllChartSwaps({ swaps: updatedChartSwaps }));
   };
@@ -303,7 +382,7 @@ export function useSelectorsLoader() {
 
   const loadAndSetSelectors = async (
     selectorsToFetch: any[],
-    _force = false,
+    orderChanged = false,
   ) => {
     try {
       const [res, storedSelectors] = await Promise.all([
@@ -315,6 +394,10 @@ export function useSelectorsLoader() {
           selectedCompany?.id ?? -1,
         ),
       ]);
+      // Restore fact filters BEFORE the selectors
+      updateFactFiltersFromStorage(
+        storedSelectors?.customizeOptions?.factFilters,
+      );
       await updateSelectorsFromResponse(
         res.selectors,
         storedSelectors,
@@ -326,10 +409,25 @@ export function useSelectorsLoader() {
       updateProductGroupOptionsFromStorage(
         storedSelectors?.customizeOptions?.productGroupOptions,
       );
+      // Доступность фактов считается для конкретного ордера, поэтому на смену
+      // ордера её нужно пересчитать — и строго до восстановления из хранилища
+      const availableSwaps =
+        orderChanged && factsSelectorConfig
+          ? await resolveFactSwapsForOrder(
+              factsSelectorConfig,
+              Object.values(charts),
+              selectedOrder?.id,
+            )
+          : undefined;
+      if (availableSwaps?.hasMissingFacts) {
+        dispatch(setHasMissingBaseFacts(true));
+      }
       updateChartSwapsFromStorage(
         storedSelectors?.factsChartSwaps,
         storedSelectors?.factsGroupSwaps,
+        availableSwaps,
       );
+      logDashboardOpen(!storedSelectors);
       chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
     } catch (error) {
       selectorsError();
@@ -355,6 +453,7 @@ export function useSelectorsLoader() {
       dispatch(setRequiresChartUpdate(false));
     }
     if (selectorsInfoLoaded && initialSelectorsToGet?.length === 0) {
+      logDashboardOpen(true);
       chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

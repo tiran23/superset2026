@@ -25,6 +25,7 @@ import { Menu } from 'src/components/Menu';
 import { URL_PARAMS } from 'src/constants';
 import ShareMenuItems from 'src/dashboard/components/menu/ShareMenuItems';
 import DownloadMenuItems from 'src/dashboard/components/menu/DownloadMenuItems';
+import RunAiAnalysis from 'src/dashboard/components/menu/RunAiAnalysis';
 import CssEditor from 'src/dashboard/components/CssEditor';
 import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal';
 import SaveModal from 'src/dashboard/components/SaveModal';
@@ -88,6 +89,7 @@ const MENU_KEYS = {
   EDIT_PROPERTIES: 'edit-properties',
   EDIT_CSS: 'edit-css',
   DOWNLOAD_DASHBOARD: 'download-dashboard',
+  RUN_AI_ANALYSIS: 'run-ai-analysis',
   TOGGLE_FULLSCREEN: 'toggle-fullscreen',
   MANAGE_EMBEDDED: 'manage-embedded',
   MANAGE_EMAIL_REPORT: 'manage-email-report',
@@ -100,6 +102,11 @@ const mapStateToProps = state => ({
     findPermission('can_download_as_pdf', 'Dashboard', state.user?.roles) ||
     findPermission('can_download_as_image', 'Dashboard', state.user?.roles) ||
     findPermission('can_download_as_excel', 'Dashboard', state.user?.roles),
+  canRunAiAnalysis: findPermission(
+    'can_ai_analysis',
+    'Dashboard',
+    state.user?.roles,
+  ),
 });
 
 export class HeaderActionsDropdown extends PureComponent {
@@ -300,6 +307,13 @@ export class HeaderActionsDropdown extends PureComponent {
             />
           </Menu.SubMenu>
         )}
+        {this.props.canRunAiAnalysis && (
+          <RunAiAnalysis
+            key={MENU_KEYS.RUN_AI_ANALYSIS}
+            text={t('Run AI analysis')}
+            logEvent={this.props.logEvent}
+          />
+        )}
         {userCanShare && (
           <Menu.SubMenu
             key={MENU_KEYS.SHARE_DASHBOARD}
@@ -365,7 +379,7 @@ export class HeaderActionsDropdown extends PureComponent {
           </Menu.Item>
         )}
 
-        <Menu.Item key={MENU_KEYS.AUTOREFRESH_MODAL}>
+        {/* <Menu.Item key={MENU_KEYS.AUTOREFRESH_MODAL}>
           <RefreshIntervalModal
             addSuccessToast={this.props.addSuccessToast}
             refreshFrequency={refreshFrequency}
@@ -376,7 +390,7 @@ export class HeaderActionsDropdown extends PureComponent {
             refreshIntervalOptions={refreshIntervalOptions}
             triggerNode={<span>{t('Set auto-refresh interval')}</span>}
           />
-        </Menu.Item>
+        </Menu.Item> */}
       </Menu>
     );
   }

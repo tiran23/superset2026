@@ -21,7 +21,7 @@ import {
   sections,
 } from '@superset-ui/chart-controls';
 import { t } from '@superset-ui/core';
-import { LegendOrientation, LegendType } from '../types';
+import { LegendMode, LegendOrientation, LegendType } from '../types';
 import {
   OrientationType,
   EchartsTimeseriesSeriesType,
@@ -40,7 +40,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   legendMargin: null,
   legendOrientation: LegendOrientation.Top,
   legendType: LegendType.Scroll,
-  showLegend: true,
+  showLegend: LegendMode.Shown,
   // ...DEFAULT_TITLE_FORM_DATA, // TODO: figure out why these break things for stories (e.g. Bubble Chart)
   // here are the contents of DEFAULT_TITLE_FORM_DATA:
   xAxisTitle: '',
@@ -75,8 +75,9 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   tooltipTimeFormat: 'smart_date',
   truncateXAxis: false,
   truncateYAxis: false,
-  dynamicYAxisMin: false,
   yAxisBounds: [null, null],
+  dynamicYAxisMin: false,
+  dynamicYAxisMax: false,
   zoomable: false,
   richTooltip: true,
   xAxisForceCategorical: false,

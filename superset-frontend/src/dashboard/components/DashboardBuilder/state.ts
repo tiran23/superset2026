@@ -35,27 +35,45 @@ export const useNativeFilters = () => {
   const defaultDashboardTab = useSelector<RootState>(
     ({ selectors }) => selectors.defaultDashboardTab,
   );
+  const hasActiveSelectors = useSelector((state: RootState) =>
+    Object.values(state.selectors.selectors).some(
+      selector => selector.isActive,
+    ),
+  );
+  // Users without CRUD Dashboard permission cannot open the standard
+  // filters panel when the dashboard has at least one selector.
+  const hideStandardFiltersBar = !canEdit && hasActiveSelectors;
 
   const filters = useFilters();
   const filterValues = Object.values(filters);
   const expandFilters = getUrlParam(URL_PARAMS.expandFilters);
 
   const [dashboardSelectorsOpen, setDashboardSelectorsOpen] = useState(
-    defaultDashboardTab === 'selectors',
+    defaultDashboardTab === 'selectors' || hideStandardFiltersBar,
   );
   const [dashboardCustomizerOpen, setDashboardCustomizerOpen] = useState(false);
   const [dashboardSelectorsSetOpen, setDashboardSelectorsSetOpen] =
     useState(false);
   const [dashboardFiltersOpen, setDashboardFiltersOpen] = useState(
-    defaultDashboardTab === 'filters' ||
-      ((expandFilters && !dashboardSelectorsOpen) ?? !!filterValues.length),
+    !hideStandardFiltersBar &&
+      (defaultDashboardTab === 'filters' ||
+        ((expandFilters && !dashboardSelectorsOpen) ?? !!filterValues.length)),
   );
+  const [factFiltersOpen, setFactFiltersOpen] = useState(false);
 
   useEffect(() => {
+    if (hideStandardFiltersBar) {
+      setDashboardFiltersOpen(false);
+      if (defaultDashboardTab === 'filters') {
+        setDashboardSelectorsOpen(true);
+      }
+      return;
+    }
     if (defaultDashboardTab === 'filters') {
       setDashboardSelectorsOpen(false);
       setDashboardCustomizerOpen(false);
       setDashboardSelectorsSetOpen(false);
+      setFactFiltersOpen(false);
       setDashboardFiltersOpen(true);
     }
     if (defaultDashboardTab === 'selectors') {
@@ -63,8 +81,9 @@ export const useNativeFilters = () => {
       setDashboardCustomizerOpen(false);
       setDashboardSelectorsSetOpen(false);
       setDashboardFiltersOpen(false);
+      setFactFiltersOpen(false);
     }
-  }, [defaultDashboardTab]);
+  }, [defaultDashboardTab, hideStandardFiltersBar]);
 
   const nativeFiltersEnabled =
     canEdit || (!canEdit && filterValues.length !== 0);
@@ -84,9 +103,13 @@ export const useNativeFilters = () => {
 
   const toggleDashboardFiltersOpen = useCallback(
     (visible?: boolean) => {
+      if (hideStandardFiltersBar) {
+        setDashboardFiltersOpen(false);
+        return;
+      }
       setDashboardFiltersOpen(visible ?? !dashboardFiltersOpen);
     },
-    [dashboardFiltersOpen],
+    [dashboardFiltersOpen, hideStandardFiltersBar],
   );
 
   const toggleDashboardSelectorsOpen = useCallback(
@@ -108,9 +131,16 @@ export const useNativeFilters = () => {
     [dashboardSelectorsSetOpen],
   );
 
+  const toggleFactFiltersOpen = useCallback(
+    (visible?: boolean) => {
+      setFactFiltersOpen(visible ?? !factFiltersOpen);
+    },
+    [factFiltersOpen],
+  );
+
   useEffect(() => {
     // если проставлена опция открытия вкладки с фильтрами по умолчанию
-    if (defaultDashboardTab === 'filters') {
+    if (defaultDashboardTab === 'filters' || hideStandardFiltersBar) {
       return;
     }
 
@@ -124,7 +154,7 @@ export const useNativeFilters = () => {
     } else {
       toggleDashboardFiltersOpen(true);
     }
-  }, [filterValues.length]);
+  }, [filterValues.length, hideStandardFiltersBar]);
 
   useEffect(() => {
     if (showDashboard) {
@@ -139,7 +169,9 @@ export const useNativeFilters = () => {
     dashboardSelectorsOpen,
     dashboardCustomizerOpen,
     dashboardSelectorsSetOpen,
+    factFiltersOpen,
     toggleDashboardFiltersOpen,
+    toggleFactFiltersOpen,
     toggleDashboardSelectorsOpen,
     toggleDashboardCustomizerOpen,
     toggleDashboardSelectorsSetOpen,

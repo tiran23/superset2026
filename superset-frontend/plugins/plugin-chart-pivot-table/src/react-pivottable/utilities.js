@@ -703,6 +703,9 @@ class PivotData {
     if (!this.sorted) {
       this.sorted = true;
 
+      // Keep the original top-N (query/insertion order), then sort only that set.
+      this.applyFactRowLimit();
+
       if (this.props.selectedSelectors) {
         const {
           orderDesc = false,
@@ -764,6 +767,14 @@ class PivotData {
           );
       }
     }
+  }
+
+  applyFactRowLimit() {
+    const limit = Number(this.props.factRowLimit);
+    if (!limit || limit <= 0 || this.rowKeys.length <= limit) {
+      return;
+    }
+    this.rowKeys = this.rowKeys.slice(0, limit);
   }
 
   getColKeys() {
@@ -895,6 +906,7 @@ PivotData.defaultProps = {
   sorters: {},
   rowOrder: 'key_a_to_z',
   colOrder: 'key_a_to_z',
+  factRowLimit: null,
 };
 
 PivotData.propTypes = {
@@ -922,6 +934,7 @@ PivotData.propTypes = {
     'value_a_to_z',
     'value_z_to_a',
   ]),
+  factRowLimit: PropTypes.number,
 };
 
 export {

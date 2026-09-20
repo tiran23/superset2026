@@ -1,4 +1,4 @@
-from marshmallow import fields, Schema, EXCLUDE
+from marshmallow import fields, Schema, EXCLUDE, validate
 
 
 class UserSelectorsCreateSchema(Schema):
@@ -51,3 +51,10 @@ class UserSelectorsGetListQuerySchema(Schema):
     dashboard_id = fields.Integer(required=False, allow_none=True, missing=None)
     order_id = fields.Integer(required=False, allow_none=True, missing=None)
     company_id = fields.Integer(required=False, allow_none=True, missing=None)
+
+class UserSelectorsCopyTypeSchema(Schema):
+    """Schema for copy/deep_copy request body"""
+    copy_type = fields.String(required=False, missing="mine", validate=validate.OneOf(["mine", "shared"]))
+
+    class Meta:
+        ordered = True

@@ -29,11 +29,6 @@ import {
 import Echart from '../components/Echart';
 import { BigNumberVizProps } from './types';
 import { EventHandlers } from '../types';
-import {
-  CaretDownOutlined,
-  CaretUpOutlined,
-  MinusOutlined,
-} from '@ant-design/icons';
 
 const defaultNumberFormatter = getNumberFormatter();
 
@@ -133,14 +128,8 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
   }
 
   renderHeader(maxHeight: number) {
-    const {
-      bigNumber,
-      bigNumberColor,
-      figure,
-      headerFormatter,
-      width,
-      colorThresholdFormatters,
-    } = this.props;
+    const { bigNumber, headerFormatter, width, colorThresholdFormatters } =
+      this.props;
     // @ts-ignore
     const text = bigNumber === null ? t('No data') : headerFormatter(bigNumber);
 
@@ -149,7 +138,6 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
       colorThresholdFormatters.length > 0;
 
     let numberColor;
-    let icon: React.ReactNode = null;
     if (hasThresholdColorFormatter) {
       colorThresholdFormatters!.forEach(formatter => {
         const formatterResult = bigNumber
@@ -157,34 +145,6 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
           : false;
         if (formatterResult) {
           numberColor = formatterResult;
-          const { figure } = formatter;
-          if (figure) {
-            switch (figure) {
-              case 'triangle-up':
-                icon = (
-                  <CaretUpOutlined
-                    style={{ color: numberColor, marginRight: 4 }}
-                  />
-                );
-                break;
-              case 'triangle-down':
-                icon = (
-                  <CaretDownOutlined
-                    style={{ color: numberColor, marginRight: 4 }}
-                  />
-                );
-                break;
-              case 'dash':
-                icon = (
-                  <MinusOutlined
-                    style={{ color: numberColor, marginRight: 4 }}
-                  />
-                );
-                break;
-              default:
-                break;
-            }
-          }
         }
       });
     } else {
@@ -219,7 +179,6 @@ class BigNumberVis extends React.PureComponent<BigNumberVizProps> {
         }}
         onContextMenu={onContextMenu}
       >
-        {icon}
         {text}
       </div>
     );
@@ -396,16 +355,9 @@ export default styled(BigNumberVis)`
       position: relative;
       line-height: 1em;
       white-space: nowrap;
-      display: flex;
-      align-items: center;
       span {
         position: absolute;
         bottom: 0;
-      }
-      .anticon {
-        position: static;
-        display: inline-flex;
-        align-items: center;
       }
     }
 

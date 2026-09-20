@@ -197,6 +197,10 @@ export type LayoutItem = {
     chartId: number;
     defaultText?: string;
     height: number;
+    /** `grid` (default) = meta.height × 8px; `percent` = meta.heightPercent of dashboard viewport */
+    heightMode?: 'grid' | 'percent';
+    /** Height as % of dashboard viewport; used when heightMode === 'percent' (view mode only) */
+    heightPercent?: number;
     placeholder?: string;
     sliceName?: string;
     sliceNameOverride?: string;
@@ -235,6 +239,7 @@ export type EmbeddedDashboard = {
 
 export type Slice = {
   slice_id: number;
+  uuid?: string;
   slice_name: string;
   description: string;
   description_markdown: string;

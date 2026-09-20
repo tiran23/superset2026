@@ -104,6 +104,7 @@ export const ProductConfigurationLink: React.FC<FCBProps> = ({
         options: updateData,
         selectedOptions: limitedSelected,
         optionsSource: 'default',
+        hasSelectionWarning: false,
       };
       dispatch(
         updateSelectorByKey({

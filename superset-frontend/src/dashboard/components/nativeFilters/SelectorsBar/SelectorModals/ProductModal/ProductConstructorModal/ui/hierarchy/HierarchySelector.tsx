@@ -17,12 +17,14 @@ interface HierarchySelectorProps {
     value: string | number;
     items: string[];
   }[];
+  disabled?: boolean;
 }
 export const HierarchySelector = ({
   formatTitle,
   value,
   onChange,
   hierarchyItems,
+  disabled = false,
 }: HierarchySelectorProps) => {
   const theme = useTheme();
   const { Option } = AntdSelect;
@@ -34,6 +36,7 @@ export const HierarchySelector = ({
       placeholder="Select hierarchy"
       onChange={onChange}
       optionLabelProp="label"
+      disabled={disabled}
     >
       {hierarchyItems.map(el => (
         <Option

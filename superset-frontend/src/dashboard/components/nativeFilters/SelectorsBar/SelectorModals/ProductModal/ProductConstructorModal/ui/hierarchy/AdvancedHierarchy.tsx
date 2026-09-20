@@ -6,6 +6,7 @@ import { SelectAllCheckbox } from './SelectAllCheckbox';
 import { ClearFiltersButton } from './ClearFiltersButton';
 import { FilterItem } from './FilterItem';
 import { HierarchySelector } from './HierarchySelector';
+import { ShowCustomProductsToggle } from './ShowCustomProductsToggle';
 
 const StyledItemsContainer = styled.div`
   display: flex;
@@ -23,7 +24,7 @@ interface AdvancedHierarchyProps {
   setChosenItems: Dispatch<SetStateAction<string[]>>;
   chosenFilters: Record<string, string[]>;
   setChosenFilters: Dispatch<SetStateAction<Record<string, string[]>>>;
-  isSelectVisible: Record<string, boolean>;
+  openedFilters: Record<string, boolean>;
   hierarchyItems: {
     label: React.ReactNode;
     key: string | number;
@@ -40,8 +41,12 @@ interface AdvancedHierarchyProps {
     checkedCount: number;
   };
   handleFilterClear: () => void;
-  toggleIsSelectVisible: (key: string) => void;
-  getItemFilters: (item: string) => Promise<string[]>;
+  toggleOpenedFilters: (key: string) => void;
+  getItemFilters: (
+    item: string,
+    search?: string,
+    controller?: AbortController,
+  ) => Promise<string[]>;
   isFilterLoading: boolean;
   setIsFilterLoading: Dispatch<SetStateAction<boolean>>;
   setIsTreeLoading: Dispatch<SetStateAction<boolean>>;
@@ -49,6 +54,9 @@ interface AdvancedHierarchyProps {
   setAvailableSoftChars: Dispatch<SetStateAction<Record<string, string[]>>>;
   chosenSoftChars: Record<string, string[]>;
   setChosenSoftChars: Dispatch<SetStateAction<Record<string, string[]>>>;
+  showCustomProducts: boolean;
+  onToggleShowCustomProducts: (show: boolean) => void;
+  showCustomProductsToggle?: boolean;
 }
 
 const AdvancedHierarchy = ({
@@ -60,13 +68,13 @@ const AdvancedHierarchy = ({
   setChosenItems,
   chosenFilters,
   setChosenFilters,
-  isSelectVisible,
+  openedFilters,
   hierarchyItems,
   countInfo,
   handleHierarchyChange,
   handleSelectAllHierarchyChange,
   handleFilterClear,
-  toggleIsSelectVisible,
+  toggleOpenedFilters,
   getItemFilters,
   isFilterLoading,
   setIsFilterLoading,
@@ -75,6 +83,9 @@ const AdvancedHierarchy = ({
   setAvailableSoftChars,
   chosenSoftChars,
   setChosenSoftChars,
+  showCustomProducts,
+  onToggleShowCustomProducts,
+  showCustomProductsToggle = true,
 }: AdvancedHierarchyProps) => {
   const theme = useTheme();
   return (
@@ -105,6 +116,7 @@ const AdvancedHierarchy = ({
           itemsList={itemsList}
           chosenItems={chosenItems}
           onChange={handleSelectAllHierarchyChange}
+          disabled={showCustomProducts}
         />
         <div style={{ color: theme.colors.grayscale.light1 }}>
           {countInfo.checkedCount}/{countInfo.allCount}
@@ -114,6 +126,7 @@ const AdvancedHierarchy = ({
           value={treeId}
           onChange={handleHierarchyChange}
           hierarchyItems={hierarchyItems}
+          disabled={showCustomProducts}
         />
         <ClearFiltersButton
           isActive={
@@ -137,6 +150,7 @@ const AdvancedHierarchy = ({
           <FilterItem
             key={item}
             mode={mode}
+            disabled={showCustomProducts}
             formatTitle={formatTitle}
             item={item}
             index={index}
@@ -152,10 +166,11 @@ const AdvancedHierarchy = ({
                 );
               });
             }}
-            filterVisible={isSelectVisible[item]}
-            toggleFilterVisible={toggleIsSelectVisible}
+            filterVisible={openedFilters[item]}
+            toggleFilterVisible={toggleOpenedFilters}
             filterCount={chosenFilters[item]?.length}
             getFilteredOptions={getItemFilters}
+            apiSearch
             selectedFilters={chosenFilters[item]}
             onFilterChange={(item: string, value: string[]) =>
               setChosenFilters(prev => ({ ...prev, [item]: value }))
@@ -176,8 +191,8 @@ const AdvancedHierarchy = ({
             index={1}
             isActive
             onToggle={() => {}}
-            filterVisible={isSelectVisible[item]}
-            toggleFilterVisible={toggleIsSelectVisible}
+            filterVisible={openedFilters[item]}
+            toggleFilterVisible={toggleOpenedFilters}
             filterCount={chosenSoftChars[item]?.length}
             getFilteredOptions={() => availableSoftChars[item]}
             selectedFilters={chosenSoftChars[item]}
@@ -190,6 +205,12 @@ const AdvancedHierarchy = ({
           />
         ))}
       </StyledItemsContainer>
+      {showCustomProductsToggle && (
+        <ShowCustomProductsToggle
+          active={showCustomProducts}
+          onToggle={onToggleShowCustomProducts}
+        />
+      )}
     </div>
   );
 };

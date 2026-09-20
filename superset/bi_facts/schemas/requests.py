@@ -29,6 +29,9 @@ class BiFactPatchUpdateSchema(Schema):
     aggr_mkt = fields.String(allow_none=True, missing=None)
     calc_rule_sql_parsed = fields.String(allow_none=True, missing=None)
     source_data_column = fields.String(allow_none=True, missing=None)
+    show_estimation_mark = fields.Boolean(missing=False)
+    name_rating = fields.String(allow_none=True, missing=None)
+    display_order_rating = fields.Integer(allow_none=True, missing=None)
 
 class BiFactCreateSchema(Schema):
     """Schema for creating a BI Fact"""
@@ -51,6 +54,9 @@ class BiFactCreateSchema(Schema):
     aggr_prod = fields.String(allow_none=True, missing=None)
     aggr_mkt = fields.String(allow_none=True, missing=None)
     source_data_column = fields.String(allow_none=True, missing=None)
+    show_estimation_mark = fields.Boolean(missing=False)
+    name_rating = fields.String(allow_none=True, missing=None)
+    display_order_rating = fields.Integer(allow_none=True, missing=None)
 
 
 class GetByFilterSchema(Schema):
@@ -61,7 +67,7 @@ class GetByFilterSchema(Schema):
             "ext_code", "sdesc", "ldesc", "sdesc_ru", "ldesc_ru",
             "calc_rule", "calc_rule_ru", "calc_rule_ecode", "calc_rule_sql",
             "fact_type", "definition", "aggr_per", "aggr_prod", "aggr_mkt",
-            "calc_rule_sql_parsed", "id", "source_data_column"
+            "calc_rule_sql_parsed", "id", "source_data_column", "show_estimation_mark"
         ]),
         description="Field to filter by",
         allow_none=True
@@ -87,7 +93,7 @@ class BiFactQuerySchema(Schema):
             "ext_code", "sdesc", "ldesc", "sdesc_ru", "ldesc_ru",
             "calc_rule", "calc_rule_ru", "calc_rule_ecode", "calc_rule_sql",
             "fact_type", "definition", "aggr_per", "aggr_prod", "aggr_mkt",
-            "calc_rule_sql_parsed", "id", "source_data_column"
+            "calc_rule_sql_parsed", "id", "source_data_column", "show_estimation_mark"
         ]),
         description="Field to sort by",
         allow_none=True

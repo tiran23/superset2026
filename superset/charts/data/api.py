@@ -57,7 +57,9 @@ from superset.constants import (
     COMPARISON_PERIOD_TYPES,
     DATASOURCE_TYPE,
     TARGET_DATASOURCE,
-    PRODUCT_SELECTOR_NAME
+    PRODUCT_SELECTOR_NAME,
+    PERIOD_ORDER_TABLE_NAME,
+    PERIOD_ORDER_SELECTOR_COLUMNS,
 )
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.extensions import db
@@ -84,7 +86,7 @@ from superset.superset_typing import FlaskResponse
 from superset.utils.core import apply_max_row_limit, DatasourceType, flatten_and_unique
 from superset.views.base_api import statsd_metrics
 from superset.views.utils import get_datasource
-from superset.korus_plugin.korus_utils import process_client_data_json
+from superset.korus_plugin.excel.dispatcher import parse_client_data
 
 from sqlalchemy import (
     Table, Column, MetaData, String, select, and_, bindparam, inspect, text, column, literal_column
@@ -95,7 +97,7 @@ logger = logging.getLogger(__name__)
 
 
 class ChartDataRestApi(ChartRestApi):
-    include_route_methods = {"get_data", "data", "client_data", "data_from_cache", "check_selectors", "raiting", "generate_sql", "get_product_hierarchies", "raiting_debug", "get_product_tree", "get_product_filters", "get_product_filters_debug"}
+    include_route_methods = {"get_data", "data", "client_data", "data_from_cache", "check_selectors", "generate_sql", "get_product_hierarchies", "get_product_tree", "get_product_filters", "get_product_attributes"}
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @protect()
@@ -380,20 +382,14 @@ class ChartDataRestApi(ChartRestApi):
 
         # проверяем наличие данных
         viz_type = form_data.get("viz_type", "none")
-        processed_data = process_client_data_json(json_list, viz_type, form_data)
-        # функция возвращает словарь в котором с ключом main_data находятся основные данные для выгрузки
-        client_data = processed_data["main_data"]
-        # с ключом viz_type может хранится информация необходимая для реализации доп. логики.
-        extra_data = processed_data.get(viz_type, [])
-        
-        if not client_data:
+        client_data = parse_client_data(viz_type, json_list, form_data)
+
+        if client_data.main.empty:
             return self.response(400, message="Missing 'data' object inside 'json' object")
 
         import pandas as pd
 
-        df = pd.DataFrame(client_data)
-        # с ключом viz_type может хранится информация необходимая для реализации доп. логики.
-        form_data["excelDataframeExtraData"] = pd.DataFrame(extra_data)
+        df = client_data.main
 
         if result_format in ChartDataResultFormat.table_like():
             if not security_manager.can_access("can_csv", "Superset"):
@@ -409,45 +405,35 @@ class ChartDataRestApi(ChartRestApi):
                 return CsvResponse(result, headers=generate_download_headers("csv"))
 
             elif result_format == ChartDataResultFormat.XLSX:
-                from superset.korus_plugin.korus_export_enum import ExcelExportDictKey
-                from superset.korus_plugin.korus_export_excel import df_to_excel as korus_df_to_excel
-                from superset.korus_plugin.korus_export_excel_data_process import (
-                    korus_extract_excel_headers_from_query_object, 
-                    korus_excel_export_get_viz_params, 
-                    korus_excel_export_get_data_df
-                )
-                from superset.common.query_object import QueryObject
+                from superset.korus_plugin.excel.sheet_builder import build_export_sheet
+                from superset.korus_plugin.excel.enums import ExcelExportDictKey
+                from superset.korus_plugin.excel.writer import df_to_excel as korus_df_to_excel
 
-                # собираем параметры
-                query_object = QueryObject(
-                    korus_export_info=korus_export_info, 
-                    rls_restriction=rls_restriction,
-                    selectors=selectors
-                )
                 header_options = config["EXCEL_EXPORT"][ExcelExportDictKey.HEADER]
                 period_datasource = self.get_datasource_by_name(SELECTOR_DATASOURCES["Period"])
 
-                try:
-                    headers, dataframe_sorting = korus_extract_excel_headers_from_query_object(query_object, header_options, period_datasource)
-                except Exception as err:
-                    import traceback
-                    tb = traceback.format_exc()
-                    error_text = f"error message: {err} , traceback: {tb}"
-                    dataframe_sorting = {}
-                    headers = [{
-                                'Name' : "Ошибка:",
-                                'Value' : error_text,
-                                'Sort' : 1
-                    }]
+                sheet = build_export_sheet(
+                    df=df,
+                    form_data=form_data,
+                    extra_data=client_data.extra,
+                    korus_export_info=korus_export_info,
+                    selectors=selectors,
+                    rls_restriction=rls_restriction,
+                    header_options=header_options,
+                    period_datasource=period_datasource,
+                )
 
-                header_df = pd.DataFrame(headers)
-                header_df = header_df.sort_values(by='Sort')
-               
-                form_data["excelDataframeSorting"] = dataframe_sorting
-                engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE]
-                viz_params =  korus_excel_export_get_viz_params(viz_type, form_data)
-                data_df = korus_excel_export_get_data_df(df, viz_type, viz_params)
-                result = korus_df_to_excel(data_df, header_df[['Name', 'Value']], **engine_options)
+                engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE].copy()
+                engine_options["sheet_name"] = sheet.sheet_name
+                engine_options["data_df_index"] = sheet.data_df_index
+
+                result = korus_df_to_excel(
+                    sheet.data_df, sheet.header_df,
+                    title=sheet.title, subtitle=sheet.subtitle,
+                    dashboard_title=sheet.dashboard_title,
+                    column_formats=sheet.column_formats,
+                    **engine_options,
+                )
                 return XlsxResponse(result, headers=generate_download_headers("xlsx"))
             
             else:
@@ -523,6 +509,7 @@ class ChartDataRestApi(ChartRestApi):
 
         market_selectors = None # кэш для селекторов рынков
         product_selectors = None # кэш для селекторов продуктов
+        period_df = None  # кэш для данных period_order
 
         for selector in selectors:
             columns = SELECTOR_COLUMNS.get(selector)
@@ -534,21 +521,30 @@ class ChartDataRestApi(ChartRestApi):
             if isinstance(datasource, Response):
                 return datasource
 
-            denormalize_column = not datasource.normalize_columns
-
             try:
                 if selector == "Period":
+                    # загружаем period_order один раз для Period и Comparison_period
+                    if period_df is None:
+                        period_df = datasource._fetch_from_physical_table(
+                            table_name=PERIOD_ORDER_TABLE_NAME,
+                            column_names=list(PERIOD_ORDER_SELECTOR_COLUMNS),
+                            filters={rls_restriction["column"]: rls_restriction["value"]},
+                        )
                     period_selector = datasource.generate_period_selector(
-                        column_names=[col.upper() for col in columns],
-                        denormalize_columns=denormalize_column,
                         rls_restriction=rls_restriction,
+                        period_df=period_df,
                     )
                     available_values.append(period_selector)
                 elif selector == "Comparison_period":
+                    if period_df is None:
+                        period_df = datasource._fetch_from_physical_table(
+                            table_name=PERIOD_ORDER_TABLE_NAME,
+                            column_names=list(PERIOD_ORDER_SELECTOR_COLUMNS),
+                            filters={rls_restriction["column"]: rls_restriction["value"]},
+                        )
                     comparison_period = datasource.generate_comparison_period_selector(
-                        column_names=[col.upper() for col in columns],
-                        denormalize_columns=denormalize_column,
                         rls_restriction=rls_restriction,
+                        period_df=period_df,
                     )
                     available_values.append(comparison_period)
                 elif selector == "Market" or selector == "100_Market":
@@ -556,8 +552,6 @@ class ChartDataRestApi(ChartRestApi):
                     if SELECTOR_DATASOURCES.get("Market") == SELECTOR_DATASOURCES.get("100_Market"):
                         if market_selectors is None:
                             market_selector, market_100_selector = datasource.generate_market_selector(
-                                column_names=[col.upper() for col in columns],
-                                denormalize_columns=denormalize_column,
                                 rls_restriction=rls_restriction,
                                 requested_selectors=selectors,
                             )
@@ -566,8 +560,6 @@ class ChartDataRestApi(ChartRestApi):
                     # если рынки и 100 рынков используют разные источники данных
                     else:
                         market_selector, market_100_selector = datasource.generate_market_selector(
-                            column_names=[col.upper() for col in columns],
-                            denormalize_columns=denormalize_column,
                             rls_restriction=rls_restriction,
                             requested_selectors=selectors,
                         )
@@ -600,6 +592,75 @@ class ChartDataRestApi(ChartRestApi):
     def get_datasource_id_by_name(ds_name: str):
         ds: SqlaTable = db.session.query(SqlaTable).filter_by(table_name=ds_name).first()
         return ds.id
+
+    @expose("/product_attributes", methods=("POST",))
+    @safe
+    def get_product_attributes(self) -> FlaskResponse:
+        """
+        Возвращает атрибуты продуктов на запрошенных уровнях иерархии.
+        ---
+        post:
+          summary: Get product attributes at hierarchy levels
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    rls_restriction:
+                      type: object
+                    products:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          prod_tag:
+                            type: string
+                          hier_num:
+                            type: integer
+                    levels:
+                      type: array
+                      items:
+                        type: string
+          responses:
+            200:
+              description: Product attributes
+            400:
+              description: Invalid request
+            500:
+              description: Internal server error
+        """
+        try:
+            if not request.is_json:
+                return self.response(400, message="JSON body required")
+
+            body = request.json or {}
+            rls_restriction = body.get("rls_restriction", {})
+            products = body.get("products", [])
+            levels = body.get("levels", [])
+
+            if not levels:
+                return self.response(200, result=[])
+
+            datasource = self.get_datasource_by_name(
+                SELECTOR_DATASOURCES[PRODUCT_SELECTOR_NAME]
+            )
+            if isinstance(datasource, Response):
+                return datasource
+
+            result = datasource.get_product_attributes(
+                products=products,
+                levels=levels,
+                rls_restriction=rls_restriction,
+            )
+            return self.response(200, result=result)
+
+        except ValueError as ex:
+            return self.response(400, message=str(ex))
+        except Exception as ex:
+            logger.error("Error in get_product_attributes: %s", ex, exc_info=True)
+            return self.response(500, message="Internal server error")
 
     @staticmethod
     def get_datasource_by_name(ds_name: str) -> SqlaTable | Response:
@@ -660,8 +721,6 @@ class ChartDataRestApi(ChartRestApi):
 
             if isinstance(datasource, Response):
                 return datasource
-
-            denormalize_column = not datasource.normalize_columns
 
             product_hierarchies = datasource.get_product_hierarchies(
                 rls_restriction=rls_restriction,
@@ -826,12 +885,18 @@ class ChartDataRestApi(ChartRestApi):
             # добавляем маппинг формул фактов и new_json флаг в result
             from superset.connectors.sqla.models import SqlaTable
 
-            # если нет facts_mapping, то берем его из кеша
+            # если нет facts_mapping или estimated_facts, то берем их из кеша
             facts_mapping = []
             if result["queries"] and "facts_mapping" in result["queries"][0]:
                 facts_mapping = result["queries"][0]["facts_mapping"]
             else:
                 facts_mapping = getattr(datasource, '_facts_mapping', [])
+
+            estimated_facts = []
+            if result["queries"] and "estimated_facts" in result["queries"][0]:
+                estimated_facts = result["queries"][0]["estimated_facts"]
+            else:
+                estimated_facts = getattr(datasource, '_estimated_facts', [])
 
             new_json_flag = False
 
@@ -840,6 +905,9 @@ class ChartDataRestApi(ChartRestApi):
               # получаем facts_mapping из класса если нужно
               if not facts_mapping:
                 facts_mapping = SqlaTable._current_facts_mapping.get(datasource.id, [])
+             # получаем estimated_facts из класса если нужно
+              if not estimated_facts:
+                estimated_facts = SqlaTable._current_estimated_facts.get(datasource.id, [])
               # получаем new_json флаг если это JSON dataset
               if datasource.is_json_dataset:
                   new_json_flag = str(datasource.json_structure.get("new_json", False)).lower() == "true"
@@ -853,6 +921,7 @@ class ChartDataRestApi(ChartRestApi):
             # сохраняем списки периодов для передачи в response
             period_list = getattr(datasource, '_period_list', None)
             comparison_period_list = getattr(datasource, '_comparison_period_list', None)
+            comparison_period_prev_list = getattr(datasource, '_comparison_period_prev_list', None)
             
             # добавляем data и columns для virtual table в response
             if virtual_table_data_list is not None and len(virtual_table_data_list) > 0:
@@ -889,15 +958,21 @@ class ChartDataRestApi(ChartRestApi):
                         if comparison_period_list and idx < len(comparison_period_list) and comparison_period_list[idx]:
                             comparison_values = comparison_period_list[idx]
                         
+                        comparison_prev_values = []
+                        if comparison_period_prev_list and idx < len(comparison_period_prev_list) and comparison_period_prev_list[idx]:
+                            comparison_prev_values = comparison_period_prev_list[idx]
+                        
                         query_result["selected_period"] = {
                             "period": period_values,
-                            "comparison_period": comparison_values
+                            "comparison_period": comparison_values,
+                            "comparison_period_prev": comparison_prev_values,
                         }
                     else:
                         # если периодов нет, добавляем пустые списки
                         query_result["selected_period"] = {
                             "period": [],
-                            "comparison_period": []
+                            "comparison_period": [],
+                            "comparison_period_prev": [],
                         }
 
             result = result["queries"]
@@ -919,6 +994,7 @@ class ChartDataRestApi(ChartRestApi):
             response_payload = {
                 "result": result,
                 "facts_mapping": facts_mapping,
+                "estimated_facts": estimated_facts,
                 "new_json": new_json_flag
             }
 
@@ -930,6 +1006,7 @@ class ChartDataRestApi(ChartRestApi):
                     "_virtual_table_colnames",
                     "_period_list",
                     "_comparison_period_list",
+                    "_comparison_period_prev_list",
                     "_period_type_annotation_flags",
                 ):
                     if hasattr(datasource, attr):

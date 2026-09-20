@@ -27,8 +27,14 @@ import { LOG_EVENT_TYPE_TIMING } from '../logger/LogUtils';
 import DebouncedMessageQueue from '../utils/DebouncedMessageQueue';
 
 const LOG_ENDPOINT = '/superset/log/?explode=events';
+// Телеметрию не собираем: /superset/log/ закрыт правом can_log, которого нет
+// у пользовательских ролей. FAB отвечает на отказ редиректом на логин, SSO
+// переавторизует, и в аудит падает лишний user.login. Действия на
+// дашборде идут своей ручкой, см. dashboard/util/businessLogging.
+const COLLECT_TELEMETRY = false;
+
 const sendBeacon = events => {
-  if (events.length <= 0) {
+  if (!COLLECT_TELEMETRY || events.length <= 0) {
     return;
   }
 

@@ -46,7 +46,7 @@ import { EmptyStateBig, EmptyStateProps } from '../EmptyState';
 import { OrdersInfo } from '../../types/Orders';
 import TreeSearch from '../../pages/DashboardList/TreeSearch';
 
-const ListViewStyles = styled.div`
+const ListViewStyles = styled.div<{ stickyHeaderTop?: number }>`
   text-align: center;
 
   .superset-list-view {
@@ -57,6 +57,15 @@ const ListViewStyles = styled.div`
     .header {
       display: flex;
       padding-bottom: ${({ theme }) => theme.gridUnit * 4}px;
+      ${({ theme, stickyHeaderTop }) =>
+        stickyHeaderTop !== undefined
+          ? `
+        position: sticky;
+        top: ${stickyHeaderTop}px;
+        z-index: 99;
+        background-color: ${theme.colors.grayscale.light4};
+      `
+          : ''}
 
       & .controls {
         display: flex;
@@ -302,6 +311,7 @@ export interface ListViewProps<T extends object = any> {
   columnsForWrapText?: string[];
   enableBulkTag?: boolean;
   bulkTagResourceName?: string;
+  showViewModeToggle?: boolean;
   ordersInfo?: OrdersInfo;
   treeSelectedDashboards?: T[];
   onViewModeChange?: (viewMode: string) => void;
@@ -311,6 +321,7 @@ export interface ListViewProps<T extends object = any> {
   outsideDashboards?: any[];
   showAllDashboards?: boolean;
   onShowAllDashboardsChange?: (value: boolean) => void;
+  stickyHeaderTop?: number;
 }
 
 function ListView<T extends object = any>({
@@ -350,6 +361,8 @@ function ListView<T extends object = any>({
   outsideDashboards,
   showAllDashboards = false,
   onShowAllDashboardsChange,
+  showViewModeToggle = false,
+  stickyHeaderTop,
 }: ListViewProps<T>) {
   const {
     getTableProps,
@@ -483,7 +496,7 @@ function ListView<T extends object = any>({
   }, [gotoPage, loading, pageCount, pageIndex]);
 
   return (
-    <ListViewStyles>
+    <ListViewStyles stickyHeaderTop={stickyHeaderTop}>
       {allowBulkTagActions && (
         <BulkTagModal
           show={showBulkTagModal}
@@ -497,8 +510,12 @@ function ListView<T extends object = any>({
       )}
       <div data-test={className} className={`superset-list-view ${className}`}>
         <div className="header">
-          {cardViewEnabled && (
-            <ViewModeToggle mode={viewMode} setMode={setViewMode} showTreeView={!!renderTree} />
+          {cardViewEnabled && showViewModeToggle && (
+            <ViewModeToggle
+              mode={viewMode}
+              setMode={setViewMode}
+              showTreeView={!!renderTree}
+            />
           )}
           <div className="controls">
             {filterable && (

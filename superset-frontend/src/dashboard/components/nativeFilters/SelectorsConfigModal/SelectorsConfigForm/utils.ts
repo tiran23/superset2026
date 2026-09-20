@@ -125,10 +125,13 @@ const calcMktPer = (
   dropNulls: boolean,
   marketsCountAdd = 1,
   periodsCountAdd = 52,
+  hasComparisonPeriodPrev = false,
 ) => {
   let marketsCount = 0;
   let periodsCount = 0;
-
+  if (hasComparisonPeriodPrev) {
+    periodsCount += 1;
+  }
   let keysCount = 1;
 
   if (selectorsToGet.includes('marketAll')) {
@@ -312,6 +315,8 @@ export const calculateRecomendataion = (
 
       const isGroupedByPeriod = chartData.form_data?.group_by_period;
       const shouldDropNulls = chartData.form_data?.drop_nulls;
+      const hasComparisonPeriodPrev =
+        chartData.form_data?.use_comparison_period_prev;
 
       // Оцениваем количество строк без учета product:
       // market/per selectors + режим группировки + drop_nulls.
@@ -321,6 +326,7 @@ export const calculateRecomendataion = (
         shouldDropNulls,
         marketsCount,
         periodsCount,
+        hasComparisonPeriodPrev,
       );
 
       // для 6.3 дашборда с группировками

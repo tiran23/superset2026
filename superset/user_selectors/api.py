@@ -19,7 +19,8 @@ from superset.user_selectors.schemas import (
     UserSelectorsShareIntSchema,
     UserSelectorsShareResponseSchema,
     UserSelectorsGetListResponseSchema,
-    UserSelectorsGetListResponseWithCanCreateSchema
+    UserSelectorsGetListResponseWithCanCreateSchema,
+    UserSelectorsCopyTypeSchema,
 )
 from superset.korus_plugin.exceptions import NotFoundError, ForbiddenError
 from superset.user_selectors.constants import ShareType
@@ -44,7 +45,8 @@ class UserSelectorsRestApi(BaseSupersetApi, UserSelectorsHelpers):
         UserSelectorsShareIntSchema,
         UserSelectorsShareResponseSchema,
         UserSelectorsGetListResponseSchema,
-        UserSelectorsGetListResponseWithCanCreateSchema
+        UserSelectorsGetListResponseWithCanCreateSchema,
+        UserSelectorsCopyTypeSchema,
     )
 
     def __init__(self, *args, **kwargs):
@@ -60,6 +62,7 @@ class UserSelectorsRestApi(BaseSupersetApi, UserSelectorsHelpers):
         self.share_int_schema = UserSelectorsShareIntSchema()
         self.share_response_schema = UserSelectorsShareResponseSchema()
         self.get_list_response_with_can_create_schema = UserSelectorsGetListResponseWithCanCreateSchema()
+        self.copy_type_schema = UserSelectorsCopyTypeSchema()
 
     @expose("/", methods=("POST",))
     @protect()
@@ -358,6 +361,160 @@ class UserSelectorsRestApi(BaseSupersetApi, UserSelectorsHelpers):
         except Exception as e:
             logger.error("Error updating user selector: %s", str(e), exc_info=True)
             return self.response(500, message="Error updating user selector")
+    
+    @expose("/<int:id>/copy", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.copy",
+        log_to_statsd=True,
+    )
+    def copy(self, id: int) -> Response:
+        """Copy a user selector
+        ---
+        post:
+          summary: Copy a user selector
+          security:
+            - jwt: []
+          parameters:
+            - in: path
+              name: id
+              required: true
+              schema:
+                type: integer
+              description: ID of the user selector to copy
+          requestBody:
+            description: Copy type
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/UserSelectorsCopyTypeSchema'
+                example:
+                  copy_type: "mine"
+          responses:
+            201:
+              description: Success
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/UserSelectorsResponseSchema'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              $ref: '#/components/responses/409'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        logger.debug("Copying user selector with id: %s", id)
+
+        try:
+            data = self.copy_type_schema.load(request.json or {})
+            result = self.copy_user_selector(id, g.user.id, data["copy_type"])
+            return self.response(201, result=self.response_schema.dump(result))
+
+        except ForbiddenError as e:
+            logger.error("Error copying user selector: %s", str(e))
+            return self.response(403, message=str(e))
+
+        except NotFoundError as e:
+            logger.error("Error copying user selector: %s", str(e))
+            return self.response(404, message=str(e))
+
+        except ValueError as e:
+            logger.error("Error copying user selector: %s", str(e))
+            return self.response(409, message=str(e))
+
+        except ValidationError as e:
+            logger.error("Validation error in copy: %s", e.normalized_messages())
+            return self.response(422, message=e.normalized_messages())
+        
+        except Exception as e:
+            logger.error("Error copying user selector: %s", str(e), exc_info=True)
+            return self.response(500, message="Error copying user selector")
+    
+    @expose("/<int:id>/deep_copy", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @requires_json
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.deep_copy",
+        log_to_statsd=True,
+    )
+    def deep_copy(self, id: int) -> Response:
+        """Deep copy a user selector
+        ---
+        post:
+          summary: Deep copy a user selector
+          security:
+            - jwt: []
+          parameters:
+            - in: path
+              name: id
+              required: true
+              schema:
+                type: integer
+              description: ID of the user selector to deep copy
+          requestBody:
+            description: Copy type
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/UserSelectorsCopyTypeSchema'
+                example:
+                  copy_type: "mine"
+          responses:
+            201:
+              description: Success
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/UserSelectorsResponseSchema'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              $ref: '#/components/responses/409'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        logger.debug("Deep copying user selector with id: %s", id)
+
+        try:
+            data = self.copy_type_schema.load(request.json or {})
+            result = self.deep_copy_user_selector(id, g.user.id, data["copy_type"])
+            return self.response(201, result=self.response_schema.dump(result))
+
+        except ForbiddenError as e:
+            logger.error("Error deep copying user selector: %s", str(e))
+            return self.response(403, message=str(e))
+
+        except NotFoundError as e:
+            logger.error("Error deep copying user selector: %s", str(e))
+            return self.response(404, message=str(e))
+
+        except ValueError as e:
+            logger.error("Error deep copying user selector: %s", str(e))
+            return self.response(409, message=str(e))
+
+        except ValidationError as e:
+            logger.error("Validation error in deep_copy: %s", e.normalized_messages())
+            return self.response(422, message=e.normalized_messages())
+        
+        except Exception as e:
+            logger.error("Error deep copying user selector: %s", str(e), exc_info=True)
+            return self.response(500, message="Error deep copying user selector")
     
     @expose("/", methods=("DELETE",))
     @protect()

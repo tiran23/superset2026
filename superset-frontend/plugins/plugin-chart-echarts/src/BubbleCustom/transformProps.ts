@@ -29,8 +29,16 @@ import {
   applyCustomSettings,
 } from '@superset-ui/core';
 import { isEmpty } from 'lodash';
-import { EchartsBubbleChartProps, EchartsBubbleFormData } from './types';
-import { DEFAULT_FORM_DATA, MINIMUM_BUBBLE_SIZE } from './constants';
+import {
+  EchartsBubbleChartProps,
+  EchartsBubbleFormData,
+  ExternalCode,
+} from './types';
+import {
+  DEFAULT_FORM_DATA,
+  MINIMUM_BUBBLE_SIZE,
+  XY_AXIS_SERIES_NAME,
+} from './constants';
 import { defaultGrid } from '../defaults';
 import { getMinAndMaxFromBounds } from '../utils/series';
 import { Refs } from '../types';
@@ -39,6 +47,7 @@ import { getDefaultTooltip } from '../utils/tooltip';
 import { getPadding } from '../Timeseries/transformers';
 import { convertInteger } from '../utils/convertInteger';
 import { NULL_STRING } from '../constants';
+import { resolveAxisTitleFromFactDict } from './utils';
 
 function normalizeSymbolSize(
   nodes: ScatterSeriesOption[],
@@ -129,6 +138,8 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     series: bubbleSeries,
     xAxisLabel: bubbleXAxisTitle,
     yAxisLabel: bubbleYAxisTitle,
+    useFactDictXAxis,
+    useFactDictYAxis,
     xAxisBounds,
     xAxisFormat,
     yAxisFormat,
@@ -150,6 +161,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     axisPadding,
     dottedXAxis,
     dottedYAxis,
+    showXyAxis,
     showSwotHeaders,
     header1,
     header2,
@@ -175,6 +187,17 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
   const yAxisLabel: string = getMetricLabel(y);
   const sizeLabel: string = getMetricLabel(size);
 
+  const externalCodes: ExternalCode[] =
+    (formData.customizeOptions?.externalCodes as ExternalCode[]) || [];
+
+  const resolvedXAxisTitle = useFactDictXAxis
+    ? resolveAxisTitleFromFactDict(x, externalCodes, bubbleXAxisTitle)
+    : bubbleXAxisTitle;
+
+  const resolvedYAxisTitle = useFactDictYAxis
+    ? resolveAxisTitleFromFactDict(y, externalCodes, bubbleYAxisTitle)
+    : bubbleYAxisTitle;
+
   const dottedXAxisLegend = dottedXAxis ? getMetricLabel(dottedXAxis) : null;
   const dottedYAxisLegend = dottedYAxis ? getMetricLabel(dottedYAxis) : null;
 
@@ -199,6 +222,48 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
       : '';
 
   const refs: Refs = {};
+
+  const xValuesForXy = data
+    .map(d => +(d as any)[xAxisLabel])
+    .filter(v => !isNaN(v));
+  const yValuesForXy = data
+    .map(d => +(d as any)[yAxisLabel])
+    .filter(v => !isNaN(v));
+  const dataMinX = Math.min(...xValuesForXy);
+  const dataMaxX = Math.max(...xValuesForXy);
+  const dataMinY = Math.min(...yValuesForXy);
+  const dataMaxY = Math.max(...yValuesForXy);
+
+  const minXForXy = isNaN(+safeDottedXAxisValue)
+    ? dataMinX
+    : Math.min(+safeDottedXAxisValue, dataMinX);
+  const maxXForXy = isNaN(+safeDottedXAxisValue)
+    ? dataMaxX
+    : Math.max(+safeDottedXAxisValue, dataMaxX);
+  const minYForXy = isNaN(+safeDottedYAxisValue)
+    ? dataMinY
+    : Math.min(+safeDottedYAxisValue, dataMinY);
+  const maxYForXy = isNaN(+safeDottedYAxisValue)
+    ? dataMaxY
+    : Math.max(+safeDottedYAxisValue, dataMaxY);
+
+  const absXDiffForXy = Math.abs(maxXForXy - minXForXy);
+  const absYDiffForXy = Math.abs(maxYForXy - minYForXy);
+  const paddingXForXy = absXDiffForXy * ((Number(axisPadding) * 2) / 100);
+  const paddingYForXy = absYDiffForXy * (Number(axisPadding) / 100);
+
+  const xAxisLoForXy = minXForXy - paddingXForXy;
+  const xAxisHiForXy = maxXForXy + paddingXForXy;
+  const yAxisLoForXy = minYForXy - paddingYForXy;
+  const yAxisHiForXy = maxYForXy + paddingYForXy;
+
+  const xyLineLo = Math.min(xAxisLoForXy, yAxisLoForXy);
+  const xyLineHi = Math.max(xAxisHiForXy, yAxisHiForXy);
+  const isXyLineVisible =
+    !!showXyAxis &&
+    isFinite(xyLineLo) &&
+    isFinite(xyLineHi) &&
+    xyLineHi > xyLineLo;
 
   const bubbleSeriesLabel =
     typeof bubbleSeries === 'object' ? bubbleSeries.label : bubbleSeries;
@@ -399,6 +464,27 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     ...series.map(s => s.data?.map(d => d[1])).flat(),
   );
 
+  if (isXyLineVisible) {
+    series.push({
+      name: XY_AXIS_SERIES_NAME,
+      type: 'line',
+      silent: true,
+      showSymbol: false,
+      animation: false,
+      smooth: false,
+      z: 0,
+      lineStyle: {
+        type: 'dashed',
+        color: 'gray',
+        width: 1,
+      },
+      data: [
+        [xyLineLo, xyLineLo],
+        [xyLineHi, xyLineHi],
+      ] as any,
+    } as any);
+  }
+
   const minXaxisValue = isNaN(+safeDottedXAxisValue)
     ? minSeriesXaxisValue
     : +safeDottedXAxisValue < minSeriesXaxisValue
@@ -472,7 +558,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
       },
       nameRotate: xAxisLabelRotation,
       scale: true,
-      name: bubbleXAxisTitle,
+      name: resolvedXAxisTitle,
       nameLocation: 'middle',
       nameTextStyle: {
         fontWight: 'bolder',
@@ -493,7 +579,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
       },
       nameRotate: yAxisLabelRotation,
       scale: truncateYAxis,
-      name: bubbleYAxisTitle,
+      name: resolvedYAxisTitle,
       nameLocation: 'middle',
       nameTextStyle: {
         fontWight: 'bolder',
@@ -553,6 +639,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
       size: sizeLabel,
       yAxisValue: dottedYAxisLegend,
       xAxisValue: dottedXAxisLegend,
+      xyAxis: !!showXyAxis,
     },
     headersData: {
       showDataZoomX,

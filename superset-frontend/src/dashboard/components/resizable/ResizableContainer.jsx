@@ -248,6 +248,10 @@ class ResizableContainer extends React.PureComponent {
       editMode,
     } = this.props;
 
+    // Use explicit 'auto' (not undefined) when height is content-sized so
+    // re-resizable keeps applying height:auto from props. Otherwise, after a
+    // prior fixed height (e.g. %-mode → px-mode), state stays stuck in px and
+    // content overflows the old box without growing the layout.
     const size = {
       width: adjustableWidth
         ? (widthStep + gutterWidth) * widthMultiple - gutterWidth
@@ -258,7 +262,7 @@ class ResizableContainer extends React.PureComponent {
         ? heightStep * heightMultiple
         : (staticHeightMultiple && staticHeightMultiple * heightStep) ||
           staticHeight ||
-          undefined,
+          'auto',
     };
 
     let enableConfig = resizableConfig.notAdjustable;

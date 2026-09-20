@@ -2,11 +2,12 @@ import logging
 from typing import Optional, Union
 
 from sqlalchemy.orm import Session
-from sqlalchemy import Column, func, case, and_, select
+from sqlalchemy import Column, func, case, select, Boolean
 
 from superset.constants import FACT_TYPE_MAPPING
 from superset.extensions import db
 from superset.korus_plugin.custom_models import BiFactList
+from superset.bi_facts.exceptions import InvalidFilterValueError
 
 import re
 
@@ -100,6 +101,27 @@ class BiFactRepository:
             BiFactList.ext_code,
             BiFactList.fact_type,
             BiFactList.calc_rule_sql_parsed,
+        ).filter(
+            BiFactList.ext_code.in_(ext_codes)
+        ).all()
+    
+    def get_facts_estimation_data_by_ext_codes(self, ext_codes: list[str]) -> list[tuple[str, str, str]]:
+        """
+        Get facts data for estimation rool.
+
+        Args:
+            ext_codes: List of external codes to find
+
+        Returns:
+            List of BI Facts
+        """
+        if not ext_codes:
+            return []
+
+        return self.session.query(
+            BiFactList.ext_code,
+            BiFactList.calc_rule_sql_parsed,
+            BiFactList.show_estimation_mark,
         ).filter(
             BiFactList.ext_code.in_(ext_codes)
         ).all()
@@ -226,6 +248,21 @@ class BiFactRepository:
                 continue
                 
             column: Column = getattr(BiFactList, key)
+
+            # спец. sql условие для колонок Bool вида
+            TRUE_VALUES = {"true", "1"}
+            FALSE_VALUES = {"false", "0"}
+
+            if isinstance(column.type, Boolean):
+                normalized = (value or "").strip().lower()
+                if normalized in TRUE_VALUES:
+                    bool_value = True
+                elif normalized in FALSE_VALUES:
+                    bool_value = False
+                else:
+                    raise InvalidFilterValueError(value=value, key=key)
+                query = query.filter(column == bool_value)
+                continue
             
             if is_exact_match:
                 query = query.filter(column == value)
@@ -305,21 +342,6 @@ class BiFactRepository:
             self.session.rollback()
             raise e
         
-    def get_base_facts_with_aggregation(self) -> list[BiFactList]:
-        """
-        Get base facts with aggregation
-
-        Returns:
-            List of base facts with aggregation
-        """
-        result = self.session.query(BiFactList.ext_code).filter(
-            BiFactList.fact_type == FACT_TYPE_MAPPING["BASIC"],
-            and_(BiFactList.aggr_per.isnot(None), BiFactList.aggr_per != ''),
-            and_(BiFactList.aggr_mkt.isnot(None), BiFactList.aggr_mkt != ''),
-            and_(BiFactList.aggr_prod.isnot(None), BiFactList.aggr_prod != '')
-        ).all()
-        return result
-
     def exists_by_field(self, field_name: str, value: str) -> bool:
         """Check if a BI Fact with the given field value already exists."""
         return (
@@ -349,7 +371,7 @@ class BiFactRepository:
             f.calc_rule_sql
             for f in all_facts
             if f.fact_type == FACT_TYPE_MAPPING["BASIC"]
-            and f.ext_code in ext_code_set
+            and (f.source_data_column or f.ext_code) in ext_code_set
             and f.calc_rule_sql
         }
         # SQL-колонки, не покрытые ни одним фактом из db_facts

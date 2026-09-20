@@ -1,5 +1,5 @@
 import { useSelector } from 'react-redux';
-import { useEffect, useState } from 'react';
+import { Key, useEffect, useMemo, useState } from 'react';
 import { DataNode } from 'antd/lib/tree';
 import { SupersetClient } from '@superset-ui/core';
 import { RootState } from 'src/dashboard/types';
@@ -7,8 +7,8 @@ import { prepareTreeItems } from './utils';
 import { RatingData } from './types';
 import { MARKET_TYPE } from './const';
 import { selectorType } from '../../constants';
-import { formatFulldesc, transformMarkets } from '../../FilterBar/utils';
-import { generateKey } from '../SelectorModals/ProductModal/ProductConstructorModal/utils';
+import { transformMarkets } from '../../FilterBar/utils';
+import { buildBasicProductKey } from '../SelectorModals/ProductModal/ProductConstructorModal/utils';
 
 interface UseRatingReturn {
   ratedProducts: Array<DataNode & { checked: boolean }>;
@@ -21,11 +21,26 @@ interface UseRatingReturn {
     mode: 'basic' | 'advanced',
   ) => void;
   checkProduct: (key?: string) => void;
+  clearRatedProducts: () => void;
   loading: boolean;
   avaliableCount: number;
+  isAdded: (product: { key?: Key }) => boolean;
 }
 
-export const useRating = (chosenItemsLength?: number): UseRatingReturn => {
+export const useRating = (
+  chosenItemsLength?: number,
+  // When building a custom product the constructor quantity limit does not apply
+  unlimited = false,
+  // Ключи продуктов, которые уже лежат в выборке конструктора
+  addedProductKeys: string[] = [],
+): UseRatingReturn => {
+  const addedKeysSet = useMemo(
+    () => new Set(addedProductKeys),
+    [addedProductKeys],
+  );
+  const isAdded = (product: { key?: Key }) =>
+    addedKeysSet.has(String(product.key));
+
   const { dictOptions } = useSelector(
     state => state.selectors?.selectors?.product,
   );
@@ -118,35 +133,44 @@ export const useRating = (chosenItemsLength?: number): UseRatingReturn => {
         selectionItems?.hierarhy?.map((s: any) => s.name)?.indexOf(type) || 0;
 
       if (Array.isArray(data)) {
+        const limit = unlimited ? data.length : avaliableCount;
+        if (unlimited) {
+          setAvaliableCount(data.length);
+        }
+        const items = data.map(d =>
+          mode === 'basic'
+            ? {
+                key: buildBasicProductKey(
+                  selectionItems.hierarhy_id,
+                  d.containedProducts,
+                ),
+                title: d.containedProducts?.map(el => el.name).join(' '),
+                fullTitle: d.containedProducts?.map(el => el.name).join(' '),
+                productMode: 'basic',
+                hierarchyId: selectionItems.hierarhy_id,
+                type,
+                level:
+                  d.containedProducts[d.containedProducts?.length - 1]?.level,
+                containedProducts: d.containedProducts,
+              }
+            : {
+                key: d.prod_tag,
+                title: d.prod_name,
+                productMode: 'advanced',
+                hierarchyId: selectionItems.hierarhy_id,
+                type,
+                level: typeIndex + 1,
+                fullTitle: d.prod_name,
+              },
+        );
+        // Галки получают первые N продуктов, которых ещё нет в выборке
+        let slotsTaken = 0;
         setRatedProducts(
-          data.map((d, i) =>
-            mode === 'basic'
-              ? {
-                  // key: `${i}${d.name}`,
-                  key: generateKey(
-                    d.containedProducts?.map(el => el.name).join(' '),
-                  ),
-                  title: d.containedProducts?.map(el => el.name).join(' '),
-                  fullTitle: d.containedProducts?.map(el => el.name).join(' '),
-                  productMode: 'basic',
-                  hierarchyId: selectionItems.hierarhy_id,
-                  type,
-                  checked: i < avaliableCount,
-                  level:
-                    d.containedProducts[d.containedProducts?.length - 1]?.level,
-                  containedProducts: d.containedProducts,
-                }
-              : {
-                  key: d.prod_tag,
-                  title: d.prod_name,
-                  productMode: 'advanced',
-                  hierarchyId: selectionItems.hierarhy_id,
-                  type,
-                  level: typeIndex + 1,
-                  fullTitle: d.prod_name,
-                  checked: i < avaliableCount,
-                },
-          ),
+          items.map(item => {
+            const checked = !isAdded(item) && slotsTaken < limit;
+            if (checked) slotsTaken += 1;
+            return { ...item, checked };
+          }),
         );
       }
 
@@ -167,11 +191,15 @@ export const useRating = (chosenItemsLength?: number): UseRatingReturn => {
     }
   };
 
+  // Уже добавленные в выборку продукты не переключаются и не занимают лимит
   const checkProduct = (key?: string) => {
     if (key) {
       return setRatedProducts(prev => {
+        const target = prev.find(el => el.key === key);
+        if (!target || isAdded(target)) return prev;
+
         const noItemsLeft =
-          prev.filter(e => e.checked).length >= avaliableCount;
+          prev.filter(e => e.checked && !isAdded(e)).length >= avaliableCount;
 
         return prev.map(el =>
           el.key === key
@@ -181,21 +209,21 @@ export const useRating = (chosenItemsLength?: number): UseRatingReturn => {
       });
     }
     return setRatedProducts(prev => {
-      const allSelected = prev.length === prev.filter(p => p.checked).length;
+      const available = prev.filter(e => !isAdded(e));
+      const allSelected =
+        available.length > 0 && available.every(e => e.checked);
 
-      const noItemsLeft = prev.filter(e => e.checked).length >= avaliableCount;
-
-      return prev.map((e, i) => ({
-        ...e,
-        checked: allSelected
-          ? false
-          : i < avaliableCount
-            ? !noItemsLeft
-            : false,
-      }));
+      let slotsTaken = 0;
+      return prev.map(e => {
+        if (isAdded(e)) return { ...e, checked: false };
+        const checked = !allSelected && slotsTaken < avaliableCount;
+        if (checked) slotsTaken += 1;
+        return { ...e, checked };
+      });
     });
   };
 
+  // Reload market/period options whenever the selected order changes
   useEffect(() => {
     if (tempMarketDictOptions?.length && tempPeriodDictOptions?.length) {
       setMarketDictOptions(tempMarketDictOptions);
@@ -224,19 +252,25 @@ export const useRating = (chosenItemsLength?: number): UseRatingReturn => {
         });
       });
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedOrder?.value, tempMarketDictOptions, tempPeriodDictOptions]);
 
   useEffect(() => {
+    if (unlimited) return;
     setAvaliableCount((constructorQuantity || 0) - (chosenItemsLength || 0));
-  }, [constructorQuantity, options, chosenItemsLength]);
+  }, [constructorQuantity, options, chosenItemsLength, unlimited]);
+
+  const clearRatedProducts = () => setRatedProducts([]);
 
   return {
     ratedProducts,
     loadAndSetProducts,
     checkProduct,
+    clearRatedProducts,
     loading,
     avaliableCount,
     periodDictOptions,
     marketDictOptions,
+    isAdded,
   };
 };

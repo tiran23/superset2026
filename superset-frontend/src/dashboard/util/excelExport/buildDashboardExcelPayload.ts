@@ -1,14 +1,24 @@
-import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
+import {
+  isFeatureEnabled,
+  FeatureFlag,
+  getStarredFactLabels,
+} from '@superset-ui/core';
 import { DASHBOARD_GRID_ID, DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
 import { CHART_TYPE } from 'src/dashboard/util/componentTypes';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { factsDataApplier } from 'src/components/Chart/factsUtils';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
+import { applyNullDataToResponses } from './applyNullData';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
 import {
   factsApplier,
   externalCodesApplier,
-} from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector/utils';
+} from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
+import {
+  buildHeaderText,
+  buildSubheaderRows,
+  getMetricNames,
+} from 'src/dashboard/util/chartHeader';
 import extractSelectorValues from './extractSelectorValues';
 
 interface ChartClientDataPayload {
@@ -99,7 +109,12 @@ async function buildSingleChartPayload(
 
     const normalizeAnnotationData = (annotationData: any) => {
       // Если null/undefined или пустой объект - возвращаем пустой массив
-      if (!annotationData || (typeof annotationData === 'object' && !Array.isArray(annotationData) && Object.keys(annotationData).length === 0)) {
+      if (
+        !annotationData ||
+        (typeof annotationData === 'object' &&
+          !Array.isArray(annotationData) &&
+          Object.keys(annotationData).length === 0)
+      ) {
         return [];
       }
       // Если уже массив - оставляем как есть
@@ -166,7 +181,32 @@ async function buildSingleChartPayload(
   }
 
   // Финальная нормализация перед отправкой
-  const finalJson = normalizeChartData(jsonResult);
+  // нулевые строки график дописывает при отрисовке, выгрузке их надо добавить самой
+  const finalJson = applyNullDataToResponses(
+    normalizeChartData(jsonResult),
+    enrichedFormData,
+    stateForExcel,
+  );
+
+  const headerInput = {
+    formData: enrichedFormData,
+    sliceName: enrichedFormData.korusExportInfo?.chart?.title,
+    queriesResponse: Array.isArray(finalJson) ? finalJson : [finalJson],
+    placeholder: false,
+  };
+  const metricNames = getMetricNames(
+    enrichedFormData,
+    headerInput.queriesResponse,
+  );
+  // подписи оценочных фактов: в файле помечаем их звёздочкой, как на дашборде
+  const starredFactLabels = [
+    ...getStarredFactLabels(
+      headerInput.queriesResponse.flatMap(
+        (item: any) => item?.estimatedFacts || item?.estimated_facts || [],
+      ),
+      enrichedFormData.customizeOptions?.externalCodes,
+    ),
+  ];
 
   return {
     result_format: 'xlsx',
@@ -175,10 +215,17 @@ async function buildSingleChartPayload(
     json: finalJson || [],
     selectors: query?.queries?.[0]?.selectors || [],
     rls_restrictions: enrichedFormData.rlsRestrictions || {},
-    form_data: enrichedFormData,
+    form_data: {
+      ...enrichedFormData,
+      excelAdditionalHeader: buildHeaderText(metricNames, headerInput),
+      excelAdditionalSubheader: buildSubheaderRows(
+        metricNames,
+        headerInput,
+      ).join('; '),
+      excelStarredFactLabels: starredFactLabels,
+    },
   };
 }
-
 
 export default async function buildDashboardExcelPayload(
   state: any,
@@ -215,7 +262,11 @@ export default async function buildDashboardExcelPayload(
     .filter(chartId => charts[chartId]?.form_data)
     .map(chartId => {
       const chart = charts[chartId];
-      const sv = extractSelectorValues(selectorsState, chart.form_data);
+      const sv = extractSelectorValues(
+        selectorsState,
+        chart.form_data,
+        customizeOptions,
+      );
 
       const sliceId = chart.form_data.slice_id;
       const chartCustomizeOptions = {
@@ -224,6 +275,10 @@ export default async function buildDashboardExcelPayload(
           (s: any) => s.sliceId === sliceId,
         ),
       };
+
+      const showProductAttributeColumns = Boolean(
+        chart.form_data?.show_product_attribute_columns,
+      );
 
       let formData: Record<string, any> = {
         ...chart.form_data,
@@ -234,15 +289,27 @@ export default async function buildDashboardExcelPayload(
         selectedPeriod: sv.selectedPeriod,
         selectedMarket: sv.selectedMarket,
         selectedProducts: sv.selectedProducts,
+        customSelectedProducts: sv.customSelectedProducts,
         selectedComparisonPeriod: sv.selectedComparisonPeriod,
         selected100Markets: sv.selected100Markets,
         selected100Products: sv.selected100Products,
+        customSelected100Products: sv.customSelected100Products,
         selectedFact: sv.selectedFact,
+        selectedMarketLabels: sv.selectedMarketLabels,
+        selected100MarketLabels: sv.selected100MarketLabels,
+        selectedProductLabels: sv.selectedProductLabels,
+        selected100ProductLabels: sv.selected100ProductLabels,
         customizeOptions: chartCustomizeOptions,
         selectors: sv.filteredSelectorsState,
         basicSelectedProducts: sv.basicSelectedProducts,
         basicSelected100Products: sv.basicSelected100Products,
         rlsRestrictions,
+        additional_product_levels: showProductAttributeColumns
+          ? (customizeOptions?.additionalProductLevels ?? [])
+          : [],
+        additional_product_attributes: showProductAttributeColumns
+          ? (customizeOptions?.productAttributes ?? [])
+          : [],
         korusExportInfo: {
           chart: { title: getChartTitle(chartId, chartMeta, chart.form_data) },
         },
@@ -272,7 +339,11 @@ export default async function buildDashboardExcelPayload(
 
   const firstChartId = chartIds.find(id => charts[id]?.form_data);
   const selectedSelectors = firstChartId
-    ? extractSelectorValues(selectorsState, charts[firstChartId].form_data).selectedSelectors
+    ? extractSelectorValues(
+        selectorsState,
+        charts[firstChartId].form_data,
+        customizeOptions,
+      ).selectedSelectors
     : {};
 
   return {

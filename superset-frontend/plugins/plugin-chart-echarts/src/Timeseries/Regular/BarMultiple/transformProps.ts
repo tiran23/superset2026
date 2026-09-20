@@ -33,9 +33,11 @@ import {
   getCustomFormatter,
   getMetricLabel,
   getNumberFormatter,
+  getStarredFactLabels,
   getXAxisCategoryFormatter,
   getXAxisLabel,
   getXAxisColumn,
+  makeFactStarDecorator,
   isDefined,
   isEventAnnotationLayer,
   isFormulaAnnotationLayer,
@@ -82,6 +84,7 @@ import {
   extractDataTotalValues,
   extractSeries,
   extractShowValueIndexes,
+  extractStackedSignTotals,
   getAdvancedLegendProps,
   getAxisType,
   getColtypesMapping,
@@ -516,6 +519,11 @@ export default function transformProps(
       isHorizontal,
       legendState,
     });
+    const { positiveStackedValues, negativeStackedValues } =
+      extractStackedSignTotals(rawSeries, {
+        isHorizontal,
+        legendState,
+      });
 
     // Adjust showValueIndexes to account for series offset in the global series array
     const adjustedShowValueIndexes = showValueIndexes.map(idx =>
@@ -671,6 +679,8 @@ export default function transformProps(
           onlyTotal,
           stackedValueLabelsMode: resolvedStackedValueLabelsMode,
           totalStackedValues: sortedTotalValues,
+          positiveStackedValues,
+          negativeStackedValues,
           showValueIndexes: adjustedShowValueIndexes,
           thresholdValues: thresholdValuesArray[index],
           richTooltip,
@@ -994,6 +1004,14 @@ export default function transformProps(
     chartLevel: undefined,
   };
 
+  // Подписи фактов из estimatedFacts помечаем звёздочкой в легенде и тултипах
+  const factStar = makeFactStarDecorator(
+    getStarredFactLabels(
+      queriesData.flatMap((queryData: any) => queryData?.estimatedFacts || []),
+      formData.customizeOptions?.externalCodes,
+    ),
+  );
+
   const tooltipFormatter =
     finalXAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat)
@@ -1063,7 +1081,7 @@ export default function transformProps(
           )?.tooltipFormatter;
           const content = formatForecastTooltipSeries({
             ...value,
-            seriesName: seriesName || key,
+            seriesName: factStar(seriesName || key),
             formatter: seiesTooltipFormatter,
           });
           const contentStyle =
@@ -1101,8 +1119,9 @@ export default function transformProps(
       padding: [5, 0, 0, 0],
       data: legendData.filter(el => el !== substituteColumn) as string[],
       formatter: (value: any) => {
-        const val =
-          getXAxisCategoryFormatter(true, chartLevel)?.(value) || value;
+        const val = factStar(
+          getXAxisCategoryFormatter(true, chartLevel)?.(value) || value,
+        );
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },

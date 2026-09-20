@@ -26,6 +26,7 @@ import DownloadAsImage from './DownloadAsImage';
 import DownloadAsPdf from './DownloadAsPdf';
 import DownloadAsExcel from './DownloadAsExcel';
 import DownloadAsCsv from './DownloadAsCsv';
+import DownloadAsAiAnalysis from './DownloadAsAiAnalysis';
 
 export interface DownloadMenuItemProps {
   pdfMenuItemTitle: string;
@@ -50,6 +51,7 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
   const canDownloadPDF = findPermission('can_download_as_pdf', 'Dashboard', roles);
   const canDownloadImage = findPermission('can_download_as_image', 'Dashboard', roles);
   const canDownloadExcel = findPermission('can_download_as_excel', 'Dashboard', roles);
+  const canAiAnalysis = findPermission('can_ai_analysis', 'Dashboard', roles);
 
   return (
     <Menu selectable={false}>
@@ -82,6 +84,14 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
       {canDownloadExcel && (
         <DownloadAsExcel
           text={t('Export to Excel')}
+          addDangerToast={addDangerToast}
+          logEvent={logEvent}
+          {...rest}
+        />
+      )}
+      {canAiAnalysis && (
+        <DownloadAsAiAnalysis
+          text={t('Export to JSON')}
           addDangerToast={addDangerToast}
           logEvent={logEvent}
           {...rest}

@@ -5,3 +5,13 @@
 .ant-picker-cell-disabled .ant-picker-cell-inner {
   background-color: white !important;
 }
+
+.period-month-panel.hide-super-prev .ant-picker-header-super-prev-btn {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.period-month-panel.hide-super-next .ant-picker-header-super-next-btn {
+  visibility: hidden;
+  pointer-events: none;
+}

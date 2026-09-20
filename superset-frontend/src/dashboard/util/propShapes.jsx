@@ -30,6 +30,8 @@ export const componentShape = PropTypes.shape({
     // Dimensions
     width: PropTypes.number,
     height: PropTypes.number,
+    heightMode: PropTypes.oneOf(['grid', 'percent']),
+    heightPercent: PropTypes.number,
 
     // Header
     headerSize: PropTypes.oneOf(headerStyleOptions.map(opt => opt.value)),

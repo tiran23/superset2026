@@ -602,6 +602,18 @@ function DashboardTreeView({
     }
   };
 
+  const compareBySlug = (
+    a: { slug?: string | null; dashboard_title?: string },
+    b: { slug?: string | null; dashboard_title?: string },
+  ) => {
+    const slugA = a.slug || '';
+    const slugB = b.slug || '';
+    if (slugA && slugB) return slugA.localeCompare(slugB);
+    if (slugA) return -1;
+    if (slugB) return 1;
+    return (a.dashboard_title || '').localeCompare(b.dashboard_title || '');
+  };
+
   const getAllDashboardsFromTree = () => {
     const dashboardsMap = new Map<number, DashboardInTree>();
     treeData.books.forEach(book => {
@@ -615,9 +627,7 @@ function DashboardTreeView({
         }
       });
     });
-    return Array.from(dashboardsMap.values()).sort((a, b) => 
-      (a.dashboard_title || '').localeCompare(b.dashboard_title || '')
-    );
+    return Array.from(dashboardsMap.values()).sort(compareBySlug);
   };
 
   const hasData = treeData?.books && treeData.books.length > 0;
@@ -630,11 +640,7 @@ function DashboardTreeView({
     ? (outsideDashboards || [])
         .filter(filterDashboard)
         .slice()
-        .sort((a, b) => {
-          const dateA = a.changed_on ? new Date(a.changed_on).getTime() : 0;
-          const dateB = b.changed_on ? new Date(b.changed_on).getTime() : 0;
-          return dateB - dateA;
-        })
+        .sort(compareBySlug)
     : [];
   
   const booksToRender = hasData && !isAllDashboardsMode

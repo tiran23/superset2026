@@ -1,15 +1,18 @@
 import { css, formatFulldesc, styled, t, useTheme } from '@superset-ui/core';
-import React, { useEffect, useState, memo } from 'react';
+import React, { useEffect, useMemo, useState, memo } from 'react';
 import { AntdCheckbox, AntdSelect, Divider, List } from 'src/components';
 import Button from 'src/components/Button';
 import useEffectEvent from 'src/hooks/useEffectEvent';
 import Icons from 'src/components/Icons';
 import Loading from 'src/components/Loading';
 import { useSelector } from 'react-redux';
-import { COUNT_OPTS, MEASURE_OPTS, QALITY_OPTS } from './const';
-import { prepareTreeItems, prepareOptionsForSelector } from './utils';
+import { COUNT_OPTS, QALITY_OPTS } from './const';
+import {
+  prepareTreeItems,
+  prepareOptionsForSelector,
+  prepareRatingFacts,
+} from './utils';
 import { RatingData, RawOption } from './types';
-import { useRating } from './hooks';
 import DynamicSelectionLink from '../SelectorModals/ProductModal/ProductConstructorModal/ui/DynamicSelectionModal/DynamicSelectionLink';
 
 interface RatingContentProps {
@@ -17,8 +20,16 @@ interface RatingContentProps {
   onSubmitHandler?: (selected: any[]) => void;
   chosenItems: any[];
   selectionItems: any;
-  chosenProductsCount?: number;
   mode: 'basic' | 'advanced';
+  isEditMode?: boolean;
+  onSaveRatingEdit?: (
+    data: RatingData,
+    dataLabels: {
+      marketLabel: string;
+      periodLabel: string;
+      measureLabel: string;
+    },
+  ) => void;
   handleAddDynamicRating: (
     name: string,
     data: RatingData,
@@ -31,6 +42,40 @@ interface RatingContentProps {
     mode: 'basic' | 'advanced',
     ratedProducts: any[],
   ) => boolean;
+  // lifted to RatingPopover so state survives popover close/reopen
+  data: RatingData;
+  setData: React.Dispatch<React.SetStateAction<RatingData>>;
+  customCount: number | undefined;
+  setCustomCount: React.Dispatch<React.SetStateAction<number | undefined>>;
+  lastLoadedParams: {
+    data: RatingData;
+    chosenItems: any[];
+    selectionItems: any;
+    mode: 'basic' | 'advanced';
+  } | null;
+  setLastLoadedParams: React.Dispatch<
+    React.SetStateAction<{
+      data: RatingData;
+      chosenItems: any[];
+      selectionItems: any;
+      mode: 'basic' | 'advanced';
+    } | null>
+  >;
+  ratedProducts: any[];
+  checkProduct: (key?: string) => void;
+  isAdded: (product: any) => boolean;
+  loadAndSetProducts: (
+    o: RatingData,
+    chosenItems: any[],
+    selectionItems: any,
+    mode: 'basic' | 'advanced',
+  ) => void;
+  loading: boolean;
+  avaliableCount: number;
+  marketDictOptions: any[];
+  periodDictOptions: any[];
+  hideAddDynamic?: boolean;
+  unlimited?: boolean;
 }
 
 const FlexDiv = styled.div`
@@ -95,42 +140,33 @@ export const RatingContent = memo((props: RatingContentProps) => {
   const {
     onSubmitHandler = () => {},
     chosenItems,
-    chosenProductsCount,
     selectionItems,
     mode,
+    isEditMode = false,
+    onSaveRatingEdit,
     handleAddDynamicRating,
+    data,
+    setData,
+    customCount,
+    setCustomCount,
+    lastLoadedParams,
+    setLastLoadedParams,
+    ratedProducts,
+    checkProduct,
+    isAdded,
+    loadAndSetProducts,
+    loading,
+    avaliableCount,
+    marketDictOptions,
+    periodDictOptions,
+    hideAddDynamic = false,
+    unlimited = false,
   } = props;
   const theme = useTheme();
 
-  const [data, setData] = useState<RatingData>({
-    count: COUNT_OPTS[0].toString(),
-    measure: MEASURE_OPTS[0].value as string,
-    quality: QALITY_OPTS[0].toString(),
-    marketKey: undefined,
-    periodKey: undefined,
-  });
-
   const [expanded, setExpanded] = useState(false);
-  const [customCount, setCustomCount] = useState<undefined | number>();
-
-  const [lastLoadedParams, setLastLoadedParams] = useState<{
-    data: RatingData;
-    chosenItems: any[];
-    selectionItems: any;
-    mode: 'basic' | 'advanced';
-  } | null>(null);
 
   const MAX_COUNT = Number(localStorage.getItem('rating_max_count')) || 10000;
-
-  const {
-    loadAndSetProducts,
-    ratedProducts,
-    checkProduct,
-    loading,
-    marketDictOptions,
-    periodDictOptions,
-    avaliableCount,
-  } = useRating(chosenProductsCount || 0);
 
   const ToggleIcon = expanded
     ? Icons.FullscreenExitOutlined
@@ -144,6 +180,15 @@ export const RatingContent = memo((props: RatingContentProps) => {
     state => state.customizeOptions.lastNOptions,
   );
 
+  const factsByOrder = useSelector(
+    state => state.customizeOptions.factsByOrder,
+  );
+
+  const measures = useMemo(
+    () => prepareRatingFacts(Array.isArray(factsByOrder) ? factsByOrder : []),
+    [factsByOrder],
+  );
+
   const formatTitle = (value: any) => formatFulldesc(value, constructorLevel);
 
   const periods: RawOption[] = Array.isArray(periodDictOptions)
@@ -152,8 +197,12 @@ export const RatingContent = memo((props: RatingContentProps) => {
         .map(opt => ({ label: opt.label, value: opt.value }))
     : [];
 
+  // Уже добавленные в выборку продукты не участвуют в счётчике и отправке
+  const availableProducts = ratedProducts.filter(p => !isAdded(p));
+  const selectedCount = availableProducts.filter(p => p.checked).length;
+
   const submitHandler = () => {
-    onSubmitHandler(ratedProducts.filter(p => p.checked));
+    onSubmitHandler(availableProducts.filter(p => p.checked));
   };
 
   const renderSelector = ({
@@ -199,6 +248,15 @@ export const RatingContent = memo((props: RatingContentProps) => {
     }
   }, [periods, markets]);
 
+  useEffect(() => {
+    if (!measures.length) {
+      return;
+    }
+    setData(p =>
+      p.measure ? p : { ...p, measure: String(measures[0].value) },
+    );
+  }, [measures]);
+
   return (
     <div
       style={{
@@ -241,7 +299,7 @@ export const RatingContent = memo((props: RatingContentProps) => {
           <span style={{ width: 110 }}>{t('by measure')}</span>
           {renderSelector({
             key: 'measure',
-            opts: MEASURE_OPTS,
+            opts: measures,
             addOpts: {
               style: { width: 218 },
             },
@@ -285,21 +343,25 @@ export const RatingContent = memo((props: RatingContentProps) => {
         {Boolean(ratedProducts.length) && !loading && (
           <AntdCheckbox
             onClick={() => checkProduct()}
+            disabled={!availableProducts.length}
             checked={
-              ratedProducts.length ===
-              ratedProducts.filter(p => p.checked).length
+              availableProducts.length > 0 &&
+              availableProducts.length === selectedCount
             }
             indeterminate={
-              ratedProducts.length !==
-                ratedProducts.filter(p => p.checked).length &&
-              ratedProducts.filter(p => p.checked).length > 0
+              availableProducts.length !== selectedCount && selectedCount > 0
             }
           />
         )}
 
         <InfoCountDiv>
-          {t('selected')} {ratedProducts.filter(p => p.checked).length}{' '}
-          {t('of')} {avaliableCount} {t('available products')}
+          {t('selected')} {selectedCount}
+          {!unlimited && (
+            <>
+              {' '}
+              {t('of')} {avaliableCount} {t('available products')}
+            </>
+          )}
         </InfoCountDiv>
       </FlexDiv>
       <StyledDivider />
@@ -325,7 +387,8 @@ export const RatingContent = memo((props: RatingContentProps) => {
                 }}
               >
                 <AntdCheckbox
-                  checked={p.checked}
+                  checked={isAdded(p) || p.checked}
+                  disabled={isAdded(p)}
                   onClick={() => checkProduct(p.key)}
                 />
                 <div key={p.key}>{formatTitle(p.title)}</div>
@@ -339,13 +402,12 @@ export const RatingContent = memo((props: RatingContentProps) => {
       <StyledDivider />
       <Footer>
         <ButtonContainer>
-          <DynamicSelectionLink
-            type="rating"
-            onSave={name =>
-              handleAddDynamicRating(
-                name,
-                data,
-                {
+          {isEditMode ? (
+            <Button
+              disabled={!ratedProducts.length || loading}
+              buttonStyle="primary"
+              onClick={() => {
+                const dataLabels = {
                   marketLabel:
                     markets.find(el => el.value === data.marketKey)?.label ||
                     '',
@@ -353,40 +415,67 @@ export const RatingContent = memo((props: RatingContentProps) => {
                     periods.find(el => el.value === data.periodKey)?.label ||
                     '',
                   measureLabel:
-                    MEASURE_OPTS.find(el => el.value === data.measure)?.label ||
-                    '',
-                },
-                selectionItems,
-                mode,
-                ratedProducts,
-              )
-            }
-            disabled={
-              avaliableCount < 1 ||
-              !data.marketKey ||
-              !data.periodKey ||
-              !ratedProducts.length ||
-              loading ||
-              (ratedProducts.length > 0 &&
-                lastLoadedParams !== null &&
-                JSON.stringify({
-                  data,
-                  chosenItems,
-                  selectionItems,
-                  mode,
-                }) !== JSON.stringify(lastLoadedParams))
-            }
-          >
-            {t('Select dynamically')}
-          </DynamicSelectionLink>
-          <Button
-            disabled={!ratedProducts.length || loading}
-            buttonStyle="primary"
-            onClick={submitHandler}
-            style={{ marginLeft: theme.gridUnit }}
-          >
-            {t('Select')}
-          </Button>
+                    measures.find(el => el.value === data.measure)?.label || '',
+                };
+                onSaveRatingEdit?.(data, dataLabels);
+              }}
+            >
+              {t('Save')}
+            </Button>
+          ) : (
+            <>
+              {!hideAddDynamic && (
+                <DynamicSelectionLink
+                  type="rating"
+                  onSave={name =>
+                    handleAddDynamicRating(
+                      name,
+                      data,
+                      {
+                        marketLabel:
+                          markets.find(el => el.value === data.marketKey)
+                            ?.label || '',
+                        periodLabel:
+                          periods.find(el => el.value === data.periodKey)
+                            ?.label || '',
+                        measureLabel:
+                          measures.find(el => el.value === data.measure)
+                            ?.label || '',
+                      },
+                      selectionItems,
+                      mode,
+                      ratedProducts,
+                    )
+                  }
+                  disabled={
+                    avaliableCount < 1 ||
+                    !data.marketKey ||
+                    !data.periodKey ||
+                    !ratedProducts.length ||
+                    loading ||
+                    (ratedProducts.length > 0 &&
+                      lastLoadedParams !== null &&
+                      JSON.stringify({
+                        data,
+                        chosenItems,
+                        selectionItems,
+                        mode,
+                      }) !== JSON.stringify(lastLoadedParams))
+                  }
+                >
+                  {t('Select dynamically')}
+                </DynamicSelectionLink>
+              )}
+              <Button
+                disabled={!ratedProducts.length || loading}
+                buttonStyle="primary"
+                onClick={submitHandler}
+                style={{ marginLeft: theme.gridUnit }}
+              >
+                {t('Select')}
+              </Button>
+            </>
+          )}
         </ButtonContainer>
         <ToggleIcon
           iconSize="l"

@@ -24,7 +24,6 @@ import {
   ControlSetRow,
   ControlStateMapping,
   ControlSubSectionHeader,
-  D3_FORMAT_OPTIONS,
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
@@ -57,6 +56,8 @@ import {
   othersSection,
   showHeaderPeriod,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   additionalSettingsSection,
 } from '../../../controls';
 
@@ -250,6 +251,25 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
     ],
     [
       {
+        name: 'dynamicYAxisMax',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Dynamic Axis Maximum'),
+          default: false,
+          renderTrigger: true,
+          description: t(
+            'Set the value axis maximum to the largest data value ' +
+              '(stacked total for stacked charts) rounded up to the axis tick precision, ' +
+              'instead of the next nice value. ' +
+              'Has no effect when Axis Bounds maximum is set manually.',
+          ),
+          visibility: ({ controls }: ControlPanelsContainerProps) =>
+            isXAxis ? isHorizontal(controls) : isVertical(controls),
+        },
+      },
+    ],
+    [
+      {
         name: 'y_axis_bounds',
         config: {
           type: 'BoundsControl',
@@ -331,6 +351,8 @@ const config: ControlPanelConfig = {
         [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -420,18 +442,6 @@ const config: ControlPanelConfig = {
             config: {
               ...sharedControls.y_axis_format,
               label: t('Axis Format'),
-            },
-          },
-        ],
-        [
-          {
-            name: 'tooltipValueFormat',
-            config: {
-              type: 'SelectControl',
-              label: t('Tooltip Value Format'),
-              renderTrigger: true,
-              default: 'SMART_NUMBER',
-              choices: D3_FORMAT_OPTIONS,
             },
           },
         ],
@@ -538,6 +548,7 @@ const config: ControlPanelConfig = {
       expanded: true,
       controlSetRows: othersSection,
     },
+    sections.factLimitsAxisSection,
     {
       label: t('Additional settings'),
       expanded: false,

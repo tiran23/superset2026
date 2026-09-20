@@ -94,6 +94,7 @@ export type TableChartFormData = QueryFormData & {
   allow_rearrange_columns?: boolean;
   pin_first_row?: boolean;
   pin_first_col?: boolean;
+  disable_line_wrap?: boolean;
 };
 
 export interface TableChartProps extends ChartProps {
@@ -136,12 +137,16 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
   allowRearrangeColumns?: boolean;
   pinFirstRow?: boolean;
   pinFirstCol?: boolean;
+  disableLineWrap?: boolean;
+  showProductAttributeColumns?: boolean;
+  additionalProductLevels?: string[];
   onContextMenu?: (
     clientX: number,
     clientY: number,
     filters?: ContextMenuFilters,
   ) => void;
   tableTooltipFormatter?: (value: number) => string;
+  factRowLimit?: number | null;
 }
 
 export default {};

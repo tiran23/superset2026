@@ -1,10 +1,20 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
-import Select from '../../../../../../../components/Select/Select';
+import { message } from 'antd';
+import { isEqual } from 'lodash';
+import Icons from 'src/components/Icons';
 import { Input } from '../../../../../../../components/Input';
 import { FactGroup } from '../../../../../../features/facts/types';
 import { StyledHeader } from '../components';
-import Icons from 'src/components/Icons';
+import { SortableFactsSelect } from './SortableFactsSelect';
+import { CopyPasteButtons } from './CopyPasteButtons';
+import { useSwapClipboard } from './SwapClipboardContext';
+import {
+  getAllowedColumns,
+  notifyPasteResult,
+  pasteGroupItem,
+  resolveClipboardRead,
+} from '../utils/swapClipboard';
 
 interface Props {
   data: FactGroup[];
@@ -60,6 +70,31 @@ export const FactsGroups = memo(
     isDefault = false,
   }: Props) => {
     const [factsGroups, setFactsGroups] = useState(data);
+    const { copy, read } = useSwapClipboard();
+    const allowedColumns = getAllowedColumns(datasourceColumns);
+
+    useEffect(() => {
+      setFactsGroups(current => (isEqual(current, data) ? current : data));
+    }, [data]);
+
+    const pasteGroup = async (existingId?: string) => {
+      const clipboardPayload = resolveClipboardRead(await read());
+      if (!clipboardPayload) {
+        return null;
+      }
+      const result = pasteGroupItem(
+        clipboardPayload,
+        allowedColumns,
+        sliceId,
+        existingId,
+      );
+      if (!result.ok) {
+        message.error(result.error);
+        return null;
+      }
+      notifyPasteResult(result.skipped);
+      return result.value;
+    };
 
     const updateGroup = (index: number, updatedGroup: FactGroup) => {
       const updatedData = factsGroups.map((group, i) =>
@@ -114,10 +149,7 @@ export const FactsGroups = memo(
             <div
               style={{ marginLeft: `${isDefault ? 'calc(-100% - 16px)' : 0}` }}
             >
-              <Select
-                // disabled={isDefault}
-                mode="multiple"
-                allowClear
+              <SortableFactsSelect
                 options={datasourceColumns}
                 value={group.swapCols.map(s => s.columnName)}
                 onChange={(swapCols: string[]) =>
@@ -131,6 +163,23 @@ export const FactsGroups = memo(
                   })
                 }
                 header={getHeaderText(t("Fact's list in group"))}
+                headerExtra={
+                  <CopyPasteButtons
+                    mode="group-item"
+                    onCopy={() =>
+                      copy({
+                        kind: 'group-item',
+                        group,
+                      })
+                    }
+                    onPaste={async () => {
+                      const value = await pasteGroup(group.id);
+                      if (value) {
+                        updateGroup(index, value);
+                      }
+                    }}
+                  />
+                }
               />
             </div>
           </StyledContainer>

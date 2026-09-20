@@ -28,6 +28,7 @@ import DateFilterControl from './DateFilterControl';
 import FixedOrMetricControl from './FixedOrMetricControl';
 import HiddenControl from './HiddenControl';
 import SelectAsyncControl from './SelectAsyncControl';
+import HeaderTextRotationControl from './HeaderTextRotationControl';
 import SelectControl from './SelectControl';
 import SliderControl from './SliderControl';
 import SpatialControl from './SpatialControl';
@@ -39,8 +40,6 @@ import VizTypeControl from './VizTypeControl';
 import MetricsControl from './MetricControl/MetricsControl';
 import AdhocFilterControl from './FilterControl/AdhocFilterControl';
 import ConditionalFormattingControl from './ConditionalFormattingControl';
-import ConditionalColorFormattingControl from './ConditionalColorFormattingControl';
-import ConditionalColorFormattingControlTest from './ConditionalColorFormattingControlTest';
 import ContourControl from './ContourControl';
 import DndColumnSelectControl, {
   DndColumnSelect,
@@ -75,6 +74,7 @@ const controlMap = {
   DndMetricSelect,
   FixedOrMetricControl,
   HiddenControl,
+  HeaderTextRotationControl,
   SelectAsyncControl,
   SelectControl,
   SliderControl,
@@ -87,8 +87,6 @@ const controlMap = {
   MetricsControl,
   AdhocFilterControl,
   ConditionalFormattingControl,
-  ConditionalColorFormattingControl,
-  ConditionalColorFormattingControlTest,
   XAxisSortControl,
   ContourControl,
   CustomTextarea,

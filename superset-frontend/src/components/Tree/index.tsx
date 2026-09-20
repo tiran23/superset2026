@@ -18,10 +18,27 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { styled, t, useTheme } from '@superset-ui/core';
-import { Checkbox as AntdCheckbox, Tree as AntdTree } from 'antd';
+import {
+  Checkbox as AntdCheckbox,
+  Dropdown as AntdDropdown,
+  Menu as AntdMenu,
+  Tree as AntdTree,
+} from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import Icons from 'src/components/Icons';
+import {
+  matchesSearch,
+  parseSearchQuery,
+  splitTextByMatches,
+} from 'src/utils/advancedSearch';
 import { Input as Search } from '../Input';
+import {
+  computeNodesForAction,
+  NodeMenuAction,
+  NodeMenuTarget,
+} from './Tree.utils';
+
+export type { NodeMenuAction, NodeMenuTarget } from './Tree.utils';
 
 export interface TreeProps {
   initialData: DataNode[];
@@ -41,6 +58,12 @@ export interface TreeProps {
   withToggle?: boolean;
   withPagination?: boolean;
   height?: number;
+  withNodeMenu?: boolean;
+  onNodeMenuSelect?: (
+    action: NodeMenuAction,
+    node: DataNode,
+    targetNodes: NodeMenuTarget[],
+  ) => void;
 }
 
 const StyledTrashIcon = styled(Icons.Trash)`
@@ -87,12 +110,32 @@ const StyledToggleContainer = styled.div`
   margin-top: 3px;
 `;
 
+const StyledNodeRow = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: ${({ theme }) => theme.gridUnit}px;
+`;
+
+const StyledNodeMenuIcon = styled(Icons.MoreHoriz)`
+  flex-shrink: 0;
+  color: ${({ theme }) => theme.colors.grayscale.light1};
+  cursor: pointer;
+  &:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+`;
+
 const StyledTree = styled(AntdTree)`
   .ant-tree-checkbox {
     margin-right: ${({ theme }) => theme.gridUnit}px;
   }
   .ant-tree-indent-unit {
     width: ${({ theme }) => theme.gridUnit * 4}px;
+  }
+  .ant-tree-node-content-wrapper {
+    width: 100%;
   }
   overflow-y: auto;
 `;
@@ -101,21 +144,60 @@ const VISIBLE_VALUE = 200;
 const SHOW_MORE_VALUE = 100;
 
 export const Tree: React.FC<TreeProps> = ({
-                                            initialData,
-                                            withSearch = false,
-                                            checkable = false,
-                                            checkStrictly = false,
-                                            withCount = false,
-                                            withSelectAll = false,
-                                            handleSelectAllChange,
-                                            handleCheck,
-                                            checkedKeys,
-                                            formatTitle,
-                                            withToggle = false,
-                                            withPagination = false,
-                                            height,
-                                          }) => {
+  initialData,
+  withSearch = false,
+  checkable = false,
+  checkStrictly = false,
+  withCount = false,
+  withSelectAll = false,
+  handleSelectAllChange,
+  handleCheck,
+  checkedKeys,
+  formatTitle,
+  withToggle = false,
+  withPagination = false,
+  height,
+  withNodeMenu = false,
+  onNodeMenuSelect,
+}) => {
   const theme = useTheme();
+
+  const renderNodeMenu = (node: DataNode) => {
+    const items: { key: NodeMenuAction; label: string }[] = [
+      { key: 'current', label: t('All at current level') },
+      { key: 'oneBelow', label: t('All one level below') },
+      { key: 'allBelow', label: t('All descendants') },
+      { key: 'lowest', label: t('All at the lowest level') },
+    ];
+
+    const overlay = (
+      <AntdMenu
+        onClick={({ key, domEvent }) => {
+          domEvent.stopPropagation();
+          const action = key as NodeMenuAction;
+          onNodeMenuSelect?.(
+            action,
+            node,
+            computeNodesForAction(action, node, initialData),
+          );
+        }}
+      >
+        {items.map(item => (
+          <AntdMenu.Item key={item.key}>{item.label}</AntdMenu.Item>
+        ))}
+      </AntdMenu>
+    );
+
+    return (
+      <AntdDropdown trigger={['click']} overlay={overlay}>
+        <StyledNodeMenuIcon
+          iconSize="m"
+          onClick={e => e.stopPropagation()}
+          onMouseDown={e => e.stopPropagation()}
+        />
+      </AntdDropdown>
+    );
+  };
 
   const generateList = (
     data: TreeDataNode[],
@@ -177,12 +259,13 @@ export const Tree: React.FC<TreeProps> = ({
 
   const onSearch = () => {
     setNotFound(false);
+    const parsed = parseSearchQuery(query);
     const newExpandedKeys = dataList
       .map(item => {
         if (typeof item.key === 'string' && item.key.includes('__show_more')) {
           return null;
         }
-        if (item.title.toLowerCase().indexOf(query.toLowerCase()) > -1) {
+        if (matchesSearch(item.title, parsed)) {
           return getParentKey(item.key, initialData);
         }
         return null;
@@ -191,7 +274,7 @@ export const Tree: React.FC<TreeProps> = ({
         (item, i, self): item is string | number =>
           !!(item && self.indexOf(item) === i),
       );
-    if (!dataList.some(item => item.title.indexOf(query) > -1)) {
+    if (!dataList.some(item => matchesSearch(item.title, parsed))) {
       setNotFound(true);
     }
     setExpandedKeys(newExpandedKeys);
@@ -271,6 +354,7 @@ export const Tree: React.FC<TreeProps> = ({
   };
 
   const treeData = useMemo(() => {
+    const parsedSearch = parseSearchQuery(searchValue);
     const filterTree = (data: DataNode[]): DataNode[] =>
       data
         .map(item => {
@@ -281,35 +365,41 @@ export const Tree: React.FC<TreeProps> = ({
             ? formatTitle(item.title as string)
             : (item.title as string);
 
-          const index = strTitle
-            .toLowerCase()
-            .indexOf(searchValue.toLowerCase());
-          const beforeStr = strTitle.substring(0, index);
-          const afterStr = strTitle.slice(index + searchValue.length);
-          const match = strTitle.slice(index, index + searchValue.length);
+          const matched = matchesSearch(strTitle, parsedSearch);
 
-          const title =
-            index > -1 ? (
-              <span>
-                {beforeStr}
-                <span
-                  style={{
-                    color: `${theme.colors.primary.base}`,
-                    fontWeight: 'bold',
-                  }}
-                >
-                  {match}
-                </span>
-                {afterStr}
-              </span>
-            ) : (
-              <span>{strTitle}</span>
-            );
+          const highlightedTitle = (
+            <span>
+              {splitTextByMatches(strTitle, parsedSearch).map((part, i) =>
+                part.matched ? (
+                  <span
+                    // eslint-disable-next-line react/no-array-index-key
+                    key={i}
+                    style={{
+                      color: `${theme.colors.primary.base}`,
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    {part.text}
+                  </span>
+                ) : (
+                  part.text
+                ),
+              )}
+            </span>
+          );
+
+          const showMenu = withNodeMenu && !searchValue;
+          const title = (
+            <StyledNodeRow>
+              {highlightedTitle}
+              {showMenu && renderNodeMenu(item)}
+            </StyledNodeRow>
+          );
           const filteredChildren = item.children
             ? filterTree(item.children)
             : [];
           if (
-            index > -1 ||
+            matched ||
             filteredChildren.filter(
               item => !item.key.toString().includes('__show_more'),
             ).length > 0
@@ -361,21 +451,24 @@ export const Tree: React.FC<TreeProps> = ({
     setExpandedKeys(allKeys);
   };
 
-  const countVisibleItems = (data: DataNode[]): number => {
-    let count = 0;
-    data.forEach(item => {
+  // Ключи узлов, которые пользователь действительно может отметить. Узлы вроде
+  // папок (checkable: false) показаны только для навигации, поэтому ни в
+  // счётчик, ни в состояние «выбрать всё» они не входят.
+  const collectCheckableKeys = (data: DataNode[]): DataNode['key'][] =>
+    data.flatMap(item => {
       if (typeof item.key === 'string' && item.key.includes('__show_more')) {
-        return;
+        return [];
       }
-      count += 1;
-      if (item.children) {
-        count += countVisibleItems(item.children);
-      }
+      return [
+        ...(item.checkable === false ? [] : [item.key]),
+        ...collectCheckableKeys(item.children ?? []),
+      ];
     });
-    return count;
-  };
 
-  const currentTreeData = useMemo(() => generateList(treeData, []), [treeData]);
+  const currentTreeKeys = useMemo(
+    () => collectCheckableKeys(treeData),
+    [treeData],
+  );
 
   return (
     <>
@@ -397,15 +490,11 @@ export const Tree: React.FC<TreeProps> = ({
           {withSelectAll && (
             <AntdCheckbox
               onChange={e => handleSelectAllChange(e, dataList, searchValue)}
-              disabled={currentTreeData?.length === 0}
-              checked={currentTreeData?.every(item =>
-                checkedKeys.includes(item.key),
-              )}
+              disabled={currentTreeKeys.length === 0}
+              checked={currentTreeKeys.every(key => checkedKeys.includes(key))}
               indeterminate={
-                checkedKeys.some(key =>
-                  currentTreeData?.some(item => item.key === key),
-                ) &&
-                !currentTreeData?.every(item => checkedKeys.includes(item.key))
+                currentTreeKeys.some(key => checkedKeys.includes(key)) &&
+                !currentTreeKeys.every(key => checkedKeys.includes(key))
               }
             />
           )}
@@ -415,12 +504,8 @@ export const Tree: React.FC<TreeProps> = ({
                 color: theme.colors.grayscale.light1,
               }}
             >
-              {
-                checkedKeys?.filter(key =>
-                  currentTreeData?.some(item => item.key === key),
-                ).length
-              }
-              /{countVisibleItems(filteredData)}
+              {checkedKeys?.filter(key => currentTreeKeys.includes(key)).length}
+              /{collectCheckableKeys(filteredData).length}
             </div>
           )}
           {withToggle && (

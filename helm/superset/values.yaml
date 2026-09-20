@@ -250,7 +250,7 @@ configOverrides:
     # Header will be used to create set of header rows
     # note: index option should not be overridden
     from typing import Any
-    from superset.korus_plugin.korus_export_enum import ExcelExportHeaderKey, ExcelExportDictKey
+    from superset.korus_plugin.excel.enums import ExcelExportHeaderKey, ExcelExportDictKey
     ENABLE_PROXY_FIX = True
     EXCEL_EXPORT: dict[str, Any] = {
         ExcelExportDictKey.ENGINE : {
@@ -281,7 +281,7 @@ configOverrides:
                 "Location" : "title",
                 "Sort" : 40,
             },
-            "SEPARATOR" : {
+            "SEPARATOR_1" : {
                 "Type" : ExcelExportHeaderKey.SEPARATOR,
                 "Label" : "Выбранные селекторы:",
                 "Location" : "",
@@ -322,6 +322,24 @@ configOverrides:
                 "Label" : "Период сравнения",
                 "Location" : "selected_comparison_period",
                 "Sort" : 110, 
+            },
+            "SEPARATOR_2" : {
+                "Type" : ExcelExportHeaderKey.SEPARATOR,
+                "Label" : "",
+                "Location" : "",
+                "Sort" : 150,
+            },
+            "ADDITIONAL_HEADER" : {
+                "Type" : ExcelExportHeaderKey.ADD_HEADER,
+                "Label" : "Заголовок:",
+                "Location" : "",
+                "Sort" : 160,
+            },
+            "ADDITIONAL_SUBHEADER" : {
+                "Type" : ExcelExportHeaderKey.ADD_SUBHEADER,
+                "Label" : "Подзаголовок:",
+                "Location" : "",
+                "Sort" : 170,
             },
         }
     }
@@ -465,7 +483,7 @@ supersetNode:
     clickhouse_dwh_connection_name: ClickHouse common
     clickhouse_dwh_db: korus_superset_test_schema
     clickhouse_dwh_table: datamart_postview
-    clickhouse_dwh_host: rc1d-ogqe8pvrjik6lee2.mdb.yandexcloud.net
+    clickhouse_dwh_host: rc1b-1ehu7hnjqaqj6jf9.mdb.yandexcloud.net
     clickhouse_dwh_port: 8443
     clickhouse_dwh_user: test
     clickhouse_dwh_password: pass
@@ -960,12 +978,31 @@ init:
     {{- end }}
     if [ -f "{{ .Values.extraConfigMountPath }}/import_datasources.yaml" ]; then
       echo "Importing database connections.... "
+      {{- if .Values.haproxy.enabled }}
+      export CLICKHOUSE_DWH_HOST="{{ include "superset.fullname" . }}-haproxy.{{ .Release.Namespace }}"
+      export CLICKHOUSE_DWH_PORT="{{ .Values.haproxy.service.port }}"
+      echo "Using HAProxy for ClickHouse connection: ${CLICKHOUSE_DWH_HOST}:${CLICKHOUSE_DWH_PORT}"
+      {{- else }}
+      export CLICKHOUSE_DWH_HOST="${CLICKHOUSE_DWH_HOST}"
+      export CLICKHOUSE_DWH_PORT="${CLICKHOUSE_DWH_PORT}"
+      echo "Using direct ClickHouse connection: ${CLICKHOUSE_DWH_HOST}:${CLICKHOUSE_DWH_PORT}"
+      {{- end }}
       # копируем примонтированный шаблон конфигмапы в /tmp и добавляем в него секретные данные
       cat {{ .Values.extraConfigMountPath }}/import_datasources.yaml > /tmp/import_datasources.yaml
       CH_SQLALCHEMY_URI="clickhousedb://${CLICKHOUSE_DWH_USER}:XXXXXXXXXX@${CLICKHOUSE_DWH_HOST}:${CLICKHOUSE_DWH_PORT}/${CLICKHOUSE_DWH_DB}?verify=${CLICKHOUSE_DWH_VERIFY}"
       echo "  password: ${CLICKHOUSE_DWH_PSSWD}" >> /tmp/import_datasources.yaml
       echo "  database_name: ${CLICKHOUSE_DWH_DB_CONN_NAME}" >> /tmp/import_datasources.yaml
       echo "  sqlalchemy_uri: ${CH_SQLALCHEMY_URI}" >> /tmp/import_datasources.yaml
+      {{- if .Values.metaDatasource.enabled }}
+      # метабаза Superset как источник данных — те же креды, что у самого Superset
+      echo "Adding Superset metadata DB as datasource: {{ .Values.metaDatasource.connectionName }}"
+      META_SQLALCHEMY_URI="${DATABASE_DIALECT:-postgresql}://${DATABASE_USER}:XXXXXXXXXX@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_DB}"
+      echo "- database_name: {{ .Values.metaDatasource.connectionName }}" >> /tmp/import_datasources.yaml
+      echo "  sqlalchemy_uri: ${META_SQLALCHEMY_URI}" >> /tmp/import_datasources.yaml
+      echo "  password: ${DATABASE_PASSWORD}" >> /tmp/import_datasources.yaml
+      echo "  expose_in_sqllab: true" >> /tmp/import_datasources.yaml
+      echo "  allow_run_async: true" >> /tmp/import_datasources.yaml
+      {{- end }}
       superset import_datasources -p /tmp/import_datasources.yaml
     fi
     echo "Setting correct grants in database"
@@ -1075,3 +1112,59 @@ secretProvider:
     - name: PRODUCT_TABLE_NAME
     - name: DB_FACTS_TABLE_NAME
     - name: GLOBAL_ASYNC_QUERIES_JWT_SECRET
+
+# Подключить метабазу Superset (PostgreSQL) как источник данных в самом Superset.
+# Импортируется init-джобой под теми же DATABASE_* из Vault, что и сам Superset.
+metaDatasource:
+  enabled: false
+  connectionName: Superset metadata
+
+haproxy:
+  enabled: false
+  replicaCount: 1
+  image:
+    repository: haproxy
+    tag: 2.9-alpine
+    pullPolicy: IfNotPresent
+
+  service:
+    type: ClusterIP
+    port: 8123 # Единый порт для сервиса и контейнера
+
+  # 💡 Список серверов ClickHouse для проксирования
+  hosts:
+    - name: clickhouse-1
+      host: clickhouse.example.com
+      port: 8443
+    - name: clickhouse-2
+      host: clickhouse2.example.com
+      port: 8443
+  # ⚠️ ОТКЛЮЧЕНИЕ ПРОВЕРКИ СЕРТИФИКАТА (для self-signed сертификатов)
+  sslVerifyDisabled: true
+  # 🖇️ ВКЛЮЧЕНИЕ STICKY SESSIONS ПО IP
+  stickySession:
+    enabled: true
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+  # Health checks для HAProxy
+  livenessProbe:
+    tcpSocket:
+      port: 8123
+    initialDelaySeconds: 30
+    periodSeconds: 10
+  readinessProbe:
+    tcpSocket:
+      port: 8123
+    initialDelaySeconds: 5
+    periodSeconds: 5
+  # 🚀 Настройки автомасштабирования
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 80  

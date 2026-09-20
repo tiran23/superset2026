@@ -1,6 +1,14 @@
 import type { DataNode } from 'antd/es/tree';
 import { formatFulldesc } from '../../../../../FilterBar/utils';
+import {
+  AvailableProductsType,
+  BasicProductsResponse,
+  ProductLevelMap,
+} from '../../../../../FilterBar/types';
 import { ProductDictOption } from '../../../../../../../features/selectors/types';
+import { buildBasicProductKey } from './basicProductKey';
+
+export { buildBasicProductKey };
 
 export const calcSecondColWidth = (firstColWidth: number) => {
   const thirdColMinWidth = 25;
@@ -16,140 +24,83 @@ export const calcSecondColWidth = (firstColWidth: number) => {
 export const getKeys = (data: DataNode[]): (string | number)[] =>
   data.map(element => element.key);
 
-// export const generateKey = (type: string, title: string) =>
-//   `${type}-${title}`.replace(/\s+/g, '-').toLowerCase();
-export const generateKey = (title: string) => title;
-// title.replace(/\s+/g, '-').toLowerCase();
+// Maps the backend `basic_products` payload (returned by `product_set` when
+// mode is 'basic') to flat basic-product options.
+const transformBasicProducts = (basicProducts: BasicProductsResponse) =>
+  Object.entries(basicProducts || {}).map(([name, { h, cp }]) => {
+    const containedProducts = cp
+      .map(({ n, l, t }) => ({
+        name: formatFulldesc(n, { type: 'short' }),
+        level: l,
+        type: t,
+      }))
+      .sort((a, b) => a.level - b.level);
+    const deepest = containedProducts[containedProducts.length - 1];
+    const key = buildBasicProductKey(h, containedProducts);
 
-export const filterTree = (
-  treeData: ProductDictOption[],
-  selectedTypes: string[] = [],
-) => {
-  function filterNode(node) {
-    const safeSelectedTypes = Array.isArray(selectedTypes) ? selectedTypes : [];
-    const matchesTypeOrTitle =
-      safeSelectedTypes.includes(node.type) ||
-      safeSelectedTypes.includes(node.title);
-
-    if (matchesTypeOrTitle) {
-      const newNode = { ...node };
-      if (node.children) {
-        const filteredChildren = node.children
-          .map(filterNode)
-          .filter(Boolean)
-          .flat(Infinity);
-
-        if (filteredChildren.length > 0) {
-          newNode.children = filteredChildren;
-        } else {
-          delete newNode.children;
-        }
-      }
-      return newNode;
-    }
-
-    if (node.children) {
-      return node.children.map(filterNode).filter(Boolean);
-    }
-
-    return null;
-  }
-  const res = treeData.map(filterNode).flat(Infinity).filter(Boolean);
-  return res;
-};
-
-const mergeMetadata = (child, parent) => ({
-  ...parent,
-  ...child,
-  key: child.key,
-  title: child.title,
-});
-
-const flattenBasicTree = (
-  nodes,
-  parentTitle = '',
-  parentMeta = {},
-  parentSegments: { level: number; type: string; name: string }[] = [],
-) => {
-  let result = [];
-
-  nodes.forEach(node => {
-    const fullTitle = parentTitle
-      ? `${parentTitle}|-|${node.title}`
-      : node.title;
-    const currentSegment = {
-      level: node.level,
-      type: node.type,
-      name: formatFulldesc(node.title, { type: 'short' }),
+    return {
+      title: name,
+      fullTitle: cp.map(({ n }) => n).join('|-|'),
+      productMode: 'basic' as const,
+      key,
+      value: key,
+      label: name,
+      hierarchyId: h,
+      type: deepest?.type ?? '',
+      level: deepest?.level ?? 0,
+      containedProducts,
     };
-    const nextSegments = [...parentSegments, currentSegment];
-
-    if (node.children?.length) {
-      result = result.concat(
-        flattenBasicTree(
-          node.children,
-          fullTitle,
-          mergeMetadata(node, parentMeta),
-          nextSegments,
-        ),
-      );
-    } else {
-      const leaf = {
-        ...mergeMetadata(node, parentMeta),
-        fullTitle,
-        containedProducts: nextSegments,
-      };
-      result.push(leaf);
-    }
   });
 
-  return result;
+// Maps the backend `products` + `levels` payload (returned by `product_set`
+// in advanced mode) to a nested tree of options.
+const transformHierarchy = (
+  data: AvailableProductsType,
+  levelMap: ProductLevelMap[],
+  hierarchyId: number,
+): ProductDictOption[] => {
+  const mutate = (items: Record<string, any>, depth = 0): any[] =>
+    Object.entries(items).map(([key, item]) => {
+      const currentLevel = levelMap[depth] || { '#': '', n: '' };
+
+      const transformed: ProductDictOption = {
+        key,
+        title: item.n,
+        fullTitle: item.n,
+        productMode: 'advanced',
+        hierarchyId,
+        type: currentLevel.n,
+        level: Number(currentLevel['#']),
+      };
+
+      if (item.c) {
+        transformed.children = mutate(item.c, depth + 1);
+      }
+
+      return transformed;
+    });
+
+  return mutate(data, 0) as ProductDictOption[];
 };
 
-export const transformTree = (
-  filteredTree: any[],
-  flag: 'basic' | 'advanced',
-) => {
-  if (flag === 'advanced') return filteredTree;
-
-  const flatBasicList = flattenBasicTree(filteredTree);
-
-  const map = new Map<
-    string,
-    {
-      title: string;
-      fullTitle: string;
-      productMode: string;
-      key: string;
-      value: string;
-      hierarchyId: number;
-      containedProducts: {
-        level: number;
-        type: string;
-        name: string;
-      }[];
-    }
-  >();
-
-  flatBasicList.forEach(item => {
-    const formattedTitle = item.containedProducts
-      .map(prod => prod.name)
-      .join(' ');
-
-    if (!map.has(formattedTitle)) {
-      map.set(formattedTitle, {
-        title: formattedTitle,
-        fullTitle: item.fullTitle,
-        productMode: 'basic',
-        key: formattedTitle,
-        value: formattedTitle,
-        hierarchyId: item.hierarchyId,
-        containedProducts: item.containedProducts || [],
-      });
-    }
-  });
-
-  return Array.from(map.values());
+// Parses the products part of a `product_set` response into constructor
+// options: a nested tree in advanced mode, a flat basic-product list in
+// basic mode.
+export const transformProductSetResponse = (
+  json: {
+    products?: AvailableProductsType;
+    levels?: ProductLevelMap[];
+    basic_products?: BasicProductsResponse;
+  },
+  mode: 'basic' | 'advanced',
+  hierarchyId: number,
+): ProductDictOption[] => {
+  if (mode === 'basic') {
+    return transformBasicProducts(json.basic_products ?? {});
+  }
+  return json.products && json.levels
+    ? transformHierarchy(json.products, json.levels, hierarchyId)
+    : [];
 };
 
 /**

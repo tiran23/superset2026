@@ -29,6 +29,7 @@ import {
   TimeseriesAnnotationLayer,
 } from '@superset-ui/core';
 import { EchartsTimeseriesChartProps } from '../../src/types';
+import { EchartsTimeseriesSeriesType } from '../../src/Timeseries/types';
 import transformProps from '../../src/Timeseries/transformProps';
 
 describe('EchartsTimeseries transformProps', () => {
@@ -632,5 +633,67 @@ describe('Does transformProps transform series correctly', () => {
       'foo1, bar1': ['foo1', 'bar1'],
       'foo2, bar2': ['foo2', 'bar2'],
     });
+  });
+
+  it('should place segments_and_total labels on the visual stack edge when values mix signs', () => {
+    const updatedChartPropsConfig = {
+      ...chartPropsConfig,
+      formData: {
+        ...formData,
+        seriesType: EchartsTimeseriesSeriesType.Bar,
+        stackedValueLabelsMode: 'segments_and_total',
+        percentageThreshold: 0,
+      },
+      queriesData: [
+        {
+          data: [
+            {
+              'San Francisco': 10,
+              'New York': 5,
+              Boston: -3,
+              __timestamp: 599616000000,
+            },
+            {
+              'San Francisco': -4,
+              'New York': -6,
+              Boston: 0,
+              __timestamp: 599916000000,
+            },
+          ],
+        },
+      ],
+    };
+
+    const chartProps = new ChartProps(updatedChartPropsConfig);
+    const transformedSeries = transformProps(
+      chartProps as EchartsTimeseriesChartProps,
+    ).echartOptions.series as {
+      markPoint?: {
+        data?: {
+          coord: (string | number)[];
+          value: number;
+          label?: { position?: string };
+        }[];
+      };
+    }[];
+
+    const totalMarkPoints = transformedSeries.flatMap(
+      series => series.markPoint?.data ?? [],
+    );
+
+    expect(totalMarkPoints).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          coord: [599616000000, 15],
+          value: 12,
+          label: expect.objectContaining({ position: 'top' }),
+        }),
+        expect.objectContaining({
+          coord: [599916000000, -10],
+          value: -10,
+          label: expect.objectContaining({ position: 'bottom' }),
+        }),
+      ]),
+    );
   });
 });

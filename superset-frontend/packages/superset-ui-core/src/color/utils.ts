@@ -20,7 +20,7 @@ import tinycolor from 'tinycolor2';
 import getCategoricalSchemeRegistry from './CategoricalSchemeRegistrySingleton';
 import { getNamespace } from './CategoricalColorNamespace';
 import stringifyAndTrim from './stringifyAndTrim';
-import { IsolatedColorScale, RgbaColor } from './types';
+import { IsolatedColorScale } from './types';
 
 const rgbRegex = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/;
 export function getContrastingColor(color: string, thresholds = 186) {
@@ -55,74 +55,6 @@ export function getContrastingColor(color: string, thresholds = 186) {
   }
 
   return r * 0.299 + g * 0.587 + b * 0.114 > thresholds ? '#000' : '#FFF';
-}
-
-// нормализация rgb строки типа rbg(0, 0, 0) в RgbaColor
-export const normalizeRgbColor = (rgb: string): RgbaColor => {
-  let r = 0;
-  let g = 0;
-  let b = 0;
-
-  const matchColor = rgbRegex.exec(rgb);
-  if (!matchColor) {
-    throw new Error(`Invalid color: ${rgb}`);
-  }
-
-  r = parseInt(matchColor[1], 10);
-  g = parseInt(matchColor[2], 10);
-  b = parseInt(matchColor[3], 10);
-
-  return {
-    r,
-    g,
-    b,
-    a: 1,
-  };
-};
-
-// получение относительной яркости
-// формула из https://www.w3.org/WAI/GL/wiki/Relative_luminance
-const getRelativeLuminance = ({ r, g, b }: RgbaColor) =>
-  0.2126 *
-    (r / 255 <= 0.03928
-      ? r / 255 / 12.92
-      : ((r / 255 + 0.055) / 1.055) ** 2.4) +
-  0.7152 *
-    (g / 255 <= 0.03928
-      ? g / 255 / 12.92
-      : ((g / 255 + 0.055) / 1.055) ** 2.4) +
-  0.0722 *
-    (b / 255 <= 0.03928 ? b / 255 / 12.92 : ((b / 255 + 0.055) / 1.055) ** 2.4);
-
-// получение коэффициента контрастности между
-// цветом бекграунда и цветом контраста по WCAG
-export const getContrastRatio = (
-  backgroundColor: RgbaColor,
-  contrastColor: RgbaColor,
-) => {
-  const [lighter, darker] = [
-    getRelativeLuminance(backgroundColor),
-    getRelativeLuminance(contrastColor),
-  ].sort((a, b) => b - a);
-
-  return (lighter + 0.05) / (darker + 0.05);
-};
-
-// Универсальный выбор читаемого цвета подписи поверх заливки бара.
-// Использует контраст по относительной яркости (WCAG) вместо простого YIQ-порога,
-// что корректно отрабатывает на «средних» цветах вроде фиолетового.
-export function getReadableLabelColor(
-  backgroundColor: string,
-  candidates: string[] = ['#000000', '#FFFFFF'],
-): string {
-  const color = tinycolor(backgroundColor);
-  if (!color.isValid()) {
-    return '#000000';
-  }
-  return tinycolor
-    .mostReadable(color, candidates, { includeFallbackColors: false })
-    .toHexString()
-    .toUpperCase();
 }
 
 export function getAnalogousColors(colors: string[], results: number) {
@@ -202,23 +134,11 @@ export function rgbToHex(red: number, green: number, blue: number) {
  * @returns Функция (value: string) => string, которая возвращает цвет для значения
  *
  */
-export let globalColorSchemeOverride: string | undefined;
-export const setGlobalColorSchemeOverride = (scheme: string | undefined) => {
-  globalColorSchemeOverride = scheme;
-};
-
-export let globalSequentialColorSchemeOverride: string | undefined;
-export const setGlobalSequentialColorSchemeOverride = (
-  scheme: string | undefined,
-) => {
-  globalSequentialColorSchemeOverride = scheme;
-};
-
 export function getIsolatedColorScale(
   colorScheme?: string,
   colorNamespace?: string,
 ): IsolatedColorScale {
-  const scheme = getCategoricalSchemeRegistry().get(globalColorSchemeOverride ?? colorScheme);
+  const scheme = getCategoricalSchemeRegistry().get(colorScheme);
   const schemeColors = scheme?.colors ?? [];
   const colorMap = new Map<string, string>();
   let colorIndex = 0;

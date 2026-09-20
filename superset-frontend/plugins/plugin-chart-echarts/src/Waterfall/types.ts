@@ -26,7 +26,7 @@ import {
 } from '@superset-ui/core';
 import { BarDataItemOption } from 'echarts/types/src/chart/bar/BarSeries';
 import { CallbackDataParams } from 'echarts/types/src/util/types';
-import { BaseTransformedProps, LegendFormData } from '../types';
+import { BaseTransformedProps, LegendFormData, LegendMode } from '../types';
 
 export type WaterfallFormXTicksLayout =
   | '45°'
@@ -60,7 +60,7 @@ export type EchartsWaterfallFormData = QueryFormData &
   };
 
 export const DEFAULT_FORM_DATA: Partial<EchartsWaterfallFormData> = {
-  showLegend: true,
+  showLegend: LegendMode.Shown,
 };
 
 export interface EchartsWaterfallChartProps extends ChartProps {

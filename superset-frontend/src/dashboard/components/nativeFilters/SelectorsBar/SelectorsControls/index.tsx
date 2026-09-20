@@ -52,6 +52,17 @@ const dynamicWarningMessages: Record<string, string> = {
   ),
 };
 
+const selectionWarningMessages: Record<string, string> = {
+  set: t('Cannot apply all saved set elements due to quantity limitations'),
+  selection: t(
+    'Cannot apply all saved selection elements due to quantity limitations',
+  ),
+  filterSelection: t(
+    'Cannot apply all saved selection elements due to quantity limitations',
+  ),
+  default: t('Cannot apply all saved elements due to quantity limitations'),
+};
+
 const SelectorHeaderWithIcon = ({ label }) => (
   <SelectorHeader>
     <StyledSelectorIcon iconSize="l" />
@@ -165,6 +176,8 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
 
           const dynamicWarningTitle =
             dynamicWarningMessages[selector.optionsSource ?? 'default'];
+          const selectionWarningTitle =
+            selectionWarningMessages[selector.optionsSource ?? 'default'];
 
           return selector.isActive ? (
             <SelectWithCustomDropdown
@@ -187,9 +200,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
                       {!hasDynamicWarning && selector.hasSelectionWarning && (
                         <Tooltip
                           placement="right"
-                          title={t(
-                            'Cannot apply all saved selection elements due to quantity limitations',
-                          )}
+                          title={selectionWarningTitle}
                         >
                           <Icons.AlertSolid
                             iconSize="l"
@@ -225,6 +236,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
               }}
               options={limitedOptions}
               allowSelectAll
+              showSelectionCounter
               selectLimit={selector.dashboardQuantity || undefined}
               placeholder={t('Select a field')}
             />

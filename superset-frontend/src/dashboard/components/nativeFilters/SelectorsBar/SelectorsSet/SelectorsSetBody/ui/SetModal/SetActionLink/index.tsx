@@ -1,15 +1,16 @@
 import React, { useCallback, useState } from 'react';
 import { SetActionModal } from '../SetActionModal';
-import { SetModalType, ShareTypeValue } from '../../../../types';
+import { CopyTypeValue, SetModalType, ShareTypeValue } from '../../../../types';
 import { StyledButton } from '../../../style';
 
 export interface Props {
   modalType: SetModalType;
-  onConfirm: (type?: ShareTypeValue) => void;
+  onConfirm: (type?: ShareTypeValue | CopyTypeValue) => void;
   onClick?: () => void;
   children?: React.ReactNode;
   isExternalUser?: boolean;
   isSelectionMode?: boolean;
+  isDeepCopyDisabled?: boolean;
 }
 
 export const SetActionLink: React.FC<Props> = ({
@@ -19,6 +20,7 @@ export const SetActionLink: React.FC<Props> = ({
   children,
   isExternalUser,
   isSelectionMode,
+  isDeepCopyDisabled,
 }) => {
   const [isOpen, setOpen] = useState(false);
 
@@ -27,7 +29,7 @@ export const SetActionLink: React.FC<Props> = ({
   }, [setOpen]);
 
   const handleConfirm = useCallback(
-    (type: ShareTypeValue) => {
+    (type: ShareTypeValue | CopyTypeValue) => {
       if (onConfirm) {
         if (type) {
           onConfirm(type);
@@ -60,6 +62,7 @@ export const SetActionLink: React.FC<Props> = ({
         onSave={handleConfirm}
         onCancel={close}
         isExternalUser={isExternalUser}
+        isDeepCopyDisabled={isDeepCopyDisabled}
       />
     </>
   );

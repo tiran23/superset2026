@@ -20,7 +20,7 @@ const StyledModalBody = styled.div`
 interface SetActionModalProps {
   isOpen: boolean;
   onCancel: () => void;
-  onSave: (name: string) => boolean;
+  onSave: (name: string) => boolean | Promise<boolean>;
   type: 'rating' | 'selection';
 }
 
@@ -31,10 +31,19 @@ export const Modal = ({
   type,
 }: SetActionModalProps) => {
   const [name, setName] = useState('');
+  // Saving a dynamic selection re-fetches its products, so guard against a
+  // second submit while the request is in flight.
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSave = () => {
-    const success = onSave(name.trim());
-    if (success) setName('');
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const success = await onSave(name.trim());
+      if (success) setName('');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const title =
@@ -57,7 +66,7 @@ export const Modal = ({
       zIndex={1000}
       footer={[
         <Button onClick={onCancel}>{t('Cancel')}</Button>,
-        <Button onClick={handleSave} buttonStyle="primary">
+        <Button onClick={handleSave} buttonStyle="primary" loading={isSaving}>
           {t('Apply')}
         </Button>,
       ]}

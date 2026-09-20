@@ -1,5 +1,6 @@
 import React, { ReactChild } from 'react';
 import moment, { Moment } from 'moment';
+import { t } from '@superset-ui/core';
 
 export const getTextFromElement = (element: string | ReactChild) => {
   if (typeof element === 'string') {
@@ -127,6 +128,53 @@ export const getLimitFromPeriodValue = (
   }
 
   return null;
+};
+
+const customPeriodRegex = /^[MW] \d{4} \d{2}:[MW] \d{4} \d{2}$/; // 'M 2024 01:M 2024 12'
+
+const activeMomentLocale = () => (t('ru') === 'Русский' ? 'ru' : 'en');
+
+export const getPeriodDateFormat = (isWeekMode: boolean) =>
+  isWeekMode ? `W [${t('week of')}] GGGG` : 'MMMM YYYY';
+
+/**
+ * The readable period range: 'январь 2024 - март 2024'. Used both as the default
+ * name of a period being created and as the decoded value shown for an existing
+ * one, so the two can never drift apart.
+ */
+export const formatPeriodRange = (
+  from: Moment,
+  to: Moment,
+  isWeekMode: boolean,
+  locale = activeMomentLocale(),
+) => {
+  const dateFormat = getPeriodDateFormat(isWeekMode);
+  return `${from.clone().locale(locale).format(dateFormat)} - ${to
+    .clone()
+    .locale(locale)
+    .format(dateFormat)}`;
+};
+
+const parseCustomPeriodDate = (date: string, isWeekMode: boolean) => {
+  const [, year, timeUnit] = date.split(' ');
+  return isWeekMode
+    ? moment().isoWeekYear(+year).isoWeek(+timeUnit).startOf('isoWeek')
+    : moment(`${year}-${timeUnit}`, 'YYYY-MM');
+};
+
+/**
+ * Decodes a saved custom period value ('M 2024 01:M 2024 03') back into the
+ * range the name was built from. Non-custom values (server presets like
+ * 'last_month') are returned untouched.
+ */
+export const formatCustomPeriodRange = (value: string, isWeekMode: boolean) => {
+  if (!customPeriodRegex.test(value)) return value;
+
+  const [from, to] = value
+    .split(':')
+    .map(date => parseCustomPeriodDate(date, isWeekMode));
+
+  return formatPeriodRange(from, to, isWeekMode);
 };
 
 function parseDateValues(date: string) {

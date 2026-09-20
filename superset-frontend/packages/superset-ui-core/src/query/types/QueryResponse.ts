@@ -79,6 +79,7 @@ export interface ChartDataResponseResult {
     | 'timed_out';
   from_dttm: number | null;
   to_dttm: number | null;
+  estimatedFacts?: string[];
 }
 
 export interface TimeseriesChartDataResponseResult

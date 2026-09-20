@@ -48,10 +48,44 @@ import {
 import { defaultLegendPadding } from '../defaults';
 import {
   EchartsTimeseriesSeriesType,
+  LegendMode,
+  LegendModeInput,
   LegendOrientation,
   LegendType,
   StackType,
 } from '../types';
+
+export function normalizeLegendMode(value: unknown): LegendMode {
+  if (value === true || value === LegendMode.Shown) return LegendMode.Shown;
+  if (value === LegendMode.Reserved) return LegendMode.Reserved;
+  return LegendMode.Hidden;
+}
+
+export function isLegendShown(value: unknown): boolean {
+  return normalizeLegendMode(value) !== LegendMode.Hidden;
+}
+
+export function isLegendReserved(value: unknown): boolean {
+  return normalizeLegendMode(value) === LegendMode.Reserved;
+}
+
+function getReservedLegendOverrides(
+  baseTextStyle?: LegendComponentOption['textStyle'],
+): Partial<LegendComponentOption> {
+  return {
+    selectedMode: false,
+    silent: true,
+    itemStyle: { opacity: 0, borderColor: 'transparent' },
+    lineStyle: { opacity: 0 },
+    textStyle: { ...(baseTextStyle || {}), color: 'transparent' },
+    inactiveColor: 'transparent',
+    tooltip: { show: false },
+    selector: false,
+    pageIconColor: 'transparent',
+    pageIconInactiveColor: 'transparent',
+    pageTextStyle: { color: 'transparent' },
+  } as unknown as Partial<LegendComponentOption>;
+}
 
 function isDefined<T>(value: T | undefined | null): boolean {
   return value !== undefined && value !== null;
@@ -111,6 +145,47 @@ function transformNumeric(value: any) {
   if (!value || typeof value === 'number') return value;
   const canBeNumber = !isNaN(value) && !isNaN(parseFloat(value));
   return canBeNumber ? +value : undefined;
+}
+
+/**
+ * Visual stack edges for samesign stacking: positives grow up from 0,
+ * negatives grow down. Algebraic total is not the label coordinate when
+ * a bar mixes signs.
+ */
+export function extractStackedSignTotals(
+  series: SeriesOption[],
+  opts: {
+    isHorizontal?: boolean;
+    legendState?: LegendState;
+  } = {},
+): {
+  positiveStackedValues: number[];
+  negativeStackedValues: number[];
+} {
+  const { isHorizontal = false, legendState } = opts;
+  const valueIndex = isHorizontal ? 0 : 1;
+  const dataLength = ((series[0]?.data as unknown[]) || []).length;
+  const positiveStackedValues = new Array(dataLength).fill(0);
+  const negativeStackedValues = new Array(dataLength).fill(0);
+
+  series.forEach(entry => {
+    if (entry.id && legendState && !legendState[entry.id as string]) {
+      return;
+    }
+    ((entry.data as unknown[]) || []).forEach((datum, dataIndex) => {
+      const value = Array.isArray(datum) ? datum[valueIndex] : undefined;
+      if (typeof value !== 'number') {
+        return;
+      }
+      if (value > 0) {
+        positiveStackedValues[dataIndex] += value;
+      } else if (value < 0) {
+        negativeStackedValues[dataIndex] += value;
+      }
+    });
+  });
+
+  return { positiveStackedValues, negativeStackedValues };
 }
 
 export function extractShowValueIndexes(
@@ -329,6 +404,7 @@ export function sortDataByCustomRule(
     customSortAscending?: boolean;
     xAxis?: string;
     selectedSelectors?: any;
+    useSortByFact?: boolean;
   },
 ): Array<{ row: DataRecord; totalStackedValue: number }> {
   const {
@@ -338,10 +414,11 @@ export function sortDataByCustomRule(
     customSortAscending = true,
     xAxis = DTTM_ALIAS,
     selectedSelectors,
+    useSortByFact,
   } = opts;
 
   // Если флаг выключен, возвращаем данные без изменений
-  if (!enableCustomSort || !customSortBy) {
+  if (!enableCustomSort || !customSortBy || useSortByFact) {
     return sortedRows;
   }
 
@@ -471,6 +548,78 @@ export function sortDataByCustomRule(
   return sortedRows;
 }
 
+/**
+ * Индексы строк, попадающих в факт-лимит по оси. Повторяет отбор, который
+ * делал limitByAxis (customSettingsHelpers.ts) — у него две разные ветки, и
+ * ветка выбирается по тому, задан ли `data` у категориальной оси. Для бара это
+ * ровно признак «есть ли x_axis_substitute»: только при нём transformProps
+ * заполняет xAxis.data (xAxisRaw).
+ *
+ * `hasExplicitAxisData = false` — ветка `filter((point, index) => index < limit)`:
+ * позиционный срез первых N строк.
+ *
+ * `hasExplicitAxisData = true` — ветка с `allowed = new Set(axisLabels.slice(0, limit))`
+ * и фильтром точек по вхождению: множество строится по первым N *позициям*
+ * (а не по N уникальным значениям), затем проходят все строки с такими
+ * значениями. При дублях внутри первых N позиций уникальных категорий
+ * получается меньше, чем limit, — это и есть прежнее поведение.
+ *
+ * Возвращает null, если лимит не применяется, — вызывающая сторона по этому
+ * же признаку понимает, что трогать ничего не нужно.
+ */
+export function getFactLimitedIndices(
+  axisValues: unknown[],
+  factRowLimit?: number | null,
+  hasExplicitAxisData = false,
+): number[] | null {
+  if (!factRowLimit || factRowLimit <= 0) {
+    return null;
+  }
+
+  if (!hasExplicitAxisData) {
+    return axisValues.slice(0, factRowLimit).map((_value, index) => index);
+  }
+
+  const allowed = new Set<unknown>(axisValues.slice(0, factRowLimit));
+  const indices: number[] = [];
+  axisValues.forEach((value, index) => {
+    if (allowed.has(value)) {
+      indices.push(index);
+    }
+  });
+
+  return indices;
+}
+
+/**
+ * Оставляет строки с указанными индексами и зеркалит остаток, если включён
+ * `x_axis_sort_asc`.
+ *
+ * Применяется до сборки серий, а не в applyFactLimitsToOptions, потому что
+ * зеркалить порядок можно только здесь: showValueIndexes, totalStackedValues
+ * и thresholdValues захватываются форматтерами лейблов и адресуются по
+ * dataIndex.
+ *
+ * Дженерик, потому что отбор нужно применить ко всем позиционным массивам,
+ * выровненным по строкам оси, а не только к самим строкам.
+ */
+export function applyFactSortLimitAndMirror<T>(
+  items: T[],
+  opts: {
+    keptIndices?: number[] | null;
+    xAxisSortAsc?: boolean;
+  },
+): T[] {
+  const { keptIndices, xAxisSortAsc } = opts;
+
+  if (!keptIndices) {
+    return items;
+  }
+
+  const limited = keptIndices.map(index => items[index]);
+  return xAxisSortAsc ? limited.reverse() : limited;
+}
+
 export function extractSeries(
   data: DataRecord[],
   opts: {
@@ -489,6 +638,8 @@ export function extractSeries(
     xAxisSortSeries?: SortSeriesType;
     xAxisSortSeriesAscending?: boolean;
     enableCustomSort?: boolean;
+    useSortByFact?: boolean;
+    factLimitedIndices?: number[] | null;
   } = {},
   selectedSelectors: any,
 ): [SeriesOption[], number[], number | undefined] {
@@ -508,6 +659,8 @@ export function extractSeries(
     xAxisSortAsc,
     xAxisSortSeriesAscending,
     enableCustomSort,
+    useSortByFact,
+    factLimitedIndices,
   } = opts;
   if (data.length === 0) return [[], [], undefined];
   const rows: DataRecord[] = data.map(datum => ({
@@ -565,7 +718,22 @@ export function extractSeries(
     customSortAscending,
     xAxis,
     selectedSelectors,
+    useSortByFact,
   });
+
+  // при сортировке по факту режем ось по факт-лимиту и зеркалим порядок
+  sortedRows = applyFactSortLimitAndMirror(sortedRows, {
+    keptIndices: factLimitedIndices,
+    xAxisSortAsc,
+  });
+
+  // «Сосед» для fillNeighborValue — это соседняя точка в итоговом порядке оси.
+  // Факт-лимит порядок и длину меняет гарантированно, поэтому
+  // для него берём итоговые строки; в остальных случаях — прежняя ссылка,
+  // чтобы не задеть поведение других графиков.
+  const neighborRows = factLimitedIndices
+    ? sortedRows.map(({ row }) => row)
+    : rows;
 
   let minPositiveValue: number | undefined;
   const finalSeries = sortedSeries.map(name => ({
@@ -582,7 +750,8 @@ export function extractSeries(
           minPositiveValue = currentValue;
         }
         const isNextToDefinedValue =
-          isDefined(rows[idx - 1]?.[name]) || isDefined(rows[idx + 1]?.[name]);
+          isDefined(neighborRows[idx - 1]?.[name]) ||
+          isDefined(neighborRows[idx + 1]?.[name]);
         const isFillNeighborValue =
           !isDefined(currentValue) &&
           isNextToDefinedValue &&
@@ -681,7 +850,7 @@ export function extractGroupbyLabel({
 export function getLegendProps(
   type: LegendType,
   orientation: LegendOrientation,
-  show: boolean,
+  show: LegendModeInput,
   theme: SupersetTheme,
   zoomable = false,
   legendState?: LegendState,
@@ -692,7 +861,7 @@ export function getLegendProps(
     )
       ? 'horizontal'
       : 'vertical',
-    show,
+    show: isLegendShown(show),
     type,
     selected: legendState,
     selector: [
@@ -730,6 +899,16 @@ export function getLegendProps(
       legend.left = TIMESERIES_CONSTANTS.gridOffsetLeft;
       break;
   }
+  if (isLegendReserved(show)) {
+    Object.assign(
+      legend,
+      getReservedLegendOverrides(
+        (legend as LegendComponentOption).textStyle as
+          | LegendComponentOption['textStyle']
+          | undefined,
+      ),
+    );
+  }
   return legend;
 }
 
@@ -737,7 +916,7 @@ export function getAdvancedLegendProps(
   type: LegendType,
   fontSize: number,
   orientation: LegendOrientation,
-  show: boolean,
+  show: LegendModeInput,
   theme: SupersetTheme,
   zoomable = false,
   legendState?: LegendState,
@@ -748,7 +927,7 @@ export function getAdvancedLegendProps(
     )
       ? 'horizontal'
       : 'vertical',
-    show,
+    show: isLegendShown(show),
     textStyle: {
       fontSize,
     },
@@ -789,11 +968,21 @@ export function getAdvancedLegendProps(
       legend.left = TIMESERIES_CONSTANTS.gridOffsetLeft;
       break;
   }
+  if (isLegendReserved(show)) {
+    Object.assign(
+      legend,
+      getReservedLegendOverrides(
+        (legend as LegendComponentOption).textStyle as
+          | LegendComponentOption['textStyle']
+          | undefined,
+      ),
+    );
+  }
   return legend;
 }
 
 export function getChartPadding(
-  show: boolean,
+  show: LegendModeInput,
   orientation: LegendOrientation,
   margin?: string | number | null,
   padding?: { top?: number; bottom?: number; left?: number; right?: number },
@@ -805,7 +994,7 @@ export function getChartPadding(
   top: number;
 } {
   let legendMargin;
-  if (!show) {
+  if (!isLegendShown(show)) {
     legendMargin = 0;
   } else if (
     margin === null ||

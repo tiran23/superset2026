@@ -526,6 +526,9 @@ export class TableRenderer extends React.Component {
       i += colSpan;
     }
 
+    const totalCellLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
     const totalCell =
       attrIdx === 0 && rowTotals ? (
         <th
@@ -542,9 +545,7 @@ export class TableRenderer extends React.Component {
             true,
           )}
         >
-          {t('Total (%(aggregatorName)s)', {
-            aggregatorName: t(this.props.aggregatorName),
-          })}
+          {totalCellLabel}
         </th>
       ) : null;
 
@@ -568,6 +569,9 @@ export class TableRenderer extends React.Component {
       namesMapping,
     } = pivotSettings;
     const { pinFirstCol } = this.props.tableOptions;
+    const rowHdrTotalLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
     return (
       <tr key="rowHdr">
         {rowAttrs.map((r, i) => {
@@ -658,11 +662,7 @@ export class TableRenderer extends React.Component {
             true,
           )}
         >
-          {colAttrs.length === 0
-            ? t('Total (%(aggregatorName)s)', {
-                aggregatorName: t(this.props.aggregatorName),
-              })
-            : null}
+          {colAttrs.length === 0 ? rowHdrTotalLabel : null}
         </th>
       </tr>
     );
@@ -694,6 +694,7 @@ export class TableRenderer extends React.Component {
       dateFormatters,
       pinFirstCol,
       pinFirstRow,
+      disableLineWrap,
     } = this.props.tableOptions;
     const flatRowKey = flatKey(rowKey);
 
@@ -737,6 +738,11 @@ export class TableRenderer extends React.Component {
             className={valueCellClassName}
             rowSpan={rowSpan}
             colSpan={colSpan}
+            title={
+              disableLineWrap
+                ? String(headerCellFormattedValue ?? '')
+                : undefined
+            }
             style={
               pinFirstCol
                 ? {
@@ -779,6 +785,7 @@ export class TableRenderer extends React.Component {
           key="rowKeyBuffer"
           colSpan={rowAttrs.length - rowKey.length + colIncrSpan}
           rowSpan={1}
+          title={disableLineWrap ? t('Subtotal') : undefined}
           onClick={this.clickHeaderHandler(
             pivotData,
             rowKey,
@@ -824,16 +831,18 @@ export class TableRenderer extends React.Component {
         ? { fontWeight: 'bold' }
         : { backgroundColor };
 
+      const formattedAggValue = agg.format(aggValue);
       return (
         <td
           role="gridcell"
           className="pvtVal"
           key={`pvtVal-${flatColKey}`}
+          title={disableLineWrap ? String(formattedAggValue ?? '') : undefined}
           onClick={rowClickHandlers[flatColKey]}
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={style}
         >
-          {agg.format(aggValue)}
+          {formattedAggValue}
         </td>
       );
     });
@@ -842,15 +851,17 @@ export class TableRenderer extends React.Component {
     if (rowTotals) {
       const agg = pivotData.getAggregator(rowKey, []);
       const aggValue = agg.value();
+      const formattedTotal = agg.format(aggValue);
       totalCell = (
         <td
           role="gridcell"
           key="total"
           className="pvtTotal"
+          title={disableLineWrap ? String(formattedTotal ?? '') : undefined}
           onClick={rowTotalCallbacks[flatRowKey]}
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
         >
-          {agg.format(aggValue)}
+          {formattedTotal}
         </td>
       );
     }
@@ -890,13 +901,17 @@ export class TableRenderer extends React.Component {
       colTotalCallbacks,
       grandTotalCallback,
     } = pivotSettings;
-    const { pinFirstCol } = this.props.tableOptions;
+    const { pinFirstCol, disableLineWrap } = this.props.tableOptions;
+    const totalsRowLabel = t('Total (%(aggregatorName)s)', {
+      aggregatorName: t(this.props.aggregatorName),
+    });
 
     const totalLabelCell = (
       <th
         key="label"
         className="pvtTotalLabel pvtRowTotalLabel"
         colSpan={rowAttrs.length + Math.min(colAttrs.length, 1)}
+        title={disableLineWrap ? totalsRowLabel : undefined}
         style={pinFirstCol ? { position: 'sticky', left: 0 } : undefined}
         onClick={this.clickHeaderHandler(
           pivotData,
@@ -908,9 +923,7 @@ export class TableRenderer extends React.Component {
           true,
         )}
       >
-        {t('Total (%(aggregatorName)s)', {
-          aggregatorName: t(this.props.aggregatorName),
-        })}
+        {totalsRowLabel}
       </th>
     );
 
@@ -918,17 +931,19 @@ export class TableRenderer extends React.Component {
       const flatColKey = flatKey(colKey);
       const agg = pivotData.getAggregator([], colKey);
       const aggValue = agg.value();
+      const formattedAggValue = agg.format(aggValue);
 
       return (
         <td
           role="gridcell"
           className="pvtTotal pvtRowTotal"
           key={`total-${flatColKey}`}
+          title={disableLineWrap ? String(formattedAggValue ?? '') : undefined}
           onClick={colTotalCallbacks[flatColKey]}
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
           style={{ padding: '5px' }}
         >
-          {agg.format(aggValue)}
+          {formattedAggValue}
         </td>
       );
     });
@@ -937,15 +952,19 @@ export class TableRenderer extends React.Component {
     if (rowTotals) {
       const agg = pivotData.getAggregator([], []);
       const aggValue = agg.value();
+      const formattedGrandTotal = agg.format(aggValue);
       grandTotalCell = (
         <td
           role="gridcell"
           key="total"
           className="pvtGrandTotal pvtRowTotal"
+          title={
+            disableLineWrap ? String(formattedGrandTotal ?? '') : undefined
+          }
           onClick={grandTotalCallback}
           onContextMenu={e => this.props.onContextMenu(e, undefined, undefined)}
         >
-          {agg.format(aggValue)}
+          {formattedGrandTotal}
         </td>
       );
     }
@@ -1017,8 +1036,12 @@ export class TableRenderer extends React.Component {
       ...this.cachedBasePivotSettings,
     };
 
+    const { disableLineWrap } = this.props.tableOptions || {};
     return (
-      <Styles isDashboardEditMode={this.isDashboardEditMode()}>
+      <Styles
+        isDashboardEditMode={this.isDashboardEditMode()}
+        disableLineWrap={disableLineWrap}
+      >
         <table className="pvtTable" role="grid">
           <thead ref={this.theadRef}>
             {colAttrs.map((c, j) =>

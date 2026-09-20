@@ -1,4 +1,4 @@
-import { SetActionModalType, ShareType } from './constants';
+import { CopyType, SetActionModalType, ShareType } from './constants';
 import { setSelectionMode } from '../../constants';
 
 export type SelectionApiType =
@@ -33,10 +33,19 @@ export interface CreateSelectorsSetResponse {
   value_type?: SelectionApiType;
 }
 
+export const COPY_TYPE = {
+  mine: 'mine',
+  shared: 'shared',
+} as const;
+
+export type CopyType = (typeof COPY_TYPE)[keyof typeof COPY_TYPE];
+
 export type UserSelectorsSet = {
   id: number;
   name: string;
   updated_at: string;
+  contain_dynamic: boolean;
+  custom_product_ids: number[];
   is_mine: boolean;
   owner_username: string;
   is_shared?: boolean;
@@ -50,6 +59,7 @@ export type GetSelectorsSetsResponse = {
   result: UserSelectorsSet[];
   can_create: boolean;
   created_count: number;
+  available_custom_count: number;
   set_limit: number;
 };
 
@@ -110,3 +120,5 @@ export type SetModalType =
   (typeof SetActionModalType)[keyof typeof SetActionModalType];
 
 export type ShareTypeValue = (typeof ShareType)[keyof typeof ShareType];
+
+export type CopyTypeValue = (typeof CopyType)[keyof typeof CopyType];

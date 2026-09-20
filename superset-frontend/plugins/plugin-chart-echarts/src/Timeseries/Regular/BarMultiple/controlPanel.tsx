@@ -55,6 +55,8 @@ import {
   richTooltipSection,
   seriesOrderSection,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   showHeaderMetrics,
   showHeaderPeriod,
   showValueSection,
@@ -544,6 +546,8 @@ const config: ControlPanelConfig = {
         [showHeaderMetrics],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {

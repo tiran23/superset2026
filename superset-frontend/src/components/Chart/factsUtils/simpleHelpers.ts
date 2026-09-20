@@ -3,6 +3,7 @@
 import { t } from '@superset-ui/core';
 import { PeriodNameMappingOption } from 'src/dashboard/reducers/customizeSlice';
 import { InitialState } from 'src/dashboard/features/selectors/types';
+import { getProductDataTag } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
 import { CoordinateKeys } from './types';
 
 export const JOIN_SYMBOL = '|<--|';
@@ -382,15 +383,19 @@ export const formPeriods = (
   needTranslate = false,
   addPeriodKey = false,
 ) => {
-  const { period = [], comparison_period = [] } = query?.selected_period || {
+  const {
+    period = [],
+    comparison_period = [],
+    comparison_period_prev = [],
+  } = query?.selected_period || {
     period: [],
     comparison_period: [],
+    comparison_period_prev: [],
   };
 
-  const periodListValues =
-    groupByPeriod && period?.length > 1
-      ? [needTranslate ? t('Period') : 'period']
-      : [...period];
+  const periodListValues = groupByPeriod
+    ? [needTranslate ? t('Period') : 'period']
+    : [...period];
   // уже не нужно но пока оставим
   // ||
   //   filteredData
@@ -403,10 +408,13 @@ export const formPeriods = (
   //     )
   //     .map((item: any) => item[coordinateKeys.period]);
   // список периодов сравнения
-  const comparsionPeriodListValues =
-    groupByPeriod && comparison_period?.length > 1
-      ? [needTranslate ? t('Comparison Period') : 'comparison_period']
-      : [...comparison_period];
+  const comparsionPeriodListValues = groupByPeriod
+    ? [needTranslate ? t('Comparison Period') : 'comparison_period']
+    : [...comparison_period];
+
+  const comparisonPeriodPrevListValues = groupByPeriod
+    ? [needTranslate ? t('Comparison Period - 1') : 'comparison_period_prev']
+    : [...comparison_period_prev];
   // ||
   //   filteredData
   //     .filter((item: any) =>
@@ -421,6 +429,7 @@ export const formPeriods = (
   if (addPeriodKey) {
     const periodKey = 'period';
     const comparisonPeriodKey = 'comparison_period';
+    const comparisonPeriodPrevKey = 'comparison_period_prev';
 
     periodListValues.forEach((period: string, index: number) => {
       periodListValues[index] = `${period}${JOIN_SYMBOL}${periodKey}`;
@@ -429,9 +438,17 @@ export const formPeriods = (
       comparsionPeriodListValues[index] =
         `${period}${JOIN_SYMBOL}${comparisonPeriodKey}`;
     });
+    comparisonPeriodPrevListValues.forEach((period: string, index: number) => {
+      comparisonPeriodPrevListValues[index] =
+        `${period}${JOIN_SYMBOL}${comparisonPeriodPrevKey}`;
+    });
   }
 
-  return { periodListValues, comparsionPeriodListValues };
+  return {
+    periodListValues,
+    comparsionPeriodListValues,
+    comparisonPeriodPrevListValues,
+  };
 };
 
 export const addNullElementsToData = (
@@ -646,6 +663,327 @@ export const addNullKeysToData = (
   });
 };
 
+const toSelectedOptionsArray = (selectedOptions: any): any[] => {
+  if (!selectedOptions) return [];
+  return Array.isArray(selectedOptions) ? selectedOptions : [selectedOptions];
+};
+
+const getSelectorProductLabel = (option: any): string => {
+  if (!option) return '';
+  if (option.productMode === 'basic') {
+    return option.label || option.fullTitle || option.title || '';
+  }
+  return option.fullTitle || option.title || option.label || '';
+};
+
+const getSelectorMarketLabel = (option: any): string =>
+  option?.label || option?.MKT_NAME || '';
+
+const getSelectorTag = (option: any): string =>
+  // Базовые продукты приходят в данных под меткой-комбинацией, а не под своим
+  // ключом селекции — сопоставляем строки по ней.
+  getProductDataTag(option) || option?.MKT_TAG || option?.PROD_TAG || '';
+
+type SelectorDimension = {
+  tag: string;
+  label: string;
+  isTotal: boolean;
+};
+
+const MARKET_NAME_KEY = 'mkt_name';
+
+/** Разбивает аргументы SQL-функции с учётом строковых литералов. */
+const splitSqlFunctionArgs = (argsString: string): string[] => {
+  const args: string[] = [];
+  let current = '';
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < argsString.length; i += 1) {
+    const char = argsString[i];
+    if (quote) {
+      current += char;
+      if (char === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      current += char;
+      continue;
+    }
+    if (char === ',') {
+      args.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+
+  if (current.trim()) {
+    args.push(current.trim());
+  }
+
+  return args;
+};
+
+/**
+ * Вычисляет простые sqlExpression колонок groupby:
+ * - прямая ссылка на поле (per_name, fulldesc, ...)
+ * - CONCAT(field, 'literal', field, ...)
+ */
+export const evaluateGroupbySqlExpression = (
+  sqlExpression: string,
+  values: Record<string, string>,
+): string | null => {
+  if (!sqlExpression || typeof sqlExpression !== 'string') {
+    return null;
+  }
+
+  const trimmed = sqlExpression.trim();
+  if (values[trimmed] !== undefined) {
+    return values[trimmed];
+  }
+
+  const concatMatch = /^CONCAT\s*\(([\s\S]*)\)$/i.exec(trimmed);
+  if (!concatMatch) {
+    return null;
+  }
+
+  return splitSqlFunctionArgs(concatMatch[1])
+    .map(arg => {
+      const literalMatch = /^'(.*)'$/.exec(arg) || /^"(.*)"$/.exec(arg);
+      if (literalMatch) {
+        return literalMatch[1];
+      }
+      if (values[arg] !== undefined) {
+        return values[arg];
+      }
+      return '';
+    })
+    .join('');
+};
+
+const getGroupbyColumnDefs = (formData: any, query: any): any[] => {
+  const fromFormData = Array.isArray(formData?.groupby) ? formData.groupby : [];
+  const fromQuery = Array.isArray(query?.columns) ? query.columns : [];
+  return [...fromFormData, ...fromQuery];
+};
+
+/**
+ * Дополняет data недостающими комбинациями product × market × period
+ * из селекторов. Для отсутствующих строк выставляет 0 только в "своём"
+ * слоте фактов (_CUR/_COMP + ''/_TM/_TP/_TP_TM), остальные факты — null.
+ */
+export const fillMissingSelectorRows = (
+  data: any[] = [],
+  formData: any,
+  query: any,
+  coordinateKeys: CoordinateKeys,
+  state?: any,
+): any[] => {
+  const selectors =
+    formData?.selectors?.selectors ||
+    state?.selectors?.selectors ||
+    formData?.selectors ||
+    {};
+
+  const groupByPeriod = Boolean(formData?.group_by_period);
+  const useComparisonPeriodPrev = Boolean(formData?.use_comparison_period_prev);
+
+  // Те же периоды, что дальше в calculateColumnsValues:
+  // при group_by_period — 'period' / 'comparison_period' [/ 'comparison_period_prev'],
+  // иначе — значения из selected_period.
+  const {
+    periodListValues,
+    comparsionPeriodListValues,
+    comparisonPeriodPrevListValues,
+  } = formPeriods(query, groupByPeriod, false, false);
+
+  const periodEntries: { period: string; periodType: string }[] = [
+    ...periodListValues.map(period => ({
+      period,
+      periodType: coordinateKeys.periodTypes.current,
+    })),
+    ...comparsionPeriodListValues.map(period => ({
+      period,
+      periodType: coordinateKeys.periodTypes.previous,
+    })),
+  ];
+
+  if (useComparisonPeriodPrev) {
+    const prevPeriods = groupByPeriod
+      ? ['comparison_period_prev']
+      : comparisonPeriodPrevListValues;
+    prevPeriods.forEach(period => {
+      if (!period) return;
+      periodEntries.push({
+        period,
+        periodType: coordinateKeys.periodTypes.previous,
+      });
+    });
+  }
+
+  if (!periodEntries.length) {
+    return data;
+  }
+
+  const colnames: string[] =
+    Array.isArray(query?.colnames) && query.colnames.length > 0
+      ? query.colnames
+      : Object.keys(data[0] || {});
+
+  if (!colnames.length) {
+    return data;
+  }
+
+  const products: SelectorDimension[] = [
+    ...toSelectedOptionsArray(selectors.product?.selectedOptions).map(
+      (option: any) => ({
+        tag: getSelectorTag(option),
+        label: getSelectorProductLabel(option),
+        isTotal: false,
+      }),
+    ),
+    ...toSelectedOptionsArray(selectors.productAll?.selectedOptions).map(
+      (option: any) => ({
+        tag: getSelectorTag(option),
+        label: getSelectorProductLabel(option),
+        isTotal: true,
+      }),
+    ),
+  ].filter(item => item.tag);
+
+  const markets: SelectorDimension[] = [
+    ...toSelectedOptionsArray(selectors.market?.selectedOptions).map(
+      (option: any) => ({
+        tag: getSelectorTag(option),
+        label: getSelectorMarketLabel(option),
+        isTotal: false,
+      }),
+    ),
+    ...toSelectedOptionsArray(selectors.marketAll?.selectedOptions).map(
+      (option: any) => ({
+        tag: getSelectorTag(option),
+        label: getSelectorMarketLabel(option),
+        isTotal: true,
+      }),
+    ),
+  ].filter(item => item.tag);
+
+  if (!products.length || !markets.length) {
+    return data;
+  }
+
+  const getTotalPostfix = (
+    product: SelectorDimension,
+    market: SelectorDimension,
+  ) => {
+    if (product.isTotal && market.isTotal) {
+      return coordinateKeys.totalProductTotalMarket;
+    }
+    if (product.isTotal) {
+      return coordinateKeys.totalProduct;
+    }
+    if (market.isTotal) {
+      return coordinateKeys.totalMarket;
+    }
+    return '';
+  };
+
+  const existingKeys = new Set<string>();
+  data.forEach(item => {
+    const product = item[coordinateKeys.product] || '';
+    const market = item[coordinateKeys.market] || '';
+    const period = item[coordinateKeys.period] || '';
+    existingKeys.add(`${product}|||${market}|||${period}`);
+  });
+
+  // Колонки groupby с sqlExpression (например CONCAT(mkt_name, '|<--|', mkt_tag) → "Рынки")
+  const columnByLabel = new Map<string, any>();
+  getGroupbyColumnDefs(formData, query).forEach((column: any) => {
+    if (column && typeof column === 'object' && column.label) {
+      columnByLabel.set(column.label, column);
+    }
+  });
+
+  const additions: any[] = [];
+
+  products.forEach(product => {
+    markets.forEach(market => {
+      const totalPostfix = getTotalPostfix(product, market);
+      periodEntries.forEach(({ period, periodType }) => {
+        const rowKey = `${product.tag}|||${market.tag}|||${period}`;
+        if (existingKeys.has(rowKey)) {
+          return;
+        }
+
+        const activeFactEnding = `${periodType}${totalPostfix}`;
+        const dimensionValues: Record<string, string> = {
+          [coordinateKeys.fulldesc]: product.label,
+          [MARKET_NAME_KEY]: market.label,
+          [coordinateKeys.product]: product.tag,
+          [coordinateKeys.market]: market.tag,
+          [coordinateKeys.period]: period,
+        };
+
+        const stub: any = {};
+
+        colnames.forEach((key: string) => {
+          if (dimensionValues[key] !== undefined) {
+            stub[key] = dimensionValues[key];
+            return;
+          }
+
+          const columnDef = columnByLabel.get(key);
+          if (columnDef?.sqlExpression) {
+            const evaluated = evaluateGroupbySqlExpression(
+              columnDef.sqlExpression,
+              dimensionValues,
+            );
+            stub[key] = evaluated !== null ? evaluated : null;
+            return;
+          }
+
+          if (typeof key === 'string' && key.endsWith(activeFactEnding)) {
+            stub[key] = 0;
+            return;
+          }
+          stub[key] = null;
+        });
+
+        additions.push(stub);
+        existingKeys.add(rowKey);
+      });
+    });
+  });
+
+  if (additions.length) {
+    data.push(...additions);
+  }
+
+  return data;
+};
+
+export const PERIOD_MAP_JOIN_SYMBOL = '|-|';
+
+export const findPeriodMappingOption = (
+  periodNameMapping: PeriodNameMappingOption[],
+  selectedPeriodValue: string,
+  selectedComparisonPeriodValue: string,
+  variant: 'current' | 'comparison' | 'comparison_prev',
+) =>
+  periodNameMapping.find(
+    option =>
+      option.period_value
+        .split(PERIOD_MAP_JOIN_SYMBOL)
+        .includes(selectedPeriodValue) &&
+      option.comparison_period_value
+        .split(PERIOD_MAP_JOIN_SYMBOL)
+        .includes(selectedComparisonPeriodValue) &&
+      option.period_variant.split(PERIOD_MAP_JOIN_SYMBOL).includes(variant),
+  );
+
 export const addPeriodNameMapping = (
   formData = {
     group_by_period: false,
@@ -653,6 +991,7 @@ export const addPeriodNameMapping = (
     fixed_comparison_period: 'none',
     fixed_monthly_period: 'last_12_month',
     fixed_weekly_period: 'last_52_week',
+    use_comparison_period_prev: false,
   },
   data: any[],
   periodNameMapping: PeriodNameMappingOption[] = [],
@@ -660,14 +999,17 @@ export const addPeriodNameMapping = (
   periodValues: {
     comparsionPeriodListValues: string[];
     periodListValues: string[];
+    comparisonPeriodPrevListValues: string[];
   },
   selectors: InitialState['selectors'],
   selectedPeriod: {
     period: string[];
     comparison_period: string[];
+    comparison_period_prev: string[];
   } = {
     period: [],
     comparison_period: [],
+    comparison_period_prev: [],
   },
 ) => {
   const {
@@ -676,12 +1018,12 @@ export const addPeriodNameMapping = (
     fixed_comparison_period,
     fixed_monthly_period,
     fixed_weekly_period,
+    use_comparison_period_prev: useComparisonPeriodPrev,
   } = formData;
 
   if (!group_by_period || data.length === 0) {
     return { data, periodValues: undefined };
   }
-  const JOIN_SYMBOL = '|-|';
 
   const { period, comparisonPeriod } = selectors;
 
@@ -729,10 +1071,16 @@ export const addPeriodNameMapping = (
   const {
     period: selectedPeriodValues,
     comparison_period: selectedComparisonPeriodValues,
+    comparison_period_prev: selectedComparisonPeriodPrevValues,
   } = selectedPeriod;
-  const { comparsionPeriodListValues, periodListValues } = periodValues;
+  const {
+    comparsionPeriodListValues,
+    periodListValues,
+    comparisonPeriodPrevListValues,
+  } = periodValues;
   const comparisonPeriodValue = comparsionPeriodListValues[0] || '';
   const periodValue = periodListValues[0] || '';
+  const comparisonPeriodPrevValue = comparisonPeriodPrevListValues[0] || '';
   const isCustomPeriod = selectorPeriodOption?.isCustom;
   const isCustomComparisonPeriod = selectorComparisonPeriodOption?.isCustom;
 
@@ -743,35 +1091,57 @@ export const addPeriodNameMapping = (
     ? 'custom'
     : selectorComparisonPeriodOption?.value || '';
 
-  const periodMappingOption = periodNameMapping.find(
-    option =>
-      option.period_value.split(JOIN_SYMBOL).includes(selectedPeriodValue) &&
-      option.comparison_period_value
-        .split(JOIN_SYMBOL)
-        .includes(selectedComparisonPeriodValue) &&
-      option.period_variant.split(JOIN_SYMBOL).includes('current'),
+  const periodMappingOption = findPeriodMappingOption(
+    periodNameMapping,
+    selectedPeriodValue,
+    selectedComparisonPeriodValue,
+    'current',
   );
 
-  const comparisonPeriodMappingOption = periodNameMapping.find(
-    option =>
-      option.period_value.split(JOIN_SYMBOL).includes(selectedPeriodValue) &&
-      option.comparison_period_value
-        .split(JOIN_SYMBOL)
-        .includes(selectedComparisonPeriodValue) &&
-      option.period_variant.split(JOIN_SYMBOL).includes('comparison'),
+  const comparisonPeriodMappingOption = findPeriodMappingOption(
+    periodNameMapping,
+    selectedPeriodValue,
+    selectedComparisonPeriodValue,
+    'comparison',
   );
 
-  const finalPeriodValues: any[] = [
-    comparisonPeriodValue === 'comparison_period'
-      ? t('Comparison Period')
-      : comparisonPeriodValue,
-    periodValue === 'period' ? t('Period') : periodValue,
-  ];
+  const comparisonPeriodPrevMappingOption = findPeriodMappingOption(
+    periodNameMapping,
+    selectedPeriodValue,
+    selectedComparisonPeriodValue,
+    'comparison_prev',
+  );
+  const finalPeriodValues: any[] = useComparisonPeriodPrev
+    ? [
+        comparisonPeriodPrevValue === 'comparison_period_prev'
+          ? t('Comparison Period - 1')
+          : comparisonPeriodPrevValue,
+        comparisonPeriodValue === 'comparison_period'
+          ? t('Comparison Period')
+          : comparisonPeriodValue,
+        periodValue === 'period' ? t('Period') : periodValue,
+      ]
+    : [
+        comparisonPeriodValue === 'comparison_period'
+          ? t('Comparison Period')
+          : comparisonPeriodValue,
+        periodValue === 'period' ? t('Period') : periodValue,
+      ];
 
   data.forEach(item => {
     const isPeriod =
       item[periodKey] ===
       (periodValue === 'period' ? t('Period') : periodValue);
+    const isComparisonPeriod =
+      item[periodKey] ===
+      (comparisonPeriodValue === 'comparison_period'
+        ? t('Comparison Period')
+        : comparisonPeriodValue);
+    const isComparisonPeriodPrev =
+      item[periodKey] ===
+      (comparisonPeriodPrevValue === 'comparison_period_prev'
+        ? t('Comparison Period - 1')
+        : comparisonPeriodPrevValue);
 
     if (isPeriod && periodMappingOption) {
       const resultValue = [];
@@ -787,10 +1157,11 @@ export const addPeriodNameMapping = (
         );
       }
 
-      finalPeriodValues[1] = resultValue.join(' - ');
+      finalPeriodValues[useComparisonPeriodPrev ? 2 : 1] =
+        resultValue.join(' - ');
       item[periodKey] = resultValue.join(' - ');
     }
-    if (!isPeriod && comparisonPeriodMappingOption) {
+    if (isComparisonPeriod && comparisonPeriodMappingOption) {
       const resultValue = [];
       if (comparisonPeriodMappingOption.use_alias) {
         resultValue.push(comparisonPeriodMappingOption.alias);
@@ -802,6 +1173,26 @@ export const addPeriodNameMapping = (
         resultValue.push(
           selectedComparisonPeriodValues?.[
             selectedComparisonPeriodValues.length - 1
+          ],
+        );
+      }
+
+      finalPeriodValues[useComparisonPeriodPrev ? 1 : 0] =
+        resultValue.join(' - ');
+      item[periodKey] = resultValue.join(' - ');
+    }
+    if (isComparisonPeriodPrev && comparisonPeriodPrevMappingOption) {
+      const resultValue = [];
+      if (comparisonPeriodPrevMappingOption.use_alias) {
+        resultValue.push(comparisonPeriodPrevMappingOption.alias);
+      }
+      if (comparisonPeriodPrevMappingOption.use_label) {
+        resultValue.push(selectorComparisonPeriodOption?.label);
+      }
+      if (comparisonPeriodPrevMappingOption.use_last_period_date) {
+        resultValue.push(
+          selectedComparisonPeriodPrevValues?.[
+            selectedComparisonPeriodPrevValues.length - 1
           ],
         );
       }

@@ -31,6 +31,7 @@ import {
   SelectorOption,
 } from '../../../features/selectors/types';
 import {
+  FactFilter,
   LastNOptionsType,
   ProductGroupOption,
 } from '../../../reducers/customizeSlice';
@@ -39,8 +40,10 @@ interface CommonFiltersBarProps {
   filterActions: ReactNode;
   selectorActions: ReactNode;
   customizeActions: ReactNode;
+  factFiltersActions: ReactNode;
   selectorsSetActions: ReactNode;
   setSelectorsSetActionsWidth: (num: number) => void;
+  setFactFiltersActionsWidth: (num: number) => void;
   canEdit: boolean;
   dataMaskSelected: DataMaskStateWithId;
   filterValues: (Filter | Divider)[];
@@ -56,12 +59,14 @@ interface VerticalBarConfig {
   selectorsOpen: boolean;
   customizerOpen: boolean;
   selectorsSetOpen: boolean;
+  factFiltersOpen: boolean;
   height: number | string;
   offset: number;
   toggleFiltersBar: any;
   toggleSelectorsBar: any;
   toggleCustomizerBar: any;
   toggleSelectorsSetBar: (visible?: boolean | undefined) => void;
+  toggleFactFilterBar: (visible?: boolean | undefined) => void;
   width: number;
   selectors: any;
   updateSelected: () => void;
@@ -87,6 +92,19 @@ export type AvailableProductsType = {
     c?: {
       [childTag: string]: AvailableProductsType;
     };
+  };
+};
+
+// `product_set` response in basic mode: basic product name →
+// { h: PROD_HIER_LEVEL, cp: [{ n: PROD_NAME, l: PROD_LEVEL, t: PROD_LEVEL_NAME }] }
+export type BasicProductsResponse = {
+  [basicProductName: string]: {
+    h: number;
+    cp: {
+      n: string;
+      l: number;
+      t: string;
+    }[];
   };
 };
 
@@ -158,13 +176,22 @@ export type StorageSelectorsData = {
         customizeOptions?: {
           lastN?: LastNOptionsType;
           productGroupOptions?: ProductGroupOption;
+          factFilters?: {
+            filters: FactFilter[];
+            filtersDisabled?: boolean;
+            filteredProdTags: string[];
+          };
         };
         factsChartSwaps?: {
           datasourceId: number;
           sliceId: string | number;
           selectedSwapIds: {
             id: number;
+            // legacy: одиночный выбор из записей, сохранённых ранее
             value?: string;
+            values?: string[];
+            // Опции селектора, собранные в модалке кастомизации плейсхолдера
+            options?: string[];
           }[];
         }[];
         factsGroupSwaps?: {

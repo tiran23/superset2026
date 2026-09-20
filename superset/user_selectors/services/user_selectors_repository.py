@@ -211,3 +211,10 @@ class UserSelectorsRepository:
             logger.error("Error deleting user selector with id '%s': %s", id, str(e))
             self.session.rollback()
             raise e
+    
+    def name_exists_for_owner(self, name: str, owner_id: int) -> bool:
+        return self.session.query(
+            self.session.query(UserSelectors)
+            .filter_by(name=name, owner_id=owner_id)
+            .exists()
+        ).scalar()

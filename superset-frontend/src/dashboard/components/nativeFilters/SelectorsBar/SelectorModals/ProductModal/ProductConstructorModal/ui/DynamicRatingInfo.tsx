@@ -1,6 +1,7 @@
 import React from 'react';
 import { t } from '@superset-ui/core';
 import { RatingData } from '../../../../RatingPopover/types';
+import { QALITY_OPTS } from '../../../../RatingPopover/const';
 
 interface Props {
   ratingData: {
@@ -16,9 +17,11 @@ interface Props {
 }
 const DynamicRatingInfo = ({ ratingData }: Props) => {
   const { data, dataLabels } = ratingData;
+  const qualityLabel =
+    QALITY_OPTS.find(opt => opt.value === data.quality)?.label ?? data.quality;
   return (
     <div>
-      <div>{`${t('Rating').toUpperCase()}: ${t(data.quality)} ${
+      <div>{`${t('Rating').toUpperCase()}: ${t(qualityLabel.toString())} ${
         data.count
       },`}</div>
       <div>{t(dataLabels.measureLabel)},</div>

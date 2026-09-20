@@ -2,6 +2,12 @@
   "domain": "superset",
   "locale_data": {
     "superset": {
+      "All at current level": ["Все на текущем"],
+      "All one level below": ["Все на один ниже"],
+      "All descendants": ["Все входящие / все ниже"],
+      "All at the lowest level": ["Все на самом нижнем"],
+      "of %s": ["из %s"],
+      "+%s of %s": ["+%s из %s"],
       "22": ["22"],
       "": {
         "domain": "superset",
@@ -15,6 +21,18 @@
         "\n            Ошибка: %(text)s\n            "
       ],
       " (excluded)": [" (исключено)"],
+      "Use name from facts dictionary for X axis": [
+        "Использовать название из справочника фактов для оси абсцисс (X)"
+      ],
+      "Use name from facts dictionary for Y axis": [
+        "Использовать название из справочника фактов для оси ординат (Y)"
+      ],
+      "Substitutes sdesc_ru from the facts dictionary by the ext_code of the X axis metric. If no match is found, the manual input above is used.": [
+        "Подставляет sdesc_ru из справочника фактов по ext_code метрики оси X. Если совпадение не найдено — используется ручной ввод выше."
+      ],
+      "Substitutes sdesc_ru from the facts dictionary by the ext_code of the Y axis metric. If no match is found, the manual input above is used.": [
+        "Подставляет sdesc_ru из справочника фактов по ext_code метрики оси Y. Если совпадение не найдено — используется ручной ввод выше."
+      ],
       " Set the opacity to 0 if you do not want to override the color specified in the GeoJSON": [
         " Установите прозрачность 0, если вы не хотите переписывать цвет, указанный в GeoJSON"
       ],
@@ -127,8 +145,8 @@
       "sales in money": ["Продажи в деньгах"],
       "sales in boxes": ["Продажи в упаковках"],
       "sales in kg/l": ["Продажи в кг/л"],
-      "best": ["лучшие"],
-      "worst": ["худшие"],
+      "descending": ["по убыванию"],
+      "ascending": ["по возрастанию"],
       "selected": ["выбрано"],
       "of": ["из"],
       "available products": ["доступных продуктов"],
@@ -396,7 +414,7 @@
       "Additional information": ["Дополнительная информация"],
       "Additional metadata": ["Дополнительные метаданные"],
       "Additional padding for chart.": ["Дополнительный отступ для диаграммы"],
-      "Additional padding for legend.": ["Дополнительный отступ для легенды"],
+      "Additional margin for legend": ["Дополнительный отступ для легенды"],
       "Additional parameters": ["Дополнительные параметры"],
       "Additional settings": ["Дополнительные настройки"],
       "Additional text to add before or after the value, e.g. unit": [
@@ -1121,11 +1139,83 @@
       "Fact (by default)": ["Факт (по умолчанию)"],
       " (by default)": [" (по умолчанию)"],
       "Group of facts": ["Группа фактов"],
+      "Can be customized": ["Возможна кастомизация"],
+      "Constructor count": ["Количество в конструкторе"],
+      "Dashboard count": ["Количество на дашборде"],
       "Fact's selector name": ["Название селектора фактов"],
       "Fact's group name": ["Название группы фактов"],
       "Fact's list in selector": ["Перечень фактов в селекторе"],
       "Fact's list in group": ["Перечень фактов в группе"],
       "Add fact's group": ["Добавить группу фактов"],
+      "Paste": ["Вставить"],
+      "Copy this swap option as JSON to the clipboard.": [
+        "Скопировать эту опцию подмены в буфер как JSON."
+      ],
+      "Copy this fact group as JSON to the clipboard.": [
+        "Скопировать эту группу фактов в буфер."
+      ],
+      "Paste JSON from the clipboard.": [
+        "Вставить JSON из буфера."
+      ],
+      "Fact group copied to clipboard as JSON": [
+        "Группа фактов скопирована в буфер как JSON"
+      ],
+      "Group swap option copied to clipboard as JSON": [
+        "Групповая опция скопирована в буфер как JSON"
+      ],
+      "Swap option copied to clipboard as JSON": [
+        "Опция подмены скопирована в буфер как JSON"
+      ],
+      "Saved locally, but could not write JSON to the system clipboard. Paste in another tab or Excel may not work.": [
+        "Сохранено локально, но не удалось записать JSON в системный буфер. Вставка в другой вкладке или в Excel может не сработать."
+      ],
+      "Clipboard is unavailable. Allow clipboard access in the browser site settings or change clipboard policies, then try again.": [
+        "Буфер обмена недоступен. Разрешите доступ к буферу в настройках сайта браузера или измените политики буфера обмена и попробуйте снова."
+      ],
+      "Clipboard does not contain a swap option JSON. Copy an option first or paste valid JSON.": [
+        "В буфере нет JSON опции подмены. Сначала скопируйте опцию или вставьте корректный JSON."
+      ],
+      "Paste the copied fact group as a new group in this option. Facts missing from the dataset will be skipped.": [
+        "Вставить скопированную группу фактов как новую группу в эту опцию. Факты, которых нет в датасете, будут пропущены."
+      ],
+      "Paste the copied group option here. Replaces the name and groups. Cannot be pasted into a single option.": [
+        "Вставить скопированную групповую опцию сюда. Заменит название и группы. Нельзя вставить в одиночную опцию."
+      ],
+      "Paste the copied single option here. Replaces the name and facts. Cannot be pasted into a group option.": [
+        "Вставить скопированную одиночную опцию сюда. Заменит название и факты. Нельзя вставить в групповую опцию."
+      ],
+      "Replace this group with the copied fact group. Facts missing from the dataset will be skipped.": [
+        "Заменить эту группу скопированной группой фактов. Факты, которых нет в датасете, будут пропущены."
+      ],
+      "A full swap option is copied. Paste it with the option Copy/Paste buttons, not into a single group.": [
+        "Скопирована целая опция подмены. Вставьте её кнопками у опции, а не в отдельную группу."
+      ],
+      "Fact group copied": ["Группа фактов скопирована"],
+      "Group swap option copied": ["Групповая опция скопирована"],
+      "Swap option copied": ["Опция подмены скопирована"],
+      "Pasted successfully": ["Вставлено"],
+      "Nothing to paste": ["Нечего вставлять"],
+      "Cannot paste a group option into a single option": [
+        "Нельзя вставить групповую опцию в одиночную"
+      ],
+      "Cannot paste a group item into a single option": [
+        "Нельзя вставить группу фактов в одиночную опцию"
+      ],
+      "Cannot paste a group item as a full option": [
+        "Нельзя вставить отдельную группу как целую опцию"
+      ],
+      "Cannot paste a single option into a group option": [
+        "Нельзя вставить одиночную опцию в групповую"
+      ],
+      "Cannot paste a full option into a group item": [
+        "Нельзя вставить целую опцию в отдельную группу"
+      ],
+      "No matching facts in this chart dataset": [
+        "В датасете этой диаграммы нет подходящих фактов"
+      ],
+      "Some facts are missing in this chart dataset and were skipped": [
+        "Некоторые факты отсутствуют в датасете этой диаграммы и были пропущены"
+      ],
       "Group": ["Группа"],
       "Default Filters": ["Панель фильтров открыта по умолчанию"],
       "Chart swaps": ["Настройки замены фактов на диаграммах"],
@@ -1220,6 +1310,16 @@
         "Выберите метрику из выбранных метрик диаграммы"
       ],
       "Hide prev in result": ["Скрыть предыдущий период из результата"],
+      "Product attribute columns": ["Доп. характеристики продукта"],
+      "Hierarchy levels": ["Уровни иерархии"],
+      "Select hierarchy levels": ["Выберите уровни иерархии"],
+      "Select characteristics": ["Выберите характеристики"],
+      "Enable product attribute columns": [
+        "Включить доп. характеристики продукта"
+      ],
+      "Enables adding product hierarchy levels as additional table columns.": [
+        "Позволяет добавлять уровни иерархии продукта как дополнительные столбцы таблицы."
+      ],
       "Show new items": ["Показать новинки 100% рынка"],
       "Show missing items": ["Показать отсутствующие в рынке"],
       "Segment": ["Сегмент"],
@@ -2207,6 +2307,17 @@
       "Export to .CSV": ["Экспорт в .CSV"],
       "Export to .JSON": ["Экспорт в .JSON"],
       "Export to Excel": ["Экспорт в Excel"],
+      "Export to JSON": ["Экспорт в JSON"],
+      "Run AI analysis": ["Запустить AI-анализ"],
+      "AI analysis started": ["AI-анализ запущен"],
+      "Failed to start AI analysis": ["Не удалось запустить AI-анализ"],
+      "Failed to build export payload": [
+        "Не удалось подготовить данные дашборда"
+      ],
+      "The AI report is being generated and will be sent by email within 3–7 minutes.": [
+        "AI-отчёт формируется и придёт на почту в течение 3–7 минут."
+      ],
+      "Got it": ["Понятно"],
       "Export to PDF": ["Экспорт в PDF"],
       "Export to YAML": ["Экспорт в YAML"],
       "Export to YAML?": ["Экспортировать в YAML?"],
@@ -2443,6 +2554,7 @@
       "Heatmap Options": ["Настройки тепловой карты"],
       "Height": ["Высота"],
       "Height of the sparkline": ["Высота спарклайна"],
+      "Hide": ["Скрыть"],
       "Hide Line": ["Скрыть линию"],
       "Hide chart description": ["Скрыть описание диаграммы"],
       "Hide layer": ["Скрыть слой"],
@@ -3644,6 +3756,7 @@
       "Required control values have been removed": [
         "Обязательные значения были удалены"
       ],
+      "Reserve space": ["Зарезервировать место"],
       "Resample": ["Ресемплирование (изменение частоты данных)"],
       "Resample method should in ": [""],
       "Resample operation requires DatetimeIndex": [
@@ -4015,6 +4128,7 @@
       "Should yearly seasonality be applied. An integer value will specify Fourier order of seasonality.": [
         "Применяется годовая сезонность. Целочисленное значение будет указывать порядок сезонности Фурье."
       ],
+      "Show": ["Показать"],
       "Show Bubbles": ["Показать баблы"],
       "Show CREATE VIEW statement": ["Показать выражение CREATE VIEW"],
       "Show CSS Template": ["Показать CSS шаблон"],
@@ -4041,6 +4155,9 @@
       "Show Y-axis": ["Показать ось Y"],
       "Show Y-axis on the sparkline. Will display the manually set min/max if set or min/max values in the data otherwise.": [
         "Показывать ось Y на спарклайне."
+      ],
+      "Show a diagonal dashed axis x = y": [
+        "Показать диагональную пунктирную ось x = y"
       ],
       "Show all columns": ["Показать все столбцы"],
       "Show all...": ["Показать все..."],
@@ -4075,6 +4192,7 @@
         "Показать общие итоговые значения выбранных показателей. Обратите внимание, что ограничение количества строк не применяется к результату."
       ],
       "Show totals": ["Показывать общий итог"],
+      "Show x = y axis": ["Показывать ось x = y"],
       "Showcases a single metric front-and-center. Big number is best used to call attention to a KPI or the one thing you want your audience to focus on.": [
         "Отображает один показатель по центру. Карточку лучше всего использовать, чтобы привлечь внимание к KPI."
       ],
@@ -5441,6 +5559,9 @@
       "Whether to display a legend for the chart": [
         "Отображать легенду для диаграммы"
       ],
+      "Whether to display a legend for the chart, or only reserve space for it": [
+        "Отображать легенду на графике или только зарезервировать под неё место"
+      ],
       "Whether to display bubbles on top of countries": [
         "Отображать баблы поверх стран"
       ],
@@ -5960,6 +6081,7 @@
       "week ending Saturday": ["неделя, заканчивающаяся в субботу"],
       "week starting Sunday": ["неделя, начинающаяся в воскресенье"],
       "x": ["x"],
+      "x = y axis": ["ось x = y"],
       "x: values are normalized within each column": [
         "x: значения нормализованы внутри каждого столбца"
       ],
@@ -5988,7 +6110,7 @@
       "The number of your selections:": ["Количество ваших выборок:"],
       "To continue, delete at least": ["Чтобы продолжить, удалите как минимум"],
       "Are you sure you want to share the selected elements with everyone?": [
-        "Вы уверены, что хотите поделиться со всеми выбранными элементами?"
+        "Вы уверены, что хотите поделиться выбранными элементами со всеми?"
       ],
       "Choose who to share with:": ["Выберите, с кем поделиться:"],
       "Share internally only": ["Поделиться только внутри"],
@@ -6008,7 +6130,7 @@
         "Вы уверены, что хотите перезаписать сохраненную выборку?"
       ],
       "Are you sure you want to share the selected element with everyone?": [
-        "Вы уверены, что хотите поделиться со всеми выбранным элементом?"
+        "Вы уверены, что хотите поделиться выбранным элементом со всеми?"
       ],
       "Unshare": ["Убрать доступ"],
       "Are you sure you want to unshare the selected element? It will no longer be available to other users.": [
@@ -6035,6 +6157,10 @@
       "Pin first row of the table": ["Закрепить первую строку таблицы"],
       "Pin first column": ["Закрепить первый столбец"],
       "Pin first column of the table": ["Закрепить первый столбец таблицы"],
+      "Disable line wrap": ["Не переносить текст"],
+      "If enabled, text takes only one line. If text does not fit, it is truncated; the full value is shown in a tooltip on hover.": [
+        "Если включено, текст отображается в одну строку. Если текст не помещается, он обрезается; полное значение показывается в подсказке при наведении."
+      ],
       "Failed to apply saved selection": [
         "Не удалось применить сохраненную выборку"
       ],
@@ -6064,6 +6190,12 @@
       "Cannot apply all saved selection elements due to quantity limitations": [
         "Невозможно применить все элементы сохраненной выборки из-за ограничений по количеству"
       ],
+      "Cannot apply all saved set elements due to quantity limitations": [
+        "Невозможно применить все элементы сохраненного набора из-за ограничений по количеству"
+      ],
+      "Cannot apply all saved elements due to quantity limitations": [
+        "Невозможно применить все сохраненные элементы из-за ограничений по количеству"
+      ],
       "No saved selections found": ["Сохраненные выборки не найдены"],
       "Failed to load saved selection value": [
         "Не удалось загрузить значение сохраненной выборки"
@@ -6077,12 +6209,18 @@
       "The selector is missing from the dashboard": [
         "Селектор отсутствует на дашборде"
       ],
-      "Cannot apply all saved selection elements due to quantity limitations": [
-        "Невозможно применить все элементы сохраненной выборки из-за ограничений по количеству"
-      ],
-      "No saved selections found": ["Сохраненные выборки не найдены"],
       "Create dynamic selection": ["Создать динамическую выборку"],
       "Create dynamic rating": ["Создать динамический рейтинг"],
+      "Sort products": ["Сортировать"],
+      "Failed to sort by fact": ["Не удалось отсортировать по факту"],
+      "by alphabet": ["по алфавиту"],
+      "ascending": ["по возрастанию"],
+      "descending": ["по убыванию"],
+      "sales in money": ["продажи в деньгах"],
+      "sales in packages": ["продажи в упаковках"],
+      "sales in kg/l": ["продажи в кг/л"],
+      "the best": ["лучшие"],
+      "the worst": ["худшие"],
       "Enter the name of the dynamic selection:": [
         "Введите наименование динамической выборки:"
       ],
@@ -6152,11 +6290,25 @@
       "metrics": ["метрики"],
       "period": ["период"],
       "comparison period": ["период сравнения"],
+      "comparison period - 1": ["период сравнения - 1"],
+      "Comparison period - 1": ["Период сравнения - 1"],
       "Allows you to show period in the chart header/subheader": [
         "Позволяет показать период диаграммы в заголовке/подзаголовке"
       ],
       "Allows you to show comparison period in the chart header/subheader": [
         "Позволяет показать период сравнения диаграммы в заголовке/подзаголовке"
+      ],
+      "period display source": ["источник отображения периода"],
+      "from selector": ["из селектора"],
+      "from mapping": ["из меппинга"],
+      "Source of the period value shown in the chart header/subheader. The comparison period is always taken from the selector": [
+        "Источник значения периода, отображаемого в заголовке/подзаголовке диаграммы. Период сравнения всегда берётся из селектора"
+      ],
+      "mapping display mode": ["режим отображения из меппинга"],
+      "alias only": ["только элиас"],
+      "alias + last period": ["элиас + последний период"],
+      "How to display the period taken from the period mapping": [
+        "Как отображать период, взятый из меппинга периодов"
       ],
       "Last month": ["Последний месяц"],
       "Last 2 months": ["Последние 2 месяца"],
@@ -6189,6 +6341,10 @@
       "More filters": ["Больше фильтров"],
       "Transpose exporting data": ["Транспонировать данные в выгрузке"],
       "Excel export": ["Выгрузка в Excel"],
+      "Dynamic Y Axis Minimum": ["Динамическая Обрезка Y"],
+      "Automatically set primary Y-axis minimum to the smallest data value minus 10%. ": ["Автоматически устанавливается минимальное значение для основной оси Y, равное наименьшему значению данных минус 10%. "],
+      "Prevents lines from clustering near the bottom when values are close together. ": ["Предотвращает кластеризацию линий в нижней части, когда значения близки друг к другу. "],
+      "Applies to primary axis only. Has no effect when Primary Y-axis Bounds minimum is set manually.": ["Применяется только к основной оси. Не действует, если минимальное значение для основной оси Y устанавливается вручную."],
       "Some dynamic elements contain more products than the constructor limit allows": [
         "Некоторые динамические элементы содержат больше продуктов, чем позволяет лимит конструктора"
       ],
@@ -6200,7 +6356,96 @@
       ],
       "Some dynamic elements in the filter applied from the main page exceed the constructor limit": [
         "Некоторые динамические элементы в фильтре, примененном с главной страницы, превышают лимит конструктора"
-      ]
+      ],
+      "And": ["И"],
+      "Or": ["Или"],
+      "Fact Filters": ["Фильтры по значению фактов"],
+      "facts filters edit": ["редактировать фильтры по значению фактов"],
+      "Fact filter settings": ["Настройки фильтров по значению фактов"],
+      "No fact filters settings": ["Нет настроек фильтров по значению фактов"],
+      "No products matches filters. Selected filters were not applied": ["Нет продуктов, соответствующих фильтрам. Выбранные фильтры не применены"],
+      "No fact filters settings. Please add at least one fact filter setting.": [
+        "Нет настроек фильтров по значению фактов. Пожалуйста, добавьте хотя бы одну настройку фильтра."
+      ],
+      "Select dataset to start filters options edit": ["Выберите датасет для начала настройки фильтров"],
+      "All markets": ["Все рынки"],
+      "100 markets": ["100% рынки"],
+      "Regular markets": ["Обычные рынки"],
+      "All periods": ["Все периоды"],
+      "Comparison Period - 1": ["Период сравнения - 1"],
+      "Comparison period": ["Период сравнения"],
+      "Selected Filters": ["Выбранные фильтры"],
+      "Sort by fact settings": ["Настройки сортировки по значению фактов"],
+      "Sort by fact": ["Сортировка по значению факта"],
+      "Sort by fact descending": ["Сортировка по убыванию"],
+      "Use sort by fact": ["Использовать сортировку по значению фактов"],
+
+      "You can filter products by selecting fact filters options": ["Вы можете фильтровать продукты, выбирая опции фильтров по значению фактов"],
+      "Fact Filters settings": ["Настройки фильтров по значению фактов"],
+      "Disable filters": ["Отключить фильтры"],
+      "Help Center": ["Справка"],
+      "The information has not yet been added, but you can add it through the dashboard editing state":
+      ["Информация еще не добавлена, можете ее добавить через состояние редактирования дашборда"],
+      "Product customization": ["Кастомизация продукта"],
+      "My custom periods": ["Мои кастомные периоды"],
+      "No custom periods created yet": ["Кастомные периоды ещё не созданы"],
+      "Are you sure you want to delete this custom period?": ["Вы уверены, что хотите удалить этот кастомный период?"],
+      "Custom products": ["Кастомные продукты"],
+      "Custom product name": ["Название кастомного продукта"],
+      "Failed to copy selection": ["Не удалось скопировать выборку"],
+      "Failed to copy set": ["Не удалось скопировать набор"],
+      "The set contains custom products. Select the desired action:": ["Набор содержит кастомные продукты. Выберите требуемое действие:"],
+      "The selection contains custom products. Select the desired action:": ["Набор содержит кастомные продукты. Выберите требуемое действие:"],
+      "Copy the set and keep the original custom products": ["Скопировать набор, сохранив исходные кастомные продукты"],
+      "Copy the selection and keep the original custom products": ["Скопировать выборку, сохранив исходные кастомные продукты"],
+      "Copy the set and create copies of the original custom products": ["Скопировать набор, создав копии исходных кастомных продуктов"],
+      "Copy the selection and create copies of the original custom products": ["Скопировать выборку, создав копии исходных кастомных продуктов"],
+      "You do not have permission to create custom products": ["У вас нет прав на создание кастомных продуктов"],
+      "The maximum number of custom products has been reached": ["Достигнуто максимальное количество кастомных продуктов"],
+      "unavailable": ["недоступно"],
+      "Please, overwrite the set": ["Пожалуйста, перезапишите набор"],
+      "Please, overwrite the selection": ["Пожалуйста, перезапишите выборку"],
+      "Custom products are no longer available and were removed": ["Кастомные продукты больше недоступны и были удалены"],
+      "Failed to copy custom product": ["Не удалось скопировать кастомный продукт"],
+      "Filters need to be applied before save": ["Фильтры должны быть применены перед сохранением"],
+      "My custom products": ["Мои кастомные продукты"],
+      "Common custom products": ["Общие кастомные продукты"],
+      "Failed to load custom products": ["Не удалось загрузить кастомные продукты"],
+      "Failed to load custom product": ["Не удалось загрузить кастомный продукт"],
+      "Save to my custom products": ["Сохранить в мои кастомные продукты"],
+      "BY": ["ОТ"],
+      "No custom products": ["Кастомные продукты не найдены"],
+      "No custom products to share": ["Нет кастомных продуктов для совместного использования"],
+      "No custom products created yet": ["Кастомные продукты еще не созданы"],
+      "Can't apply. Custom products are unavailable for this dashboard": ["Невозможно применить. Кастомные продукты недоступны для этого дашборда"],
+      "Can't apply Product selector. Custom products are unavailable for this dashboard": ["Невозможно применить селектор Продукта. Кастомные продукты недоступны для этого дашборда"],
+      "Can't apply 100% Product selector. Custom products are unavailable for this dashboard": ["Невозможно применить селектор 100% Продукта. Кастомные продукты недоступны для этого дашборда"],
+      "Set the value axis maximum to the largest data value (stacked total for stacked charts) rounded up to the axis tick precision, instead of the next nice value. Has no effect when Axis Bounds maximum is set manually.": ["Устанавливает максимальное значение оси на наибольшее значение данных (сумма для сложенных диаграмм), округленное до точности делений оси, вместо следующего удобного значения. Не действует, если максимальное значение оси установлено вручную."],
+      "Dynamic Axis Maximum": ["Динамический максимум"],
+      "*This fact is calculated as an estimate": ["*Данный факт рассчитан оценочно"],
+      "Header rotation threshold": ["Пороговое значение для поворота заголовков."],
+      "Minimum number of columns before header rotation behavior changes.": [
+        "Минимальное количество столбцов, при котором изменяется поведение поворота заголовков."],
+      "Fill missing selector rows": ["Заполнить отсутствующие строки"],
+      "Restore missing product/market/period combinations from selectors with zero fact values before facts calculation": ["Восстановить отсутствующие комбинации продукт/рынок/период из селекторов с нулевыми значениями фактов перед расчетом"],
+      "Data is not available for the selected period": ["Недостаточно данных для выбранного периода"],
+      "Calculation rule": ["Правила расчёта"],
+      "Calculation rule RU": ["Правила расчёта"],
+      "Definition": ["Определение"],
+      "EXT_Code": ["Код"],
+      "Long desc RU": ["Описание"],
+      "Short Description": ["Короткое описание"],
+      "About the Dashboard": ["О дашборде"],
+      "Used BI Facts": ["Используемые Факты"],
+      "Show X axis": ["Показывать ось X"],
+      "Hide X axis line": ["Скрыть линию оси X"],
+      "Hide the X axis line and ticks, keeping the element labels visible": ["Скрывает линию и засечки оси X, подписи элементов остаются видимыми"],
+      "Auto indent label font size": ["Размер шрифта метки с автоматическим отступом"],
+      "Font size for the labels rendered by \"Series label auto indent\"": ["Размер шрифта для меток, отображаемых с использованием функции автоматического отступа меток ряда"],
+      "Help": ["О дашборде"],
+      "BI_FACTS": ["Используемые Факты"],
+      "Show Tab About Dashboards": ["Показать вкладку О дашборде"],
+      "Show Tab Bi Facts List": ["Показать вкладку Список Фактов"]
     }
   }
 }

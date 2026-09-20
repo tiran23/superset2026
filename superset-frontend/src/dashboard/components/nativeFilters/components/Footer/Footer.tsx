@@ -32,6 +32,7 @@ type FooterProps = {
   applyTitle?: string;
   previewAvailable?: boolean;
   onPreview?: OnClickHandler;
+  disabled?: boolean;
 };
 
 const Footer: FC<FooterProps> = ({
@@ -44,6 +45,7 @@ const Footer: FC<FooterProps> = ({
   applyTitle = 'Save',
   previewAvailable = false,
   onPreview,
+  disabled = false,
 }) => {
   if (saveAlertVisible) {
     return (
@@ -65,6 +67,7 @@ const Footer: FC<FooterProps> = ({
           style={{ marginRight: theme.gridUnit * 10 }}
           key="preview"
           buttonStyle="secondary"
+          disabled={disabled}
           onClick={onPreview}
         >
           {t('Preview')}
@@ -73,13 +76,14 @@ const Footer: FC<FooterProps> = ({
       <Button
         key="cancel"
         buttonStyle="secondary"
+        disabled={disabled}
         data-test="native-filter-modal-cancel-button"
         onClick={onCancel}
       >
         {t('Cancel')}
       </Button>
       <Button
-        disabled={!canSave}
+        disabled={disabled || !canSave}
         key="submit"
         buttonStyle="primary"
         onClick={handleSave}

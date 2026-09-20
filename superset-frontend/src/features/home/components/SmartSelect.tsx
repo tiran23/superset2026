@@ -20,23 +20,37 @@ const Wrapper = styled.div<{ maxWidth?: number; alignDropdownRight?: boolean }>`
   display: flex;
   align-items: center;
   position: relative;
-  ${({ alignDropdownRight }) =>
-    alignDropdownRight &&
-    `
-      // Align dropdown to the right edge of the trigger without using component props
-      & .ant-select-dropdown {
-        left: auto !important;
-        right: 0 !important;
-      }
-    `}
 `;
+
+/* Правый верхний угол попапа к правому нижнему углу триггера —
+   нативное выравнивание по правому краю вместо CSS-хака */
+const ALIGN_DROPDOWN_RIGHT = {
+  points: ['tr', 'br'],
+  offset: [0, 4],
+};
 
 const StyledSearchIcon = styled(Icons.Search)`
   color: ${({ theme }) => theme.colors.grayscale.base};
 `;
 
 const StyledInputWrapper = styled.div`
-  margin: 0 5px 5px;
+  margin: 0 12px 5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+`;
+
+/* Star color is hardcoded inside the SVGs, hover restyles the path fill */
+const STAR_COLOR = '#FBC700';
+
+const FavFilterButton = styled.span`
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+
+  &:hover svg path {
+    fill: ${STAR_COLOR};
+  }
 `;
 
 const StyledSelect = styled(Select)<{ isBold?: boolean }>`
@@ -63,6 +77,8 @@ type PropsType = {
   canShowSelect?: boolean;
   isBold?: boolean;
   alignDropdownRight?: boolean;
+  favoritesOnly?: boolean;
+  onFavoritesOnlyChange?: (value: boolean) => void;
 };
 
 export const SmartSelect = ({
@@ -71,15 +87,17 @@ export const SmartSelect = ({
   onChange,
   selectedOption,
   maxWidth = 250,
-  minWidth = 200,
+  minWidth = 230,
   optionLabelProp = 'label',
   onSearchChange,
   onDropdownVisibleChange,
-  dropdownMatchSelectWidth = 200,
+  dropdownMatchSelectWidth = 230,
   searchValue = '',
   canShowSelect = false,
   isBold = false,
   alignDropdownRight = false,
+  favoritesOnly = false,
+  onFavoritesOnlyChange,
 }: PropsType) => {
   const mergedOptions = useMemo(() => {
     const exists = options.some(opt => opt.value === selectedOption?.value);
@@ -90,6 +108,9 @@ export const SmartSelect = ({
     return [
       {
         ...selectedOption,
+        children: `${selectedOption.label}${
+          selectedOption.isOnHold ? ' (on hold)' : ''
+        }`,
         style: { display: 'none' },
       },
       ...options,
@@ -109,8 +130,6 @@ export const SmartSelect = ({
           isOnHold={selectedOption.isOnHold}
           showOnHold
           isBold={isBold}
-          colorPalette={selectedOption.colorPalette}
-          logoBase64={selectedOption.logoBase64}
         />
       </Wrapper>
     );
@@ -125,6 +144,7 @@ export const SmartSelect = ({
         onChange={onChange}
         options={mergedOptions}
         placeholder={t('Select a field')}
+        dropdownAlign={alignDropdownRight ? ALIGN_DROPDOWN_RIGHT : undefined}
         dropdownMatchSelectWidth={dropdownMatchSelectWidth}
         showSearch={false}
         optionLabelProp={optionLabelProp}
@@ -139,6 +159,19 @@ export const SmartSelect = ({
                 onChange={e => onSearchChange(e.target.value)}
                 onPaste={e => e.stopPropagation()}
               />
+              {onFavoritesOnlyChange && (
+                <FavFilterButton
+                  role="button"
+                  title={t('Only favorites')}
+                  onClick={() => onFavoritesOnlyChange(!favoritesOnly)}
+                >
+                  {favoritesOnly ? (
+                    <Icons.FavoriteSelected iconSize="xl" />
+                  ) : (
+                    <Icons.FavoriteUnselected iconSize="xl" />
+                  )}
+                </FavFilterButton>
+              )}
             </StyledInputWrapper>
             {menu}
           </DropdownMenu>

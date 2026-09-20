@@ -5,13 +5,16 @@ from typing import Any
 
 from flask import g, Response, request
 from flask_appbuilder.api import expose, safe, rison
+from flask_login import login_required
 from flask_jwt_extended.exceptions import NoAuthorizationError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session
-from sqlalchemy.sql import not_, or_, func, operators as op
+from sqlalchemy.sql import and_, not_, or_, func, operators as op
 
 import superset.korus_plugin.custom_models as ka
 from superset.views.base_api import BaseSupersetApi
+from superset.utils.audit_logger import log_business_event
 from superset.user_selectors.services import ExtIntUserRepository
 from superset.dashboards.filters import (
     DashboardTitleOrSlugFilter,
@@ -34,7 +37,7 @@ from .schemas import (UserCompaniesResponseSchema,
 from superset import appbuilder, security_manager, db
 from ..constants import PRODUCT_SELECTOR_NAME, TARGET_DATASOURCE_COLUMNS_ADV, \
     TARGET_DATASOURCE, DATASOURCE_TYPE, PERIOD_MAPPING_SELECTOR, SELECTOR_DATASOURCES, \
-    CUSTOM_PERIOD_SEPARATOR
+    CUSTOM_PERIOD_SEPARATOR, SORTING_FACTS
 from ..daos.datasource import Datasource, DatasourceDAO
 from ..daos.exceptions import DatasourceTypeNotSupportedError, DatasourceNotFound
 from ..exceptions import SupersetSecurityException, SupersetException
@@ -45,6 +48,15 @@ from ..views.base import BaseSupersetView
 import simplejson as sjson
 
 logger = logging.getLogger(__name__)
+
+
+def _is_positive_int(value: Any) -> bool:
+    """
+    Проверка идентификаторов, пришедших от клиента. Отдельно отсекаем bool:
+    в Python True — это 1, и без проверки он прошёл бы как валидный id.
+    """
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
 
 books_tree_query_schema = {
     "type": "object",
@@ -88,6 +100,11 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
               required: false
               type: string
               default: ""
+            - in: query
+              name: favorites_only
+              required: false
+              type: boolean
+              default: false
           responses:
             200:
               description: The user companies
@@ -113,20 +130,27 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
             search= request.args.get('s')
         else:
             search = ''
+        favorites_only: bool = request.args.get('favorites_only', '').lower() in ('true', '1')
 
         sess: Session = appbuilder.get_session
         try:
+            fav = ka.assoc_user_f_company
+            is_favorite = fav.c.id_user.isnot(None).label("is_favorite")
             query: Query
             if 'Admin' in roles:
                 query = (
-                    sess.query(ka.Company.id, ka.Company.name)
+                    sess.query(ka.Company.id, ka.Company.name, is_favorite)
+                        .outerjoin(fav, and_(fav.c.id_company == ka.Company.id,
+                                             fav.c.id_user == user_id))
                         .order_by(ka.Company.name)
                 )
             else:
                 query = (
-                    sess.query(ka.Company.id, ka.Company.name)
+                    sess.query(ka.Company.id, ka.Company.name, is_favorite)
                         .join(ka.assoc_user_company,
                               ka.assoc_user_company.c.id_company == ka.Company.id)
+                        .outerjoin(fav, and_(fav.c.id_company == ka.Company.id,
+                                             fav.c.id_user == user_id))
                         .filter(ka.assoc_user_company.c.id_user == user_id)
                         .order_by(ka.Company.name)
                 )
@@ -135,6 +159,9 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
                 .distinct()
             )
             query = query.filter(ka.Company.id.in_(companies_with_orders))
+
+            if favorites_only:
+                query = query.filter(fav.c.id_user.isnot(None))
 
             if search != '':
                 query = query.filter(
@@ -149,7 +176,8 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
             # )
             # logger.warning(str(w))
             res = query.all()
-            companies = [{'id': row.id, 'name': row.name} for row in res]
+            companies = [{'id': row.id, 'name': row.name,
+                          'is_favorite': row.is_favorite} for row in res]
             ret = UserCompaniesResponseSchema().dump({'user_id': user_id,
                                                       'companies': companies})
             sess.commit()
@@ -202,18 +230,24 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
         company_id: int = kwargs['rison']['company_id']
         dashboard_id: int | None = kwargs['rison'].get('dashboard_id')
         search: str = kwargs['rison']['s']
+        favorites_only: bool = bool(kwargs['rison'].get('favorites_only', False))
         roles: list[str] = [r.name for r in security_manager.get_user_roles()]
         user_id: int = g.user.id
 
         sess: Session = appbuilder.get_session
         try:
+            fav = ka.assoc_user_f_order
+            is_favorite = fav.c.id_user.isnot(None).label("is_favorite")
             query: Query
             if 'Admin' in roles:
                 query = (
                     sess.query(ka.Order.id, ka.Order.name,
-                               not_(ka.Order.is_actual).label("on_hold"))
+                               not_(ka.Order.is_actual).label("on_hold"),
+                               is_favorite)
+                        .outerjoin(fav, and_(fav.c.id_order == ka.Order.id,
+                                             fav.c.id_user == user_id))
                         .filter(ka.Order.id_company == company_id)
-                        .order_by(ka.Order.name)
+                        .order_by(not_(ka.Order.is_actual), ka.Order.name)
                 )
             else:
                 """
@@ -221,18 +255,24 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
                 """
                 query = (
                     sess.query(ka.Order.id, ka.Order.name,
-                               not_(ka.Order.is_actual).label("on_hold"))
+                               not_(ka.Order.is_actual).label("on_hold"),
+                               is_favorite)
                         .join(ka.assoc_user_company, ka.Order.id_company ==
                               ka.assoc_user_company.c.id_company)
                         .join(ka.ExtIntUser, ka.ExtIntUser.id == user_id,
                               isouter=True)
+                        .outerjoin(fav, and_(fav.c.id_order == ka.Order.id,
+                                             fav.c.id_user == user_id))
                         .filter(ka.assoc_user_company.c.id_user == user_id,
                                 ka.assoc_user_company.c.id_company == company_id,
                                 or_(not_(func.coalesce(ka.ExtIntUser.is_external, True)),
                                     ka.Order.is_actual
                                 ))
-                    .order_by(ka.Order.name)
+                    .order_by(not_(ka.Order.is_actual), ka.Order.name)
                 )
+            if favorites_only:
+                query = query.filter(fav.c.id_user.isnot(None))
+
             if search != '':
                 query = query.filter(
                     func.position(
@@ -261,7 +301,8 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
                 query = query.filter(ka.Order.id.in_(order_ids_with_dashboard))
             orders = query.all()
             orders_list: list = [{'id': row.id, 'name': row.name,
-                             'on_hold': row.on_hold} for row in orders]
+                             'on_hold': row.on_hold,
+                             'is_favorite': row.is_favorite} for row in orders]
             ret = OrdersByCompanyUserResponseSchema().dump(
                 {'user_id': user_id,
                  'company_id': company_id,
@@ -307,6 +348,156 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
         is_external = True if ext_user is None else ext_user.is_external
 
         return self.response(200, result={"is_external": is_external})
+
+    @expose("/companies/<int:company_id>/favorite/", methods=("POST", "DELETE"))
+    @safe
+    def company_favorite(self, company_id: int) -> Response:
+        """Mark or unmark a company as favorite for the current user.
+        ---
+        post:
+          summary: Add company to the current user favorites
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Favorite state after the change
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        delete:
+          summary: Remove company from the current user favorites
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Favorite state after the change
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        try:
+            if g.user is None or g.user.is_anonymous:
+                return self.response_401()
+        except NoAuthorizationError:
+            return self.response_401()
+        roles: list[str] = [r.name for r in security_manager.get_user_roles()]
+        user_id: int = g.user.id
+
+        sess: Session = appbuilder.get_session
+        try:
+            # компания должна существовать и быть доступной пользователю
+            access_q = sess.query(ka.Company.id).filter(ka.Company.id == company_id)
+            if 'Admin' not in roles:
+                access_q = (
+                    access_q.join(ka.assoc_user_company,
+                                  ka.assoc_user_company.c.id_company == ka.Company.id)
+                            .filter(ka.assoc_user_company.c.id_user == user_id)
+                )
+            if access_q.first() is None:
+                return self.response_404()
+
+            if request.method == "POST":
+                stmt = (pg_insert(ka.assoc_user_f_company)
+                        .values(id_user=user_id, id_company=company_id)
+                        .on_conflict_do_nothing())
+            else:
+                stmt = ka.assoc_user_f_company.delete().where(
+                    and_(ka.assoc_user_f_company.c.id_user == user_id,
+                         ka.assoc_user_f_company.c.id_company == company_id))
+            sess.execute(stmt)
+            sess.commit()
+            return self.response(200, result={
+                'id': company_id,
+                'is_favorite': request.method == "POST"})
+        except Exception:
+            sess.rollback()
+            raise
+
+    @expose("/orders/<int:order_id>/favorite/", methods=("POST", "DELETE"))
+    @safe
+    def order_favorite(self, order_id: int) -> Response:
+        """Mark or unmark an order as favorite for the current user.
+        ---
+        post:
+          summary: Add order to the current user favorites
+          parameters:
+            - in: path
+              name: order_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Favorite state after the change
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        delete:
+          summary: Remove order from the current user favorites
+          parameters:
+            - in: path
+              name: order_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Favorite state after the change
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        try:
+            if g.user is None or g.user.is_anonymous:
+                return self.response_401()
+        except NoAuthorizationError:
+            return self.response_401()
+        roles: list[str] = [r.name for r in security_manager.get_user_roles()]
+        user_id: int = g.user.id
+
+        sess: Session = appbuilder.get_session
+        try:
+            # ордер должен существовать и быть доступным пользователю
+            # (через компании юзера; для админа — только существование)
+            access_q = sess.query(ka.Order.id).filter(ka.Order.id == order_id)
+            if 'Admin' not in roles:
+                access_q = (
+                    access_q.join(ka.assoc_user_company,
+                                  ka.Order.id_company ==
+                                  ka.assoc_user_company.c.id_company)
+                            .filter(ka.assoc_user_company.c.id_user == user_id)
+                )
+            if access_q.first() is None:
+                return self.response_404()
+
+            if request.method == "POST":
+                stmt = (pg_insert(ka.assoc_user_f_order)
+                        .values(id_user=user_id, id_order=order_id)
+                        .on_conflict_do_nothing())
+            else:
+                stmt = ka.assoc_user_f_order.delete().where(
+                    and_(ka.assoc_user_f_order.c.id_user == user_id,
+                         ka.assoc_user_f_order.c.id_order == order_id))
+            sess.execute(stmt)
+            sess.commit()
+            return self.response(200, result={
+                'id': order_id,
+                'is_favorite': request.method == "POST"})
+        except Exception:
+            sess.rollback()
+            raise
 
     @staticmethod
     def check_order4user(order_id: int, user_id: int, is_admin: bool) -> bool:
@@ -494,7 +685,7 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
                       description: Number of products to return
                     fact:
                       type: string
-                      description: Sales metric - money/box/kg ('money' | 'box' | 'kgl')
+                      description: ext_code базового факта из bi_fact_list. Сохранённые динамические рейтинги присылают старые коды 'money' | 'box' | 'kgl'
                     indicator:
                       type: string
                       description: Sorting type - best/worst ('best' | 'worst')
@@ -607,42 +798,10 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
         selected_period = json_body["selected_period"]
         selected_options = json_body["selected_options"]
 
-        # Проверка допустимых значений для fact и indicator
-        allowed_fact = {"money", "box", "kgl"}
+        # Допустимость факта проверяет get_fact_meta по справочнику
         allowed_indicator = {"best", "worst"}
-        if fact not in allowed_fact:
-            return self.response(400, message=f"Invalid value for 'fact': {fact}. Allowed values: {', '.join(allowed_fact)}")
         if indicator not in allowed_indicator:
             return self.response(400, message=f"Invalid value for 'indicator': {indicator}. Allowed values: {', '.join(allowed_indicator)}")
-
-        # продукты
-        # columns_product = SELECTOR_COLUMNS.get("Product")
-        # if not columns_product:
-        #     return self.response(400, message=f"Unsupported selector: Product")
-        # datasource_id_product = get_dataset_by_name(SELECTOR_DATASOURCES.get("Product"))
-        # if not datasource_id_product:
-        #     return self.response(400, message=f"Missing datasource_id_product for selector: Product")
-        # datasource_type_product = DATASOURCE_TYPE
-        # if not datasource_type_product:
-        #     return self.response(400, message=f"Missing datasource_type_product for selector: Product")
-        # try:
-        #     datasource_product = DatasourceDAO.get_datasource(
-        #         DatasourceType(datasource_type_product), datasource_id_product
-        #     )
-        #     datasource_product.raise_for_access()
-        # except ValueError:
-        #     return self.response(400, message=f"Invalid datasource type: {datasource_type_product}")
-        # except (DatasourceTypeNotSupportedError, DatasourceNotFound) as ex:
-        #     return self.response(404, message=f"Missing datasource_id for selector: Product")
-        # except SupersetSecurityException as ex:
-        #     return self.response(403, message=ex.message)
-        # denormalize_column_product = not datasource_product.normalize_columns
-        # product_tag_for_raiting = datasource_product.generate_product_raiting(
-        #   column_names=[col.upper() for col in columns_product],
-        #   denormalize_columns=denormalize_column_product,
-        #   rls_restriction=rls_restriction,
-        # )
-
 
         # Датасет
         columns = TARGET_DATASOURCE_COLUMNS_ADV.get("TARGET")
@@ -683,32 +842,40 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)
 
-        product_rating = KorusUtils.generate_raiting_product(
-            rating_select=datasource,
-            rating_db=database,
-            column_names=columns,
-            count_product=count_product,
-            fact=fact,
-            indicator=indicator,
-            selected_market=selected_market,
-            selected_period=period_list,
-            mode=mode,
-            selected_options=selected_options,
-            rls_restriction=rls_restriction
-        )
+        try:
+            product_rating = KorusUtils.generate_raiting_product(
+                rating_select=datasource,
+                rating_db=database,
+                column_names=columns,
+                count_product=count_product,
+                fact=fact,
+                indicator=indicator,
+                selected_market=selected_market,
+                selected_period=period_list,
+                mode=mode,
+                selected_options=selected_options,
+                rls_restriction=rls_restriction
+            )
+        except ValueError as ex:
+            return self.response(400, message=str(ex))
         # для теста
         product_rating = product_rating if product_rating else []
 
         return self.response(200, result=product_rating)
 
-    @expose("/raiting_debug", methods=("POST",))
+    @expose("/product_fact_values", methods=("POST",))
     @safe
-    def raiting_debug(self) -> FlaskResponse:
+    def product_fact_values(self) -> FlaskResponse:
         """
-        Получаем рейтинг продуктов по заданным параметрам.
+        Значения факта для явного списка позиций выборки конструктора продукта.
         ---
         post:
-          summary: Product rating according to specified parameters
+          summary: Fact values for an explicit list of product positions
+          description: |
+            Считает значение выбранного факта для каждой позиции, переданной
+            фронтом. Порядок не наводится — возвращается словарь
+            {id позиции: значение}, сортировку выполняет клиент.
+            Позиции, по которым нет данных, получают null.
           requestBody:
             required: true
             content:
@@ -716,191 +883,253 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
                 schema:
                   type: object
                   properties:
-                    count_product:
-                      type: integer
-                      description: Number of products to return
                     fact:
                       type: string
-                      description: Sales metric - money/box/kg ('money' | 'box' | 'kgl')
-                    indicator:
-                      type: string
-                      description: Sorting type - best/worst ('best' | 'worst')
+                      description: ext_code факта из bi_fact_list ('V' | 'U' | 'E')
                     selected_market:
                       type: string
-                      description: Selected market
+                      description: mkt_tag выбранного рынка
                     selected_period:
                       type: string
-                      description: Selected period
-                    selected_options:
-                      description: Optimized set products for extracting rating
-                      type: object
-                      properties:
-                        start_product_tag:
-                          type: string
-                          description: Product tag of the top of an hierarchy
-                        hierarhy:
-                          type: array
-                          items:
-                            type: object
-                            properties:
-                              name:
-                                type: string
-                                description: |
-                                  prod_level_name from check_selectors
-                                  (prod_name for top of hierarchy)
-                              selected:
-                                type: boolean
-                                description: is included to select products?
-                              filteredTags:
-                                type: array
-                                items:
-                                    type: string
-                                description: |
-                                  list from product tags from this level.
-                                  Could be empty
-                              reversedFilter:
-                                type: boolean
-                                description: |
-                                  If true then include all tags except in filteredTags
-                                  Otherwise include only tags from that list
+                      description: Значение селектора периода или кастомный период
                     mode:
                       type: string
-                      description: what kind of rating is using
-                      enum:
-                        - basic
-                        - advanced
-                      default: advanced
-                    selected_product_hierarchy:
+                      enum: [basic, advanced]
+                      description: |
+                        Режим конструктора. Выборка всегда однородна: в
+                        продвинутом позиции описаны тегами, в базовом —
+                        именами уровней.
+                    items:
                       type: array
+                      description: Позиции выборки
                       items:
-                        type: string
-                      description: Selected product hierarchies
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            description: |
+                              Синтетический идентификатор позиции, задаётся
+                              клиентом и возвращается как ключ ответа
+                          tags:
+                            type: array
+                            items:
+                              type: string
+                            description: |
+                              Теги продуктов позиции (advanced). Несколько
+                              тегов — кастомный продукт
+                          hierarchy_id:
+                            type: integer
+                            description: |
+                              Иерархия позиции (basic). Может отличаться у
+                              разных позиций одной выборки
+                          levels:
+                            type: array
+                            description: |
+                              Описание позиции для basic: пары «уровень +
+                              имя» с выбранных уровней иерархии
+                            items:
+                              type: object
+                              properties:
+                                level:
+                                  type: integer
+                                name:
+                                  type: string
                     rls_restriction:
                       type: object
                       properties:
                         column:
                           type: string
-                          description: Column to filter RLS
                         value:
                           type: integer
-                          description: Value to filter RLS
                   required:
-                    - count_product
                     - fact
-                    - indicator
                     - selected_market
                     - selected_period
-                    - selected_options
+                    - items
                     - rls_restriction
-                    - mode
           responses:
             200:
-              description: Values fetched for the selectors
+              description: Values fetched for the requested positions
             400:
-              description: Invalid request, unsupported selector, missing parameters, invalid datasource type, or columns not found
+              description: Invalid request or unsupported fact
             403:
               description: Permission denied
             404:
               description: Datasource not found
         """
-        from superset.utils.core import get_dataset_by_name
-        raise NotImplementedError("Method rating_debug disabled")
-        json_body = None
-        if request.is_json:
-            json_body = request.json
-        else:
+        if not request.is_json:
             return self.response(400, message="Invalid request: JSON body required")
 
-        # Проверка обязательных параметров
-        required_fields = ["count_product", "fact", "indicator", "selected_market",
-                           "selected_period", "selected_options", "rls_restriction"]
+        json_body = request.json
+
+        required_fields = [
+            "fact",
+            "selected_market",
+            "selected_period",
+            "items",
+            "rls_restriction",
+        ]
         for field in required_fields:
             if field not in json_body or json_body[field] in (None, "", []):
                 return self.response(400, message=f"Missing required field: {field}")
 
-        rls_restriction = json_body.get("rls_restriction", {})
-        if rls_restriction:
-            if "column" not in rls_restriction:
-                return self.response(400, message="Missing 'column' in rls_restriction")
-            if "value" not in rls_restriction:
-                return self.response(400, message="Missing 'value' in rls_restriction")
-
-        mode = json_body.get('mode', 'advanced')
-
-        count_product = int(json_body["count_product"])
         fact = json_body["fact"]
-        indicator = json_body["indicator"]
+        if fact not in SORTING_FACTS:
+            return self.response(
+                400,
+                message=f"Invalid value for 'fact': {fact}. "
+                f"Allowed values: {', '.join(sorted(SORTING_FACTS))}",
+            )
+
+        mode = json_body.get("mode", "advanced")
+        if mode not in ("basic", "advanced"):
+            return self.response(400, message=f"Unsupported mode: {mode}")
+
+        rls_restriction = json_body["rls_restriction"]
+        if "column" not in rls_restriction or "value" not in rls_restriction:
+            return self.response(
+                400, message="Missing 'column' or 'value' in rls_restriction"
+            )
+        if rls_restriction["column"] != "order_id":
+            return self.response(
+                400, message=f"Wrong rls column {rls_restriction['column']}"
+            )
+        # Ноль и None прошли бы проверку на наличие ключа, но ниже по коду
+        # снимают фильтр по заказу — в выборку попали бы чужие заказы.
+        if not _is_positive_int(rls_restriction["value"]):
+            return self.response(
+                400, message="'rls_restriction.value' must be a positive integer"
+            )
+
         selected_market = json_body["selected_market"]
+        if not isinstance(selected_market, str) or not selected_market.strip():
+            return self.response(
+                400, message="'selected_market' must be a non-empty string"
+            )
+
+        items = json_body["items"]
+        if not isinstance(items, list):
+            return self.response(400, message="'items' must be a list")
+        for item in items:
+            if not isinstance(item, dict) or "id" not in item:
+                return self.response(400, message="Each item must have an 'id'")
+
+            item_id = item.get("id")
+            if mode == "advanced":
+                tags = item.get("tags")
+                if not isinstance(tags, list) or not all(
+                    isinstance(tag, str) and tag for tag in tags
+                ):
+                    return self.response(
+                        400,
+                        message=f"Item '{item_id}': 'tags' must be a list of "
+                        f"non-empty strings",
+                    )
+                continue
+
+            if not _is_positive_int(item.get("hierarchy_id")):
+                return self.response(
+                    400,
+                    message=f"Item '{item_id}': 'hierarchy_id' must be a "
+                    f"positive integer",
+                )
+            levels = item.get("levels")
+            if not isinstance(levels, list) or not levels:
+                return self.response(
+                    400,
+                    message=f"Item '{item_id}': 'levels' must be a non-empty list",
+                )
+            for level in levels:
+                if (
+                    not isinstance(level, dict)
+                    or not _is_positive_int(level.get("level"))
+                    or not isinstance(level.get("name"), str)
+                ):
+                    return self.response(
+                        400,
+                        message=f"Item '{item_id}': each level needs a positive "
+                        f"integer 'level' and a string 'name'",
+                    )
+
         selected_period = json_body["selected_period"]
-        selected_options = json_body["selected_options"]
+        if (
+            selected_period not in PERIOD_MAPPING_SELECTOR
+            and CUSTOM_PERIOD_SEPARATOR not in selected_period
+        ):
+            return self.response(400, message="Used unsupported period")
 
-        # Проверка допустимых значений для fact и indicator
-        allowed_fact = {"money", "box", "kgl"}
-        allowed_indicator = {"best", "worst"}
-        if fact not in allowed_fact:
-            return self.response(400, message=f"Invalid value for 'fact': {fact}. Allowed values: {', '.join(allowed_fact)}")
-        if indicator not in allowed_indicator:
-            return self.response(400, message=f"Invalid value for 'indicator': {indicator}. Allowed values: {', '.join(allowed_indicator)}")
-
-        # Датасет
-        columns = TARGET_DATASOURCE_COLUMNS_ADV.get("TARGET")
-        if not columns:
-                return self.response(400, message=f"Required columns are missing in the target dataset")
-        datasource_id = get_dataset_by_name(TARGET_DATASOURCE.get("TARGET"))
-        if not datasource_id:
-            return self.response(400, message=f"Missing datasource_id for raiting: TARGET")
-        datasource_type = DATASOURCE_TYPE
-        datasource: Datasource | None
         try:
-            datasource = DatasourceDAO.get_datasource(
-                DatasourceType(datasource_type), datasource_id
+            fact_meta = KorusUtils.get_fact_meta(fact)
+        except ValueError as ex:
+            return self.response(400, message=str(ex))
+        if not fact_meta:
+            return self.response(
+                400, message=f"Fact '{fact}' is not available for sorting"
             )
-            datasource.raise_for_access()
 
-        except ValueError:
-            return self.response(400, message=f"Invalid datasource type: {datasource_type}")
-        except (DatasourceTypeNotSupportedError, DatasourceNotFound) as ex:
-            return self.response(404, message=f"Missing datasource_id for raiting")
-        except SupersetSecurityException as ex:
-            return self.response(403, message=ex.message)
-        denormalize_column = not datasource.normalize_columns
-
-        if selected_period not in PERIOD_MAPPING_SELECTOR:
-            return self.response(400, message=f"Used unsupported period")
-        if rls_restriction['column'] != 'order_id':
-            return self.response(400,
-                                 message=f"Wrong rls column {rls_restriction['column']}")
-
-        period_list: list[str] = []
         try:
-            per_ds = DatasourceDAO.get_datasource(
-                DatasourceType.TABLE, get_dataset_by_name(SELECTOR_DATASOURCES['Period'])
+            if CUSTOM_PERIOD_SEPARATOR in selected_period:
+                period_list = KorusUtils.get_period_tags_for_custom_period(
+                    selected_value=selected_period,
+                    order_id_filter=rls_restriction["value"],
+                )
+            else:
+                period_list = KorusUtils.get_period_tags_by_selected_value(
+                    selected_value=selected_period,
+                    order_id_filter=rls_restriction["value"],
+                )
+        except ValueError as ex:
+            return self.response(400, message=str(ex))
+        except (DatasourceTypeNotSupportedError, DatasourceNotFound):
+            return self.response(
+                404, message="Missing datasource_id for product_fact_values"
             )
-            per_ds.raise_for_access()
-            period_list = per_ds.get_period_tags_by_selected_value(
-                selected_value=selected_period,
-                order_id_filter=rls_restriction['value']
-            )
-        except (DatasourceTypeNotSupportedError, DatasourceNotFound) as ex:
-            return self.response(404, message=f"Missing datasource_id for raiting")
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)
 
-        sql = datasource.generate_raiting_product_debug(
-            column_names=columns,
-            count_product=count_product,
-            fact=fact,
-            indicator=indicator,
-            selected_market=selected_market,
+        try:
+            datasource, database = KorusUtils.get_selectable_by_name(
+                TARGET_DATASOURCE.get("TARGET")
+            )
+        except (DatasourceTypeNotSupportedError, DatasourceNotFound):
+            return self.response(
+                404, message="Missing datasource_id for product_fact_values"
+            )
+        except SupersetSecurityException as ex:
+            return self.response(403, message=ex.message)
+
+        # У базовых позиций собственного тега нет, они заданы комбинацией имён
+        # по уровням иерархии. Резолвим их в теги и дальше считаем так же,
+        # как продвинутые.
+        if mode == "basic":
+            try:
+                tags_by_id = KorusUtils.resolve_basic_items_to_tags(
+                    items=items,
+                    rls_restriction=rls_restriction,
+                )
+            except (DatasourceTypeNotSupportedError, DatasourceNotFound):
+                return self.response(
+                    404, message="Missing datasource_id for product_fact_values"
+                )
+            except SupersetSecurityException as ex:
+                return self.response(403, message=ex.message)
+
+            items = [
+                {"id": item["id"], "tags": tags_by_id.get(str(item["id"]), [])}
+                for item in items
+            ]
+
+        values = KorusUtils.generate_product_fact_values(
+            target_select=datasource,
+            target_db=database,
+            fact_meta=fact_meta,
+            selected_market=json_body["selected_market"],
             selected_period=period_list,
-            mode=mode,
-            selected_options=selected_options,
+            items=items,
             rls_restriction=rls_restriction,
-            denormalize_columns=denormalize_column
         )
 
-        return self.response(200, result=sql)
-
+        return self.response(200, result=values)
 
     @expose("/product_set", methods=("POST",))
     @safe
@@ -1023,7 +1252,7 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
 
             search: str = payload.get("s", "")
             soft_chars: dict[str, list[str]] = payload.get("soft_chars", {})
-            use_soft_chars: bool = payload.get("use_soft_chars", False)
+            #use_soft_chars: bool = payload.get("use_soft_chars", False)
             hierarchy: list[dict] = payload.get("hierarchy", [])
             what: dict[str, bool] = payload.get('include', {})
             for key in ['products', 'filters']:
@@ -1033,6 +1262,15 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
             if not what['products'] and not what['filters']:
                 return KorusUtils.json_response(obj={}, status=200)
 
+            # не запрашиваем soft_chars, если не выбран последний уровень
+            use_soft_chars = False
+            if hierarchy:
+                last_level = hierarchy[-1]
+                if last_level.get("selected", False):
+                    use_soft_chars = True
+
+            mode: str = payload.get("mode", "advanced") #basic
+
             result = get_product_set_no_joins(
                 hierarchy=hierarchy,
                 prod_hier_level=prod_hier_level,
@@ -1040,7 +1278,8 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
                 rls_restriction=rls_restriction,
                 what=what,
                 soft_chars=soft_chars,
-                use_soft_chars=use_soft_chars
+                use_soft_chars=use_soft_chars,
+                mode=mode,
             )
         except SupersetSecurityException as sec_ex:
             logger.warning("Permission denied for product tree request")
@@ -1253,91 +1492,104 @@ class BooksRestApi(BaseSupersetApi):
                     .distinct()
                 )
 
-            accessible_book_ids_subquery = (
-                sess.query(ka.Chapter.id_book)
-                .filter(ka.Chapter.id.in_(accessible_chapter_ids_subquery))
-                .distinct()
-            )
+            # Материализуем id доступных глав один раз (вместо коррелированного
+            # подзапроса, выполнявшегося на каждой книге)
+            accessible_chapter_ids = [r[0] for r in accessible_chapter_ids_subquery.all()]
 
-            books_query = (
-                sess.query(ka.Book)
-                .filter(ka.Book.id.in_(accessible_book_ids_subquery))
-                .order_by(ka.Book.display_order, ka.Book.name)
-            )
-
-            books_data = []
-            for book in books_query.all():
-
-                chapters_data = []
-
-                chapters_query = (
-                    sess.query(ka.Chapter)
-                    .filter(
-                        ka.Chapter.id_book == book.id,
-                        ka.Chapter.id.in_(accessible_chapter_ids_subquery)
+            # Описания одним запросом, без вытягивания image-блоба (только факт наличия)
+            desc_map: dict[int, tuple[Any, bool]] = {}
+            if accessible_dashboard_ids:
+                _desc_rows = (
+                    sess.query(
+                        ka.DashboardDescription.id_dashboard,
+                        ka.DashboardDescription.description,
+                        (func.length(func.coalesce(ka.DashboardDescription.image, '')) > 0),
                     )
-                    .order_by(ka.Chapter.display_order, ka.Chapter.name)
+                    .filter(ka.DashboardDescription.id_dashboard.in_(accessible_dashboard_ids))
+                    .all()
+                )
+                for _id_dashboard, _description, _has_image in _desc_rows:
+                    desc_map[_id_dashboard] = (_description, bool(_has_image))
+
+            # Всё дерево одним запросом: Book ⋈ Chapter ⋈ lnk ⋈ Dashboard,
+            # отфильтрованным один раз. Вложенную структуру собираем в Python.
+            books_data = []
+            if accessible_chapter_ids and accessible_dashboard_ids:
+                tree_rows = (
+                    sess.query(
+                        ka.Book.id,
+                        ka.Book.name,
+                        ka.Book.display_order,
+                        ka.Chapter.id,
+                        ka.Chapter.name,
+                        ka.Chapter.display_order,
+                        Dashboard,
+                        ka.lnk_chapter_dashboard.c.display_order,
+                    )
+                    .join(ka.Chapter, ka.Chapter.id_book == ka.Book.id)
+                    .join(ka.lnk_chapter_dashboard, ka.lnk_chapter_dashboard.c.id_chapter == ka.Chapter.id)
+                    .join(Dashboard, Dashboard.id == ka.lnk_chapter_dashboard.c.id_dashboard)
+                    .filter(
+                        ka.Chapter.id.in_(accessible_chapter_ids),
+                        Dashboard.id.in_(accessible_dashboard_ids),
+                    )
+                    .order_by(
+                        ka.Book.display_order, ka.Book.name,
+                        ka.Chapter.display_order, ka.Chapter.name,
+                        ka.lnk_chapter_dashboard.c.display_order, Dashboard.dashboard_title,
+                    )
+                    .all()
                 )
 
-                for chapter in chapters_query.all():
-                    dashboards_query = (
-                        sess.query(
-                            Dashboard,
-                            ka.lnk_chapter_dashboard.c.display_order
-                        )
-                        .join(
-                            ka.lnk_chapter_dashboard,
-                            Dashboard.id == ka.lnk_chapter_dashboard.c.id_dashboard
-                        )
-                        .filter(
-                            ka.lnk_chapter_dashboard.c.id_chapter == chapter.id,
-                            Dashboard.id.in_(accessible_dashboard_ids)
-                        )
-                        .order_by(ka.lnk_chapter_dashboard.c.display_order, Dashboard.dashboard_title)
-                    )
+                _book_index: dict[int, dict] = {}
+                _chapter_index: dict[int, dict] = {}
+                for (
+                    book_id, book_name, book_order,
+                    chapter_id, chapter_name, chapter_order,
+                    dash_obj, display_order,
+                ) in tree_rows:
+                    book_dict = _book_index.get(book_id)
+                    if book_dict is None:
+                        book_dict = {
+                            'id': book_id,
+                            'name': book_name,
+                            'display_order': book_order,
+                            'chapters': [],
+                        }
+                        _book_index[book_id] = book_dict
+                        books_data.append(book_dict)
 
-                    dashboards_data = []
-                    for dash_obj, display_order in dashboards_query.all():
-                        desc_record = (
-                            sess.query(ka.DashboardDescription)
-                            .filter(ka.DashboardDescription.id_dashboard == dash_obj.id)
-                            .first()
-                        )
+                    chapter_dict = _chapter_index.get(chapter_id)
+                    if chapter_dict is None:
+                        chapter_dict = {
+                            'id': chapter_id,
+                            'name': chapter_name,
+                            'display_order': chapter_order,
+                            'dashboards': [],
+                        }
+                        _chapter_index[chapter_id] = chapter_dict
+                        book_dict['chapters'].append(chapter_dict)
 
-                        dashboard_image_url = None
-                        dashboard_description = None
-                        if desc_record:
-                            dashboard_description = desc_record.description
-                            if desc_record.image:
-                                dashboard_image_url = f"/api/v1/dashboard/{dash_obj.id}/custom_image/"
+                    dashboard_image_url = None
+                    dashboard_description = None
+                    _desc = desc_map.get(dash_obj.id)
+                    if _desc:
+                        dashboard_description, _has_image = _desc
+                        if _has_image:
+                            dashboard_image_url = f"/api/v1/dashboard/{dash_obj.id}/custom_image/"
 
-                        dashboards_data.append({
-                            'id': dash_obj.id,
-                            'dashboard_title': dash_obj.dashboard_title,
-                            'url': dash_obj.url,
-                            'thumbnail_url': dash_obj.thumbnail_url,
-                            'dashboard_description': dashboard_description,
-                            'dashboard_image_url': dashboard_image_url,
-                            'changed_on': dash_obj.changed_on.isoformat() if dash_obj.changed_on else None,
-                            'changed_on_delta_humanized': dash_obj.changed_on_humanized,
-                            'published': dash_obj.published,
-                            'display_order': display_order,
-                        })
-
-                    if dashboards_data:
-                        chapters_data.append({
-                            'id': chapter.id,
-                            'name': chapter.name,
-                            'display_order': chapter.display_order,
-                            'dashboards': dashboards_data,
-                        })
-
-                if chapters_data:
-                    books_data.append({
-                        'id': book.id,
-                        'name': book.name,
-                        'display_order': book.display_order,
-                        'chapters': chapters_data,
+                    chapter_dict['dashboards'].append({
+                        'id': dash_obj.id,
+                        'dashboard_title': dash_obj.dashboard_title,
+                        'slug': dash_obj.slug,
+                        'url': dash_obj.url,
+                        'thumbnail_url': dash_obj.thumbnail_url,
+                        'dashboard_description': dashboard_description,
+                        'dashboard_image_url': dashboard_image_url,
+                        'changed_on': dash_obj.changed_on.isoformat() if dash_obj.changed_on else None,
+                        'changed_on_delta_humanized': dash_obj.changed_on_humanized,
+                        'published': dash_obj.published,
+                        'display_order': display_order,
                     })
 
             result = BooksTreeResponseSchema().dump({'books': books_data})
@@ -1437,6 +1689,7 @@ class BooksRestApi(BaseSupersetApi):
                 dashboards_data.append({
                     'id': dash_obj.id,
                     'dashboard_title': dash_obj.dashboard_title,
+                    'slug': dash_obj.slug,
                     'url': dash_obj.url,
                     'thumbnail_url': dash_obj.thumbnail_url,
                     'dashboard_description': dashboard_description,
@@ -1454,3 +1707,39 @@ class BooksRestApi(BaseSupersetApi):
             sess.rollback()
             logger.exception("Error fetching dashboards outside books")
             return self.response_500(message=str(ex))
+
+
+class KorusDashboardStateRestApi(BaseSupersetApi):
+    """Приём действий пользователя на дашборде.
+
+    Отдельно от /superset/log/: тот закрыт правом can_log, которого нет у
+    пользовательских ролей, и FAB разворачивает такой запрос на логин.
+    """
+
+    resource_name = "dashboard_state"
+    openapi_spec_tag = "Dashboard State"
+
+    @expose("/", methods=("POST",))
+    @safe
+    @login_required
+    def post(self) -> Response:
+        """Log a dashboard action.
+        ---
+        post:
+          summary: Log a dashboard action
+          responses:
+            204:
+              description: Event logged
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+        """
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return self.response_400(message="Ожидается JSON-объект")
+
+        if not log_business_event(payload, getattr(g.user, "id", None)):
+            return self.response_400(message="Неизвестный action_type")
+
+        return self.response(204)

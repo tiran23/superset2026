@@ -17,12 +17,14 @@
  * under the License.
  */
 
-import React, { useEffect, useState } from 'react';
-import { styled } from '@superset-ui/core';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { css, styled, t } from '@superset-ui/core';
 import { useSelector } from 'react-redux';
 import moment from 'moment';
 import { RootState } from 'src/dashboard/types';
+import { NATIVE_FILTER_VIEW_FONT_MAX } from 'src/dashboard/util/constants';
 import Filter, { FilterProps } from './Filter';
+import useFootnoteFontFit from './useFootnoteFontFit';
 
 const PERIOD_MONTH_RE = /^M (\d{4}) (\d{2}):M (\d{4}) (\d{2})$/;
 const PERIOD_WEEK_RE = /^W (\d{4}) (\d{2}):W (\d{4}) (\d{2})$/;
@@ -257,18 +259,13 @@ const formatPeriodWithDates = (
 
   const clean = cleanPeriodLabel(label);
 
-  const customRange = getCustomPeriodRange(value);
-  if (customRange) {
-    const range = formatRange(customRange.start, customRange.end);
-    return range ? `${clean} ${range}` : clean;
-  }
+  // период сравнения: "по ..." не выводим никогда
+  if (selectorKey === 'comparisonPeriod') return clean;
 
-  if (selectorKey === 'comparisonPeriod') {
-    const range = resolveComparisonRange(value, allSelectors?.period);
-    if (!range) return clean;
-    const rangeStr = formatRange(range.start, range.end);
-    return rangeStr ? `${clean} ${rangeStr}` : clean;
-  }
+  // период: для кастомного периода не выводим,
+  // для пресетов выводим ниже
+  const customRange = getCustomPeriodRange(value);
+  if (customRange) return clean;
 
   const selector = allSelectors?.[selectorKey];
   const range = resolvePresetRange(
@@ -281,9 +278,39 @@ const formatPeriodWithDates = (
   return rangeStr ? `${clean} ${rangeStr}` : clean;
 };
 
+const NativeFilterViewDiv = styled.div<{
+  $fitHeight?: boolean;
+  $fontSize: number;
+  $lineClamp?: number;
+  $maxHeightPx?: number;
+}>`
+  ${({ $fitHeight, $fontSize, $lineClamp, $maxHeightPx }) => css`
+    font-size: ${$fontSize}px;
+    line-height: 1.35;
+    word-break: break-word;
 
+    ${
+      $fitHeight &&
+      css`
+        height: 100%;
+        max-height: ${$maxHeightPx != null ? `${$maxHeightPx}px` : '100%'};
+        box-sizing: border-box;
+        overflow: hidden;
 
-const NativeFilterViewDiv = styled.div``;
+        ${
+        $lineClamp != null
+          ? css`
+              display: -webkit-box;
+              -webkit-box-orient: vertical;
+              -webkit-line-clamp: ${$lineClamp};
+              text-overflow: ellipsis;
+            `
+          : null
+      }
+      `
+    }
+  `}
+`;
 
 // заменяем технический разделитель уровней "|-|" на пробел (полное название)
 const stripSeparator = (text?: unknown): string | undefined => {
@@ -363,6 +390,16 @@ const SelectorList = styled.div`
   }
 `;
 
+// сноска к звёздочке, которой помечаются подписи фактов из estimatedFacts
+const FactStarNote = styled.span`
+  font-size: 0.9em;
+`;
+
+const FactStar = styled.span`
+  font-weight: bold;
+  font-size: 1.1em;
+`;
+
 const selectorConfigs: Array<{
   key: keyof RootState['selectors']['selectors'];
   label: string;
@@ -378,7 +415,8 @@ const selectorConfigs: Array<{
 
 const SelectedSelectors: React.FC<{
   selectors: RootState['selectors']['selectors'];
-}> = ({ selectors }) => {
+  starNote?: React.ReactNode;
+}> = ({ selectors, starNote }) => {
   const selectedLabels: React.ReactNode[] = selectorConfigs
     .map(cfg => {
       const selector = selectors?.[cfg.key];
@@ -392,14 +430,15 @@ const SelectedSelectors: React.FC<{
     })
     .filter(Boolean);
 
-  if (!selectedLabels.length) return null;
+  if (!selectedLabels.length) return starNote ? <div>{starNote}</div> : null;
 
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div>
       <SelectorList>
         {selectedLabels.map((item, idx) => (
           <span key={idx}>{item}</span>
         ))}
+        {starNote}
       </SelectorList>
     </div>
   );
@@ -447,20 +486,78 @@ const NativeFiltersList: React.FC<{ nativeFilters: any; dataMask: any }> = ({
 
   if (!listFilters.length) return null;
   return (
-    <div style={{ marginBottom: 16 }}>
+    <div>
       <div>{listFilters}</div>
     </div>
   );
 };
 
-const NativeFilterView = ({ dashboardData }: { dashboardData: any }) => {
-  const selectors = useSelector((state: RootState) => state.selectors.selectors);
+type NativeFilterViewProps = {
+  dashboardData: any;
+  heightPx?: number;
+  isPercentHeight?: boolean;
+};
+
+const NativeFilterView = ({
+  dashboardData,
+  heightPx,
+  isPercentHeight = false,
+}: NativeFilterViewProps) => {
+  const selectors = useSelector(
+    (state: RootState) => state.selectors.selectors,
+  );
+  const charts = useSelector((state: RootState) => state.charts);
   const { nativeFilters, dataMask } = dashboardData;
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const contentKey = useMemo(
+    () =>
+      JSON.stringify({
+        dataMask,
+        filters: nativeFilters?.filters,
+        selectors,
+        heightPx,
+      }),
+    [dataMask, nativeFilters?.filters, selectors, heightPx],
+  );
+
+  const fit = useFootnoteFontFit(
+    containerRef,
+    contentKey,
+    Boolean(isPercentHeight && heightPx && heightPx > 0),
+    heightPx,
+  );
+
+  // сноска нужна, только если хоть один чарт дашборда вернул непустой estimatedFacts
+  const hasStarredFacts = Object.values(charts || {}).some((chart: any) => {
+    const responses = chart?.queriesResponse;
+    return (
+      Array.isArray(responses) &&
+      responses.some((result: any) => result?.estimatedFacts?.length)
+    );
+  });
 
   return (
-    <NativeFilterViewDiv>
+    <NativeFilterViewDiv
+      ref={containerRef}
+      $fitHeight={Boolean(isPercentHeight && heightPx && heightPx > 0)}
+      $fontSize={fit.fontSize || NATIVE_FILTER_VIEW_FONT_MAX}
+      $lineClamp={fit.lineClamp}
+      $maxHeightPx={fit.maxHeightPx}
+      data-test="native-filter-view"
+    >
       <NativeFiltersList nativeFilters={nativeFilters} dataMask={dataMask} />
-      <SelectedSelectors selectors={selectors} />
+      <SelectedSelectors
+        selectors={selectors}
+        starNote={
+          hasStarredFacts ? (
+            <FactStarNote>
+              <FactStar>*</FactStar>
+              {t('This fact is calculated as an estimate')}
+            </FactStarNote>
+          ) : undefined
+        }
+      />
     </NativeFilterViewDiv>
   );
 };

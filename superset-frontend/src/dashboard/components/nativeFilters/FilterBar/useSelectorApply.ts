@@ -1,11 +1,24 @@
 import { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { updateInitialSelectedOptions } from 'src/dashboard/features/selectors/selectorsSlice';
+import {
+  updateInitialSelectedOptions,
+  updateSelectorByKey,
+} from 'src/dashboard/features/selectors/selectorsSlice';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import { applyChartSwaps } from 'src/dashboard/features/facts/factsSlice';
-import { setGroupOptionsFlag } from 'src/dashboard/reducers/customizeSlice';
+import {
+  setGroupOptionsFlag,
+  FactFilter,
+} from 'src/dashboard/reducers/customizeSlice';
 import { RootState } from 'src/dashboard/types';
+import { useBusinessEventLogger } from 'src/dashboard/util/businessLogging';
 import { saveSelectors } from './utils';
+
+type FactFiltersToSave = {
+  filters: FactFilter[];
+  filtersDisabled?: boolean;
+  filteredProdTags: string[];
+};
 
 const INITIAL_SELECTOR_KEYS = [
   'period',
@@ -16,14 +29,18 @@ const INITIAL_SELECTOR_KEYS = [
   'productAll',
 ];
 
+// The only selectors that can hold custom products.
+const PRODUCT_SELECTOR_KEYS = ['product', 'productAll'] as const;
+
 export function useSelectorApply() {
   const dispatch = useDispatch();
+  const logBusinessEvent = useBusinessEventLogger();
   const selectors = useSelector(
     (state: RootState) => state.selectors.selectors,
   );
   const charts = useSelector(state => state.charts);
   const chartsIds = Object.keys(charts);
-  const { tempLastNOptions, productGroupOptions } = useSelector(
+  const { tempLastNOptions, productGroupOptions, factFilters } = useSelector(
     (state: RootState) => state.customizeOptions,
   );
   const { tempChartSwaps, tempGroupSwaps } = useSelector(
@@ -38,43 +55,64 @@ export function useSelectorApply() {
     companies: { selectedValue: selectedCompany },
   } = useSelector((state: RootState) => state.orders);
 
-  const handleSelectorApply = useCallback(() => {
-    dispatch(setGroupOptionsFlag());
-    dispatch(applyChartSwaps());
+  const handleSelectorApply = useCallback(
+    (factFiltersOverride?: FactFiltersToSave) => {
+      logBusinessEvent('apply');
 
-    INITIAL_SELECTOR_KEYS.forEach(key => {
-      dispatch(
-        updateInitialSelectedOptions({
-          key,
-          options: selectors[key].selectedOptions,
-        }),
+      dispatch(setGroupOptionsFlag());
+      dispatch(applyChartSwaps());
+
+      INITIAL_SELECTOR_KEYS.forEach(key => {
+        dispatch(
+          updateInitialSelectedOptions({
+            key,
+            options: selectors[key].selectedOptions,
+          }),
+        );
+      });
+
+      // The edited custom products are now part of the applied selection.
+      PRODUCT_SELECTOR_KEYS.forEach(key => {
+        dispatch(
+          updateSelectorByKey({ key, updates: { customProductsDirty: false } }),
+        );
+      });
+
+      chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
+
+      const factFiltersToSave: FactFiltersToSave = factFiltersOverride ?? {
+        filters: factFilters.filters,
+        filtersDisabled: factFilters.filtersDisabled,
+        filteredProdTags: factFilters.filteredProdTags,
+      };
+
+      saveSelectors(
+        selectors,
+        tempChartSwaps,
+        tempGroupSwaps,
+        tempLastNOptions,
+        productGroupOptions,
+        factFiltersToSave,
+        user?.userId as number,
+        dashboardId,
+        selectedOrder?.id as number,
+        selectedCompany?.id as number,
       );
-    });
-
-    chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
-
-    saveSelectors(
+    },
+    [
       selectors,
       tempChartSwaps,
       tempGroupSwaps,
       tempLastNOptions,
       productGroupOptions,
-      user?.userId as number,
+      factFilters,
+      user?.userId,
       dashboardId,
-      selectedOrder?.id as number,
-      selectedCompany?.id as number,
-    );
-  }, [
-    selectors,
-    tempChartSwaps,
-    tempGroupSwaps,
-    tempLastNOptions,
-    productGroupOptions,
-    user?.userId,
-    dashboardId,
-    selectedOrder?.id,
-    selectedCompany?.id,
-  ]);
+      selectedOrder?.id,
+      selectedCompany?.id,
+      logBusinessEvent,
+    ],
+  );
 
   return { handleSelectorApply };
 }

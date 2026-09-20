@@ -36,3 +36,5 @@ export const DEFAULT_FORM_DATA: Partial<EchartsBubbleFormData> = {
 };
 
 export const MINIMUM_BUBBLE_SIZE = 5;
+
+export const XY_AXIS_SERIES_NAME = 'xy_axis';

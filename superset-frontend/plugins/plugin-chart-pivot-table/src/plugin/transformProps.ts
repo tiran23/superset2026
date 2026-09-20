@@ -22,12 +22,14 @@ import {
   extractTimegrain,
   findInCols,
   GenericDataType,
+  getStarredFactLabels,
   getTimeFormatter,
   getTimeFormatterForGranularity,
   getXAxisCategoryFormatter,
   QueryFormData,
   smartDateFormatter,
   TimeFormats,
+  getFactLimit,
 } from '@superset-ui/core';
 import { getColorFormatters } from '@superset-ui/chart-controls';
 import { DateFormatter } from '../types';
@@ -100,6 +102,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     combineMetric,
     pinFirstRow,
     pinFirstCol,
+    disableLineWrap,
     rowSubtotalPosition,
     colSubtotalPosition,
     colTotals,
@@ -184,6 +187,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     combineMetric,
     pinFirstRow,
     pinFirstCol,
+    disableLineWrap,
     rowSubtotalPosition,
     colSubtotalPosition,
     colTotals,
@@ -205,5 +209,13 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     timeGrainSqla,
     selectedSelectors,
     orderDesc,
+    // Подписи фактов из estimatedFacts - звёздочку навешивает PivotTableChart
+    starredFactLabels: Array.from(
+      getStarredFactLabels(
+        (queriesData[0] as any)?.estimatedFacts,
+        formData.customizeOptions?.externalCodes,
+      ),
+    ),
+    factRowLimit: getFactLimit(formData),
   };
 }

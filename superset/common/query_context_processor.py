@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 from flask_babel import gettext as _
 from pandas import DateOffset
+from datetime import timedelta
 
 from superset import app
 from superset.common.chart_data import ChartDataResultFormat
@@ -36,7 +37,7 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_query_object,
     get_since_until_from_time_range,
 )
-from superset.connectors.sqla.models import BaseDatasource
+from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import CacheRegion, TimeGrain
 from superset.daos.annotation_layer import AnnotationLayerDAO
 from superset.daos.chart import ChartDAO
@@ -77,16 +78,19 @@ from superset.constants import (
     PRODUCT_COLUMN,
     FULLDESC_COLUMN,
     PROD_NAME_COLUMN,
-    REGEX_FACT_NAME
+    REGEX_FACT_NAME,
+    PERIOD_ORDER_TABLE_NAME,
+    PERIOD_ORDER_SELECTOR_COLUMNS,
+    SELECTOR_DATASOURCES,
 )
 from superset.utils.date_parser import get_past_or_future, normalize_time_delta
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.views.utils import get_viz
 from superset.viz import viz_types
 
-from superset.korus_plugin.korus_export_enum import ExcelExportDictKey
-from superset.korus_plugin.korus_export_excel import df_to_excel as korus_df_to_excel
-from superset.korus_plugin.korus_export_excel_data_process import korus_excel_export_get_viz_params, korus_excel_export_get_data_df, korus_extract_excel_headers_from_query_object
+from superset.korus_plugin.excel.enums import ExcelExportDictKey
+from superset.korus_plugin.excel.writer import df_to_excel as korus_df_to_excel
+from superset.korus_plugin.excel.sheet_builder import ExportSheet, build_export_sheet
 from superset.daos.datasource import DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
 from superset.korus_plugin.custom_models import BiFactList
@@ -122,6 +126,7 @@ AGGREGATED_JOIN_GRAINS = {
 # Right suffix used for joining offset results
 R_SUFFIX = "__right_suffix"
 
+NO_COMPARISON = "none"
 
 class CachedTimeOffset(TypedDict):
     df: pd.DataFrame
@@ -149,6 +154,14 @@ class QueryContextProcessor:
         self, query_obj: QueryObject, force_cached: bool | None = False
     ) -> dict[str, Any]:
         """Handles caching around the df payload retrieval"""
+        # проверяем, используются ли fixed_period на чарте
+        fixed_period = query_obj.fixed_period
+        fixed_period_available = True
+        if fixed_period.get("enabled"):
+            fixed_period_available = self._is_fixed_period_available(
+                fixed_period, query_obj.rls_restriction
+            )
+
         cache_key = self.query_cache_key(query_obj)
         timeout = self.get_cache_timeout()
         force_query = self._query_context.force or timeout == -1
@@ -159,6 +172,7 @@ class QueryContextProcessor:
             force_cached=force_cached,
         )
 
+        # не выполняем запрос если fixed_period_available недоступен
         if query_obj and cache_key and not cache.is_loaded:
             try:
                 if invalid_columns := [
@@ -177,11 +191,16 @@ class QueryContextProcessor:
                         )
                     )
 
-                query_result = self.get_query_result(query_obj)
+                if fixed_period_available:
+                    query_result = self.get_query_result(query_obj)
+                else:
+                    # период недоступен в ордере — SQL не выполняем
+                    query_result = QueryResult(df=pd.DataFrame(), query="", duration=timedelta(0))
                 annotation_data = self.get_annotation_data(query_obj)
 
                 period_list = getattr(self._qc_datasource, '_period_list', None)
                 comparison_period_list = getattr(self._qc_datasource, '_comparison_period_list', None)
+                comparison_period_prev_list = getattr(self._qc_datasource, '_comparison_period_prev_list', None)
 
                 if period_list and len(period_list) > 0:
                     current_idx = len(period_list) - 1
@@ -194,7 +213,14 @@ class QueryContextProcessor:
                             and current_idx < len(comparison_period_list) 
                             and comparison_period_list[current_idx]
                             else []
-                        )
+                        ),
+                        "comparison_period_prev": (
+                            comparison_period_prev_list[current_idx]
+                            if comparison_period_prev_list
+                            and current_idx < len(comparison_period_prev_list)
+                            and comparison_period_prev_list[current_idx]
+                            else []
+                        ),
                     }
                 else:
                     selected_period = {}
@@ -209,8 +235,9 @@ class QueryContextProcessor:
                     region=CacheRegion.DATA,
                     facts_mapping=getattr(self._qc_datasource, '_facts_mapping', []),
                     selected_period=selected_period,
+                    estimated_facts=getattr(self._qc_datasource, '_estimated_facts', []),
                 )
-            
+
             except QueryObjectValidationError as ex:
                 cache.error_message = str(ex)
                 cache.status = QueryStatus.FAILED
@@ -249,6 +276,8 @@ class QueryContextProcessor:
             "label_map": label_map,
             "facts_mapping": cache.facts_mapping,
             "selected_period": cache.selected_period,
+            "estimated_facts": cache.estimated_facts,
+            "fixed_period_available": fixed_period_available,
         }
 
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
@@ -351,6 +380,73 @@ class QueryContextProcessor:
         result.to_dttm = query_object.to_dttm
         return result
     
+    def _is_fixed_period_available(self, fixed_period: dict, rls_restriction: dict) -> bool:
+        """Проверить, хватает ли периодов в ордере под фиксированный период чарта.
+
+        Ордер может быть обрезан по периоду: чарт настроен на 12 месяцев,
+        а в ордере их 10. Расчёт в этом случае даёт заниженный результат
+        без каких-либо признаков ошибки, поэтому чарт не считаем вообще.
+        """
+        period_type = fixed_period.get("period_type")
+        period_key = (
+            fixed_period.get("weekly")
+            if period_type == "W"
+            else fixed_period.get("monthly")
+        )
+        if not period_key or not period_type:
+            return True
+
+        period_ds = (
+            db.session.query(SqlaTable)
+            .filter_by(table_name=SELECTOR_DATASOURCES["Period"])
+            .first()
+        )
+        if period_ds is None:
+            logger.warning("[FIXED] датасет period_order не найден")
+            return True
+
+        datasource = self._query_context.datasource
+
+        # для одного запроса к табличке period_order
+        try:
+            period_df = datasource._fetch_from_physical_table(
+                table_name=PERIOD_ORDER_TABLE_NAME,
+                column_names=list(PERIOD_ORDER_SELECTOR_COLUMNS),
+                filters={rls_restriction["column"]: rls_restriction["value"]},
+                schema=period_ds.schema, #"korus_superset_test_schema",
+            )
+        except Exception:
+            logger.exception("[FIXED] не удалось проверить доступность периода")
+            return True
+
+        period_selector = datasource.generate_period_selector(period_df=period_df)
+        # ищем выбранный фикс период в словаре доступных периодов
+        for option in period_selector.get("avaliable_periods") or []:
+            if option.get("value") == period_key:
+               # период найден и доступен — проверяем дальше период сравнения
+                if not option.get("available"):
+                    return False
+                break
+
+        comparison_key = fixed_period.get("comparison")
+        if not comparison_key or comparison_key == NO_COMPARISON:
+            return True
+
+        comparison_selector = datasource.generate_comparison_period_selector(period_df=period_df)
+
+        comparisons = []
+        # находим period_key среди периодов, для которых есть данные о сравнении
+        for item in comparison_selector.get("available_comparison_period") or []:
+            if item.get("period") == period_key:
+                comparisons = item.get("comparisons") or []
+                break
+        # ищем нужный тип сравнения (comparison_key) среди найденных
+        for comparison in comparisons:
+            if comparison.get("value") == comparison_key:
+                return bool(comparison.get("available"))
+
+        return False
+
     def _get_metric_aggregations(self, query_object: QueryObject) -> dict[str, str]: # Базовый Конструктор Продуктов
         """Extract original aggregation functions for each metric"""
         metric_agg_map = {}
@@ -809,9 +905,20 @@ class QueryContextProcessor:
                 )
             
             elif self._query_context.result_format == ChartDataResultFormat.XLSX:
-                engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE]
-                data_df, header_df = self._korus_prepare_excel_export(df)
-                result = korus_df_to_excel(data_df, header_df, **engine_options)
+                engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE].copy()
+
+                sheet = self._korus_build_excel_sheet(df)
+
+                engine_options["sheet_name"] = sheet.sheet_name
+                engine_options["data_df_index"] = sheet.data_df_index
+
+                result = korus_df_to_excel(
+                    sheet.data_df, sheet.header_df,
+                    title=sheet.title, subtitle=sheet.subtitle,
+                    dashboard_title=sheet.dashboard_title,
+                    column_formats=sheet.column_formats,
+                    **engine_options,
+                )
 
             return result or ""
 
@@ -868,7 +975,7 @@ class QueryContextProcessor:
             
         return fact_names
 
-    def _korus_prepare_excel_export(self, df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def _korus_build_excel_sheet(self, df: pd.DataFrame) -> ExportSheet:
         def _get_period_datasource() -> BaseDatasource:
             from superset.utils.core import get_dataset_by_name
 
@@ -892,45 +999,21 @@ class QueryContextProcessor:
             
             return period_datasource
         
-        # параметры
-        header_options = config["EXCEL_EXPORT"][ExcelExportDictKey.HEADER]
-        headers = []
         query_context = self._query_context
-        form_data = {}
-        dataframe_sorting = {}
-        viz_type = "none"
+        form_data = query_context.form_data or {}
 
-        # извлекаем заголовки из селекторов
-        try:
-            # итерируем queries, извлекаем список заголовков и словарь сортировки датафрейма
-            if self._query_context.queries:
-                period_datasource = _get_period_datasource()
-                for query in self._query_context.queries:
-                    headers, dataframe_sorting = korus_extract_excel_headers_from_query_object(query, header_options, period_datasource)
+        # Исторически результат цикла перезаписывался на каждой итерации,
+        # поэтому шапка строилась по последнему query (при useTwoQueries
+        # селекторы queries различаются - побеждал именно последний).
+        query_object = query_context.queries[-1] if query_context.queries else None
 
-        except Exception as err:
-            import traceback
-            tb = traceback.format_exc()
-            error_text = f"error message: {err} , traceback: {tb}"
-            headers = [{
-                        'Name' : "Ошибка:",
-                        'Value' : error_text,
-                        'Sort' : 1
-            }]
-
-        header_df = pd.DataFrame(headers).sort_values(by='Sort')
-
-        # обрабатываем датафрейм с данными вижуала
-        if query_context.form_data:
-            form_data = query_context.form_data
-            viz_type = query_context.form_data.get("viz_type", "none")
-            # добавим в форм_дату параметры сортировки датафрейма
-            form_data["excelDataframeSorting"] = dataframe_sorting
-        
-        viz_params =  korus_excel_export_get_viz_params(viz_type, form_data)
-        data_df = korus_excel_export_get_data_df(df, viz_type, viz_params)
-
-        return (data_df, header_df[['Name', 'Value']])
+        return build_export_sheet(
+            df=df,
+            form_data=form_data,
+            header_options=config["EXCEL_EXPORT"][ExcelExportDictKey.HEADER],
+            query_object=query_object,
+            period_datasource_factory=_get_period_datasource,
+        )
 
     def get_payload(
         self,

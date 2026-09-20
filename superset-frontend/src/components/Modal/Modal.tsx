@@ -392,6 +392,8 @@ const buttonProps = {
 const Modal = Object.assign(CustomModal, {
   error: (config: ModalFuncProps) =>
     AntdModal.error({ ...config, ...buttonProps }),
+  info: (config: ModalFuncProps) =>
+    AntdModal.info({ ...config, ...buttonProps }),
   warning: (config: ModalFuncProps) =>
     AntdModal.warning({ ...config, ...buttonProps }),
   confirm: (config: ModalFuncProps) =>

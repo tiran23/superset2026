@@ -4,6 +4,7 @@ import Collapse from 'src/components/Collapse';
 import { PlaceholderItem } from './PlaceholderItem';
 import { StyledCollapse } from '../components';
 import { SwapData } from '../../../../../../features/facts/types';
+import { isChartSwapCustomizable } from '../../../../../../features/facts/swapUtils';
 
 interface Props {
   swaps: SwapData[];
@@ -20,6 +21,9 @@ export const PlaceholderList = memo(
       );
       onSwapsChange(updatedSwaps);
     };
+
+    const allowCustomize = isChartSwapCustomizable(swaps);
+
     return (
       <StyledCollapse ghost collapsible="header">
         {swaps.map((swap, index) => (
@@ -36,6 +40,7 @@ export const PlaceholderList = memo(
               key={index}
               swap={swap}
               sliceId={sliceId}
+              allowCustomize={allowCustomize}
               onSwapChange={updatedSwap => updateSwap(index, updatedSwap)}
             />
           </Collapse.Panel>

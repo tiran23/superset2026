@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Popover from 'src/components/Popover';
 import Select from 'src/components/Select/Select';
 import { Row, Col, Checkbox } from 'antd';
@@ -108,23 +108,32 @@ const isOperatorNone = (operator?: Comparator) =>
 
 type ColumnIndexConfigItemProps = {
   config: ColumnIndexConfig;
+  isText: boolean;
   listIndex: number;
   onChange: (config: ColumnIndexConfig) => void;
   onDelete: () => void;
   allIndexes: number[];
+  openedIndex: number | null;
+  onOpenChange: (index: number | null) => void;
+  configIndex: number;
 };
 
 export default function ColumnIndexConfigItem({
   config,
+  isText = false,
   onChange,
   onDelete,
   allIndexes,
+  openedIndex,
+  onOpenChange,
+  configIndex,
 }: ColumnIndexConfigItemProps) {
   const theme = useTheme();
   const [visible, setVisible] = useState(false);
 
   const [formData, setFormData] = useState<ColumnIndexConfig>({
     columnIndex: config.columnIndex ?? 0,
+    defaultSort: config.defaultSort,
     horizontalAlign: config.horizontalAlign ?? 'left',
     fontWeight: config.fontWeight ?? 'normal',
     d3NumberFormat: config.d3NumberFormat,
@@ -233,11 +242,50 @@ export default function ColumnIndexConfigItem({
   const handleSave = () => {
     if (validate()) {
       setVisible(false);
+      onOpenChange(null);
       onChange(formData);
     }
   };
 
   const createLabel = () => `Column ${formData.columnIndex + 1}`;
+  const getDefaultSortIcon = () => {
+    if (formData.defaultSort === 'asc') {
+      return <CaretUpOutlined />;
+    }
+    if (formData.defaultSort === 'desc') {
+      return <CaretDownOutlined />;
+    }
+    return <MinusOutlined />;
+  };
+
+  const getDefaultSortLabel = () => {
+    if (formData.defaultSort === 'asc') {
+      return t('Default sort: ascending');
+    }
+    if (formData.defaultSort === 'desc') {
+      return t('Default sort: descending');
+    }
+    return t('Default sort: disabled');
+  };
+
+  const toggleDefaultSort = () => {
+    if (formData.defaultSort === 'asc') {
+      updateFormData({ defaultSort: 'desc' });
+      return;
+    }
+    if (formData.defaultSort === 'desc') {
+      updateFormData({ defaultSort: undefined });
+      return;
+    }
+    updateFormData({ defaultSort: 'asc' });
+  };
+
+  useEffect(() => {
+    if (!config.defaultSort) {
+      updateFormData({ defaultSort: undefined });
+    }
+  }, [config.defaultSort]);
+
   return (
     <Popover
       overlayInnerStyle={{ width: '650px' }}
@@ -285,7 +333,10 @@ export default function ColumnIndexConfigItem({
               <Button
                 buttonStyle={formData.hideColumn ? 'primary' : 'default'}
                 onClick={() =>
-                  updateFormData({ hideColumn: !formData.hideColumn })
+                  updateFormData({
+                    hideColumn: !formData.hideColumn,
+                    defaultSort: undefined,
+                  })
                 }
                 icon={<EyeInvisibleOutlined />}
               />
@@ -317,7 +368,7 @@ export default function ColumnIndexConfigItem({
                 icon={<BarChartOutlined />}
               />
             </FormField>
-            <FormField>
+            <FormField style={{ marginRight: isText ? 'auto' : 0 }}>
               <Button
                 buttonStyle={formData.customWidth ? 'primary' : 'default'}
                 onClick={() =>
@@ -326,33 +377,46 @@ export default function ColumnIndexConfigItem({
                 icon={<ColumnWidthOutlined />}
               />
             </FormField>
-            <FormField style={{ marginLeft: 'auto' }}>
-              <Button
-                onClick={() =>
-                  updateFormData({
-                    conditionalFormatting: [
-                      ...(formData.conditionalFormatting ?? []),
-                      {
-                        operator: Comparator.None,
-                        figure: undefined,
-                        figureColor:
-                          (colorConsts[
-                            (formData.conditionalFormatting?.length ?? 0) %
-                              colorConsts.length
-                          ] as {
-                            r: number;
-                            g: number;
-                            b: number;
-                            a: number;
-                          }) ?? undefined,
-                        useColorOnText: false,
-                      },
-                    ],
-                  })
-                }
-                icon={<PlusOutlined />}
-              />
-            </FormField>
+            {!isText && (
+              <>
+                <FormField>
+                  <Button
+                    buttonStyle={formData.defaultSort ? 'primary' : 'default'}
+                    onClick={toggleDefaultSort}
+                    icon={getDefaultSortIcon()}
+                    tooltip={getDefaultSortLabel()}
+                    disabled={formData.hideColumn}
+                  />
+                </FormField>
+                <FormField style={{ marginLeft: 'auto' }}>
+                  <Button
+                    onClick={() =>
+                      updateFormData({
+                        conditionalFormatting: [
+                          ...(formData.conditionalFormatting ?? []),
+                          {
+                            operator: Comparator.None,
+                            figure: undefined,
+                            figureColor:
+                              (colorConsts[
+                                (formData.conditionalFormatting?.length ?? 0) %
+                                  colorConsts.length
+                              ] as {
+                                r: number;
+                                g: number;
+                                b: number;
+                                a: number;
+                              }) ?? undefined,
+                            useColorOnText: false,
+                          },
+                        ],
+                      })
+                    }
+                    icon={<PlusOutlined />}
+                  />
+                </FormField>
+              </>
+            )}
           </div>
 
           <Row gutter={[16, 0]}>
@@ -581,7 +645,12 @@ export default function ColumnIndexConfigItem({
         </div>
       }
       visible={visible}
-      onVisibleChange={visible => setVisible(visible)}
+      onVisibleChange={visible => {
+        if (typeof openedIndex !== 'number' && visible) {
+          setVisible(true);
+          onOpenChange(configIndex);
+        }
+      }}
       trigger={['click']}
       overlayStyle={{ width: '500px' }}
     >
@@ -622,7 +691,9 @@ export default function ColumnIndexConfigItem({
           <Icons.XSmall iconColor="currentColor" />
         </button>
         <span>
-          {createLabel()} {formData.hideColumn && <EyeInvisibleOutlined />}
+          {createLabel()} {formData.hideColumn && <EyeInvisibleOutlined />}{' '}
+          {formData.defaultSort === 'asc' && <CaretUpOutlined />}
+          {formData.defaultSort === 'desc' && <CaretDownOutlined />}
         </span>
         <i
           className="fa fa-caret-right"

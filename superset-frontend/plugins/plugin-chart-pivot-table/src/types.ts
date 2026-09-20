@@ -62,6 +62,7 @@ interface PivotTableCustomizeProps {
   combineMetric: boolean;
   pinFirstRow: boolean;
   pinFirstCol: boolean;
+  disableLineWrap: boolean;
   rowSubtotalPosition: boolean;
   colSubtotalPosition: boolean;
   colTotals: boolean;
@@ -98,5 +99,8 @@ export type PivotTableQueryFormData = QueryFormData &
 
 export type PivotTableProps = PivotTableStylesProps &
   PivotTableCustomizeProps & {
-  data: DataRecord[];
-} & { selectedSelectors: any };
+    data: DataRecord[];
+    factRowLimit?: number | null;
+    /** Подписи фактов из estimatedFacts, которым нужна звёздочка */
+    starredFactLabels?: string[];
+  } & { selectedSelectors: any };

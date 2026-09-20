@@ -7136,6 +7136,40 @@ msgstr "Экспорт в .JSON"
 msgid "Export to Excel"
 msgstr "Экспорт в YAML"
 
+#: superset-frontend/src/dashboard/components/menu/DownloadMenuItems/index.tsx:93
+msgid "Export to JSON"
+msgstr "Экспорт в JSON"
+
+#: superset-frontend/src/dashboard/components/Header/HeaderActionsDropdown/index.jsx:315
+msgid "Run AI analysis"
+msgstr "Запустить AI-анализ"
+
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:35
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:65
+msgid "Failed to start AI analysis"
+msgstr "Не удалось запустить AI-анализ"
+
+#: superset-frontend/src/dashboard/components/menu/DownloadMenuItems/DownloadAsAiAnalysis.tsx:32
+#: superset-frontend/src/dashboard/components/menu/DownloadMenuItems/DownloadAsCsv.tsx:32
+#: superset-frontend/src/dashboard/components/menu/DownloadMenuItems/DownloadAsExcel.tsx:32
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:36
+msgid "Failed to build export payload"
+msgstr "Не удалось подготовить данные дашборда"
+
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:56
+msgid "AI analysis started"
+msgstr "AI-анализ запущен"
+
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:52
+msgid ""
+"The AI report is being generated and will be sent by email within 3–7 "
+"minutes."
+msgstr "AI-отчёт формируется и придёт на почту в течение 3–7 минут."
+
+#: superset-frontend/src/dashboard/components/menu/RunAiAnalysis/index.tsx:55
+msgid "Got it"
+msgstr "Понятно"
+
 #: superset-frontend/src/dashboard/components/Header/HeaderActionsDropdown/index.jsx:298
 #, fuzzy
 msgid "Export to PDF"
@@ -7926,6 +7960,11 @@ msgstr "Высота"
 #: superset-frontend/src/explore/components/controls/TimeSeriesColumnControl/index.jsx:240
 msgid "Height of the sparkline"
 msgstr "Высота спарклайна"
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/controls.tsx:60
+#: superset-frontend/plugins/plugin-chart-echarts/src/Waterfall/controlPanel.tsx:62
+msgid "Hide"
+msgstr "Скрыть"
 
 #: superset-frontend/src/explore/components/controls/AnnotationLayerControl/AnnotationLayer.jsx:750
 msgid "Hide Line"
@@ -12433,6 +12472,11 @@ msgstr "Обязательные значения были удалены"
 
 #: superset-frontend/packages/superset-ui-chart-controls/src/sections/advancedAnalytics.tsx:155
 #: superset-frontend/plugins/legacy-plugin-chart-partition/src/controlPanel.tsx:352
+#: superset-frontend/plugins/plugin-chart-echarts/src/controls.tsx:59
+#: superset-frontend/plugins/plugin-chart-echarts/src/Waterfall/controlPanel.tsx:61
+msgid "Reserve space"
+msgstr "Зарезервировать место"
+
 #: superset-frontend/plugins/legacy-plugin-chart-rose/src/controlPanel.tsx:236
 #: superset-frontend/plugins/legacy-preset-chart-nvd3/src/NVD3Controls.tsx:506
 #: superset-frontend/plugins/plugin-chart-echarts/src/BigNumber/BigNumberWithTrendline/controlPanel.tsx:230
@@ -13808,10 +13852,11 @@ msgstr ""
 "Применяется годовая сезонность. Целочисленное значение будет указывать "
 "порядок сезонности Фурье."
 
+#: superset-frontend/plugins/plugin-chart-echarts/src/controls.tsx:58
+#: superset-frontend/plugins/plugin-chart-echarts/src/Waterfall/controlPanel.tsx:60
 #: superset-frontend/plugins/plugin-chart-table/src/DataTable/components/SelectPageSize.tsx:38
-#, fuzzy
 msgid "Show"
-msgstr "%s строка"
+msgstr "Показать"
 
 #: superset-frontend/plugins/legacy-plugin-chart-world-map/src/controlPanel.ts:80
 msgid "Show Bubbles"
@@ -13920,6 +13965,10 @@ msgid ""
 "Show Y-axis on the sparkline. Will display the manually set min/max if "
 "set or min/max values in the data otherwise."
 msgstr "Показывать ось Y на спарклайне."
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx:97
+msgid "Show a diagonal dashed axis x = y"
+msgstr "Показать диагональную пунктирную ось x = y"
 
 #: superset-frontend/src/explore/components/controls/ColumnConfigControl/ColumnConfigControl.tsx:164
 msgid "Show all columns"
@@ -14053,6 +14102,10 @@ msgstr ""
 #: superset-frontend/plugins/plugin-chart-table/src/controlPanel.tsx:342
 msgid "Show totals"
 msgstr "Показывать общий итог"
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx:94
+msgid "Show x = y axis"
+msgstr "Показывать ось x = y"
 
 #: superset-frontend/plugins/plugin-chart-echarts/src/BigNumber/BigNumberTotal/index.ts:31
 msgid ""
@@ -18302,6 +18355,11 @@ msgstr "Отображать гистограмм в колонках табли
 msgid "Whether to display a legend for the chart"
 msgstr "Отображать легенду для графика"
 
+#: superset-frontend/plugins/plugin-chart-echarts/src/Waterfall/controlPanel.tsx:64
+#: superset-frontend/plugins/plugin-chart-echarts/src/controls.tsx:66
+msgid "Whether to display a legend for the chart, or only reserve space for it"
+msgstr "Отображать легенду на графике или только зарезервировать под неё место"
+
 #: superset-frontend/plugins/legacy-plugin-chart-world-map/src/controlPanel.ts:83
 msgid "Whether to display bubbles on top of countries"
 msgstr "Отображать пузыри поверх стран"
@@ -20302,6 +20360,10 @@ msgstr "неделя, начинающаяся в воскресенье"
 msgid "x"
 msgstr "x"
 
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/components/BubbleLegend/BubbleLegend.tsx:105
+msgid "x = y axis"
+msgstr "ось x = y"
+
 #: superset-frontend/plugins/legacy-plugin-chart-heatmap/src/controlPanel.tsx:159
 msgid "x: values are normalized within each column"
 msgstr "x: значения нормализованы внутри каждого столбца"
@@ -20341,3 +20403,47 @@ msgstr "Больше фильтров"
 #: superset-frontend\src\dashboard\components\nativeFilters\FilterBar\FilterControls\FilterControls.tsx:255
 msgid "No applied filters"
 msgstr "Фильтры не применены"
+
+#: superset-frontend/plugins/plugin-chart-table/src/controlPanel.tsx
+#: superset-frontend/plugins/plugin-chart-pivot-table/src/plugin/controlPanel.tsx
+#: superset-frontend/plugins/plugin-chart-custom-pivot-table/src/plugin/controlPanel.tsx
+msgid "Disable line wrap"
+msgstr "Не переносить текст"
+
+#: superset-frontend/plugins/plugin-chart-table/src/controlPanel.tsx
+#: superset-frontend/plugins/plugin-chart-pivot-table/src/plugin/controlPanel.tsx
+#: superset-frontend/plugins/plugin-chart-custom-pivot-table/src/plugin/controlPanel.tsx
+msgid "If enabled, text takes only one line. If text does not fit, it is truncated; the full value is shown in a tooltip on hover."
+msgstr "Если включено, текст отображается в одну строку. Если текст не помещается, он обрезается; полное значение показывается в подсказке при наведении."
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx
+msgid "Use name from facts dictionary for X axis"
+msgstr "Использовать название из справочника фактов для оси абсцисс (X)"
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx
+msgid "Use name from facts dictionary for Y axis"
+msgstr "Использовать название из справочника фактов для оси ординат (Y)"
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx
+msgid "Substitutes sdesc_ru from the facts dictionary by the ext_code of the X axis metric. If no match is found, the manual input above is used."
+msgstr "Подставляет sdesc_ru из справочника фактов по ext_code метрики оси X. Если совпадение не найдено — используется ручной ввод выше."
+
+#: superset-frontend/plugins/plugin-chart-echarts/src/BubbleCustom/controlPanel.tsx
+msgid "Substitutes sdesc_ru from the facts dictionary by the ext_code of the Y axis metric. If no match is found, the manual input above is used."
+msgstr "Подставляет sdesc_ru из справочника фактов по ext_code метрики оси Y. Если совпадение не найдено — используется ручной ввод выше."
+
+#: superset-frontend/src/components/Tree/index.tsx
+msgid "All at current level"
+msgstr "Все на текущем"
+
+#: superset-frontend/src/components/Tree/index.tsx
+msgid "All one level below"
+msgstr "Все на один ниже"
+
+#: superset-frontend/src/components/Tree/index.tsx
+msgid "All descendants"
+msgstr "Все входящие / все ниже"
+
+#: superset-frontend/src/components/Tree/index.tsx
+msgid "All at the lowest level"
+msgstr "Все на самом нижнем"

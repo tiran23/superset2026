@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { styled } from '@superset-ui/core';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -6,12 +6,14 @@ import {
   getFilteredOrders,
   getUserCompanies,
   getUserOrders,
+  setFavoritesOnly,
+  toggleFavorite,
   OptionType,
+  SliceKey,
 } from '../../dashboard/reducers/ordersSlice';
 import { RootState } from '../../views/store';
-import { OrderLabel } from './components';
+import { FavoriteOption } from './components';
 import { SmartSelect } from './components/SmartSelect';
-import { PaletteEditor } from './components/PaletteEditor';
 import {
   useDropdownVisibleChange,
   useEntitySelectHandler,
@@ -50,7 +52,7 @@ export const OrdersSelection = () => {
   );
   const isDashboardPage = Boolean(dashboardId);
   const ORDER_SELECT_MAX_WIDTH = 500;
-  const ORDER_SELECT_MIN_WIDTH = 200;
+  const ORDER_SELECT_MIN_WIDTH = 230;
 
   const dispatch = useDispatch();
   const {
@@ -58,11 +60,13 @@ export const OrdersSelection = () => {
       filteredOptions: filteredCompaniesOptions,
       selectedValue: selectedCompany,
       allOptions: allCompaniesOptions,
+      favoritesOnly: companiesFavoritesOnly,
     },
     orders: {
       filteredOptions: filteredOrdersOptions,
       selectedValue: selectedOrder,
       allOptions: allOrdersOptions,
+      favoritesOnly: ordersFavoritesOnly,
     },
   } = useSelector((state: RootState) => state.orders);
 
@@ -120,53 +124,92 @@ export const OrdersSelection = () => {
     }
   }, [debouncedOrderQuery, selectedCompany, dispatch]);
 
-  const ordersOptionsToDisplay = debouncedOrderQuery
-    ? filteredOrdersOptions
-    : allOrdersOptions;
-  const companiesOptionsToDisplay = debouncedCompanyQuery
-    ? filteredCompaniesOptions
-    : allCompaniesOptions;
+  // search first, then the favorites-only mode
+  const applyFavoritesOnly = (options: OptionType[], favoritesOnly: boolean) =>
+    favoritesOnly ? options.filter(option => option.isFavorite) : options;
 
-  const optionsForOrders = useMemo(
-    () =>
-      ordersOptionsToDisplay.map((option: OptionType) => ({
+  const ordersOptionsToDisplay = applyFavoritesOnly(
+    debouncedOrderQuery ? filteredOrdersOptions : allOrdersOptions,
+    ordersFavoritesOnly,
+  );
+  const companiesOptionsToDisplay = applyFavoritesOnly(
+    debouncedCompanyQuery ? filteredCompaniesOptions : allCompaniesOptions,
+    companiesFavoritesOnly,
+  );
+
+  const onToggleFavorite = useCallback(
+    (key: SliceKey) => (option: OptionType) => {
+      dispatch(
+        toggleFavorite({
+          key,
+          id: option.id,
+          isFavorite: !option.isFavorite,
+        }),
+      );
+    },
+    [dispatch],
+  );
+
+  // label — нода со звёздочкой для выпадающего списка,
+  // children — чистый текст для отображения выбранного значения на панели
+  const buildOptions = useCallback(
+    (options: OptionType[], key: SliceKey) =>
+      options.map((option: OptionType) => ({
         id: option.id,
         value: option.value,
-        label: <OrderLabel {...option} />,
+        children: `${option.label}${option.isOnHold ? ' (on hold)' : ''}`,
+        label: (
+          <FavoriteOption option={option} onToggle={onToggleFavorite(key)} />
+        ),
       })),
-    [ordersOptionsToDisplay],
+    [onToggleFavorite],
+  );
+
+  const optionsForOrders = useMemo(
+    () => buildOptions(ordersOptionsToDisplay, 'orders'),
+    [ordersOptionsToDisplay, buildOptions],
+  );
+  const optionsForCompanies = useMemo(
+    () => buildOptions(companiesOptionsToDisplay, 'companies'),
+    [companiesOptionsToDisplay, buildOptions],
   );
 
   return (
     <Wrapper>
-      {selectedOrder && (isWelcomePage || isDashboardPage) && (
-        <PaletteEditor order={selectedOrder} />
-      )}
       <SmartSelect
         options={optionsForOrders}
         allOptions={allOrdersOptions}
         onChange={onSelectOrder}
         selectedOption={selectedOrder}
-        optionLabelProp="label"
+        optionLabelProp="children"
         maxWidth={ORDER_SELECT_MAX_WIDTH}
         minWidth={ORDER_SELECT_MIN_WIDTH}
-        dropdownMatchSelectWidth={false}
+        dropdownMatchSelectWidth={400}
         onSearchChange={onSearchOrder}
         searchValue={orderQuery}
         onDropdownVisibleChange={onCloseOrdersDropdown}
         canShowSelect={isWelcomePage || isDashboardPage}
         alignDropdownRight
+        favoritesOnly={ordersFavoritesOnly}
+        onFavoritesOnlyChange={value =>
+          dispatch(setFavoritesOnly({ key: 'orders', value }))
+        }
       />
       <SmartSelect
-        options={companiesOptionsToDisplay}
+        options={optionsForCompanies}
         allOptions={allCompaniesOptions}
         onChange={onSelectCompany}
         selectedOption={selectedCompany}
+        optionLabelProp="children"
         onSearchChange={onSearchCompany}
         searchValue={companyQuery}
         onDropdownVisibleChange={onCloseCompaniesDropdown}
         canShowSelect={isWelcomePage}
         isBold
+        favoritesOnly={companiesFavoritesOnly}
+        onFavoritesOnlyChange={value =>
+          dispatch(setFavoritesOnly({ key: 'companies', value }))
+        }
       />
     </Wrapper>
   );

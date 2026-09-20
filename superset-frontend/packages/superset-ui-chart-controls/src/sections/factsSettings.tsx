@@ -20,7 +20,156 @@ import React from 'react';
 import { t } from '@superset-ui/core';
 
 import { ControlSubSectionHeader } from '../components/ControlSubSectionHeader';
-import { ControlPanelSectionConfig } from '../types';
+import { ControlPanelSectionConfig, ControlSetRow } from '../types';
+
+export const factLimitsControls: ControlSetRow[] = [
+  [
+    {
+      name: 'factLimitsEnabled',
+      config: {
+        type: 'CheckboxControl',
+        label: t('Enable limits'),
+        default: false,
+        renderTrigger: true,
+        description: t('Enable limits for fact values'),
+      },
+    },
+  ],
+  [
+    {
+      name: 'factLimit',
+      config: {
+        type: 'TextControl',
+        label: t('Limit value'),
+        default: 10,
+        isInt: true,
+        renderTrigger: true,
+        description: t('Limit value for fact values'),
+        visibility: ({ controls }) => Boolean(controls.factLimitsEnabled?.value),
+      },
+    },
+  ],
+];
+
+export const factLimitByAxisControl: ControlSetRow = [
+  {
+    name: 'factLimitBy',
+    config: {
+      type: 'SelectControl',
+      label: t('Limit by'),
+      default: 'axis',
+      renderTrigger: true,
+      choices: [
+        ['axis', t('Axis (X / Y)')],
+        ['dimensions', t('Dimensions')],
+      ],
+      description: t(
+        'Limit unique axis ticks or the number of dimension series shown on the chart.',
+      ),
+      visibility: ({ controls }) => Boolean(controls.factLimitsEnabled?.value),
+    },
+  },
+];
+
+export const factLimitByCustomBarControl: ControlSetRow = [
+  {
+    name: 'factLimitBy',
+    config: {
+      type: 'SelectControl',
+      label: t('Limit by'),
+      default: 'dimensions',
+      renderTrigger: true,
+      choices: [
+        ['dimensions', t('Dimensions')],
+        ['axis_level_1', t('Axis level 1')],
+        ['axis_level_2', t('Axis level 2')],
+      ],
+      description: t(
+        'Limit dimension series or values on a specific axis level.',
+      ),
+      visibility: ({ controls }) => Boolean(controls.factLimitsEnabled?.value),
+    },
+  },
+];
+
+export const factLimitsSection: ControlPanelSectionConfig = {
+  label: t('Fact limits'),
+  tabOverride: 'customize',
+  expanded: false,
+  controlSetRows: factLimitsControls,
+};
+
+export const factLimitsAxisSection: ControlPanelSectionConfig = {
+  label: t('Fact limits'),
+  tabOverride: 'customize',
+  expanded: false,
+  controlSetRows: [...factLimitsControls, factLimitByAxisControl],
+};
+
+export const factLimitsCustomBarSection: ControlPanelSectionConfig = {
+  label: t('Fact limits'),
+  tabOverride: 'customize',
+  expanded: false,
+  controlSetRows: [...factLimitsControls, factLimitByCustomBarControl],
+};
+
+export const sortByFactControls: ControlSetRow[] = [
+  [
+    {
+      name: 'use_sort_by_fact',
+      config: {
+        type: 'CheckboxControl',
+        label: t('Use sort by fact'),
+        default: false,
+        description: t('Sort by fact'),
+      },
+    },
+  ],
+  [
+    {
+      name: 'sort_by_fact',
+      config: {
+        type: 'SelectControl',
+        label: t('Sort by fact'),
+        description: t('Sort by fact'),
+        visibility: ({ controls }) => Boolean(controls.use_sort_by_fact?.value),
+        shouldMapStateToProps: (prevState, state, controlState, chartState) =>
+          true,
+        mapStateToProps: (state, controlState, chartState) => {
+          const valueAsStringArr: string[][] = state.datasource.columns
+            .filter(v => v.type_generic === 0)
+            .map(v => [v.column_name, v.column_name]);
+
+          return {
+            choices: valueAsStringArr,
+          };
+        },
+      },
+    },
+  ],
+  [
+    {
+      name: 'sort_by_fact_desc',
+      config: {
+        type: 'CheckboxControl',
+        label: t('Sort by fact descending'),
+        default: false,
+        description: t('Sort by fact descending'),
+        visibility: ({ controls }) => Boolean(controls.use_sort_by_fact?.value),
+      },
+    },
+  ],
+];
+
+export const sortByFactSection: ControlPanelSectionConfig = {
+  label: t('Sort by fact settings'),
+  tabOverride: 'customize',
+  expanded: false,
+  controlSetRows: [
+    [<ControlSubSectionHeader>{t('Sort by fact')}</ControlSubSectionHeader>],
+    ...sortByFactControls,
+  ],
+};
 
 export const factsSettingsControls: ControlPanelSectionConfig = {
   label: t('Facts settings controls'),
@@ -297,6 +446,21 @@ export const factsSettingsControls: ControlPanelSectionConfig = {
         },
       },
     ],
+    [
+      {
+        name: 'use_comparison_period_prev',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Use comparison period - 1'),
+          renderTrigger: true,
+          default: false,
+          description: t('Use comparison period - 1'),
+          visibility: ({ controls }) =>
+            Boolean(controls.useFacts?.value) &&
+            Boolean(controls.need_transfer_prev_to_cur?.value),
+        },
+      },
+    ],
     // [
     //   {
     //     name: 'drop_prev_in_transfer',
@@ -361,6 +525,40 @@ export const factsSettingsControls: ControlPanelSectionConfig = {
           renderTrigger: true,
           default: false,
           description: t('Show null facts'),
+        },
+      },
+    ],
+    [
+      {
+        name: 'fill_missing_selector_rows',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Fill missing selector rows'),
+          visibility: ({ controls }) => Boolean(controls.useFacts?.value),
+          renderTrigger: true,
+          default: false,
+          description: t(
+            'Restore missing product/market/period combinations from selectors with zero fact values before facts calculation',
+          ),
+        },
+      },
+    ],
+    [
+      <ControlSubSectionHeader>
+        {t('Product attribute columns')}
+      </ControlSubSectionHeader>,
+    ],
+    [
+      {
+        name: 'show_product_attribute_columns',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Enable product attribute columns'),
+          renderTrigger: true,
+          default: false,
+          description: t(
+            'Enables adding product hierarchy levels as additional table columns.',
+          ),
         },
       },
     ],

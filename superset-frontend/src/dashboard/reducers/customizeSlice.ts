@@ -1,6 +1,50 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { Comparator } from '@superset-ui/chart-controls';
 import { SupersetClient } from '@superset-ui/core';
 
+export type LevelType = 'full' | 'short' | 'custom';
+export type ConditionType = 'and' | 'or' | 'all';
+export type MarketSelectionType = 'all' | '100' | 'custom';
+export type PeriodSelectionType =
+  'all' | 'period' | 'comparison' | 'comparison_prev';
+
+export interface FactFilters {
+  useFilters: boolean;
+  filtersDisabled?: boolean;
+  filterDatasource:
+    | {
+        id: number;
+        table_name: string;
+      }
+    | undefined;
+  filters: FactFilter[];
+  tempFilters: FactFilter[];
+  filtersSettings: FactFiltersSettings[];
+  filteredProdTags: string[];
+}
+export interface FactFiltersSettings {
+  filtedFact: ExternalCode[];
+  marketSelection: MarketSelectionType;
+  periodSelection: PeriodSelectionType;
+  marketCondition: ConditionType;
+  factCondition: ConditionType;
+  periodCondition: ConditionType;
+}
+export interface FactFilter {
+  id: number;
+  filtedFact: ExternalCode;
+  selectedMarketTags: string[];
+  selectedPeriodTags: string[];
+  factCondition: ConditionType;
+  marketCondition: ConditionType;
+  periodCondition: ConditionType;
+  filterValue: {
+    operator?: Comparator;
+    targetValue?: number;
+    targetValueLeft?: number;
+    targetValueRight?: number;
+  };
+}
 const mockPeriodNameMapping: PeriodNameMappingOption[] = [
   {
     id: 1,
@@ -408,17 +452,19 @@ const mockPeriodNameMapping: PeriodNameMappingOption[] = [
   },
 ];
 
-type LevelType = 'full' | 'short' | 'custom';
-
+// добавляем ext_code type
 export type ExternalCode = {
   ext_code: string;
   id: number;
   sdesc_ru: string;
   ldesc_ru: string | null;
   calc_rule_ru: string | null;
-  calc_rule_sql_parsed: string | null;
   calc_rule_ecode: string | null;
   definition: string | null;
+  calc_rule_sql_parsed: string | null;
+  fact_type?: string;
+  name_rating?: string | null;
+  display_order_rating?: number | null;
 };
 
 export type PeriodNameMappingOption = {
@@ -496,14 +542,25 @@ export type CustomChartSetting = {
   vizType: string;
 } & Partial<ChartSettingsMap>;
 
+export type ProductAttributeRow = Record<string, string | null> & {
+  fulldesc: string;
+  hier_num: number;
+};
+
 export type CustomizeStateType = {
   lastNOptions: LastNOptionsType;
   tempLastNOptions: LastNOptionsType;
   externalCodes: ExternalCode[];
+  factsByOrder: ExternalCode[];
   productGroupOptions: ProductGroupOption;
   customChartSettings: CustomChartSetting[];
   tempCustomChartSettings: CustomChartSetting[];
+  factFilters: FactFilters;
   periodNameMapping: PeriodNameMappingOption[];
+  periodNameMappingLoaded: boolean;
+  additionalProductLevels: string[];
+  tempAdditionalProductLevels: string[];
+  productAttributes: ProductAttributeRow[];
 };
 
 const initialLastNConfig: LastNOptionsType = {
@@ -518,6 +575,15 @@ const initialLastNConfig: LastNOptionsType = {
   selectorLevel: {
     type: 'full',
   },
+};
+
+const initialFactFilters: FactFilters = {
+  useFilters: false,
+  filterDatasource: undefined,
+  filters: [],
+  tempFilters: [],
+  filtersSettings: [],
+  filteredProdTags: [],
 };
 
 const initialProductGroupOptions: ProductGroupOption = {
@@ -569,10 +635,16 @@ const initialState: CustomizeStateType = {
   lastNOptions: initialLastNConfig,
   tempLastNOptions: initialLastNConfig,
   externalCodes: [],
+  factsByOrder: [],
   productGroupOptions: initialProductGroupOptions,
   customChartSettings: [],
   tempCustomChartSettings: [],
+  factFilters: initialFactFilters,
   periodNameMapping: [],
+  periodNameMappingLoaded: false,
+  additionalProductLevels: [],
+  tempAdditionalProductLevels: [],
+  productAttributes: [],
 };
 
 export const getExternalCodes = createAsyncThunk<{
@@ -607,6 +679,30 @@ export const getPeriodMappings = createAsyncThunk<{
   }
 });
 
+export const fetchProductAttributes = createAsyncThunk<
+  { attributes: ProductAttributeRow[] },
+  {
+    products: { prod_tag: string; hier_num: number }[];
+    levels: string[];
+    rls_restriction: object;
+  }
+>(
+  'customize/fetchProductAttributes',
+  async ({ products, levels, rls_restriction }) => {
+    if (!levels.length || !products.length) return { attributes: [] };
+    try {
+      const res = await SupersetClient.post({
+        endpoint: '/api/v1/chart/product_attributes',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ products, levels, rls_restriction }),
+      });
+      return { attributes: res.json.result ?? [] };
+    } catch {
+      return { attributes: [] };
+    }
+  },
+);
+
 export const getFactsByOrderId = createAsyncThunk<
   { factsByOrder: ExternalCode[] },
   { orderId: number }
@@ -637,9 +733,11 @@ export const customizeSlice = createSlice({
     },
     applyTempConfig: (state: CustomizeStateType) => {
       state.lastNOptions = state.tempLastNOptions;
+      state.factFilters.filters = state.factFilters.tempFilters;
       state.customChartSettings = JSON.parse(
         JSON.stringify(state.tempCustomChartSettings),
       );
+      state.additionalProductLevels = [...state.tempAdditionalProductLevels];
     },
     addExternalCodes: (
       state: CustomizeStateType,
@@ -652,6 +750,7 @@ export const customizeSlice = createSlice({
       state.tempCustomChartSettings = JSON.parse(
         JSON.stringify(state.customChartSettings),
       );
+      state.tempAdditionalProductLevels = [...state.additionalProductLevels];
     },
     setProductGroupOptions: (
       state: CustomizeStateType,
@@ -665,6 +764,39 @@ export const customizeSlice = createSlice({
     },
     setGroupOptionsFlag: (state: CustomizeStateType) => {
       state.productGroupOptions.hasChanges = false;
+    },
+    setFactFilterEnabled: (
+      state: CustomizeStateType,
+      action: PayloadAction<boolean>,
+    ) => {
+      state.factFilters.useFilters = action.payload;
+    },
+    setFactFilterDatasource: (
+      state: CustomizeStateType,
+      action: PayloadAction<{
+        id: number;
+        table_name: string;
+      }>,
+    ) => {
+      state.factFilters.filterDatasource = action.payload;
+    },
+    setFactFilterSettings: (
+      state: CustomizeStateType,
+      action: PayloadAction<FactFiltersSettings[]>,
+    ) => {
+      state.factFilters.filtersSettings = action.payload;
+    },
+    setFactTempFilter: (
+      state: CustomizeStateType,
+      action: PayloadAction<FactFilter[]>,
+    ) => {
+      state.factFilters.tempFilters = action.payload;
+    },
+    setFilteredProdTags: (
+      state: CustomizeStateType,
+      action: PayloadAction<string[]>,
+    ) => {
+      state.factFilters.filteredProdTags = action.payload;
     },
     setShowLastNLevel: (
       state: CustomizeStateType,
@@ -683,6 +815,43 @@ export const customizeSlice = createSlice({
         type,
         customLevel,
       };
+    },
+    setFactFilterDisabled: (
+      state: CustomizeStateType,
+      action: PayloadAction<boolean>,
+    ) => {
+      state.factFilters.filtersDisabled = action.payload;
+    },
+    restoreFactFilters: (
+      state: CustomizeStateType,
+      action: PayloadAction<{
+        filters: FactFilter[];
+        filtersDisabled?: boolean;
+        filteredProdTags: string[];
+      }>,
+    ) => {
+      const { filters, filtersDisabled, filteredProdTags } = action.payload;
+      state.factFilters.filters = filters;
+      state.factFilters.tempFilters = filters;
+      state.factFilters.filtersDisabled = filtersDisabled;
+      state.factFilters.filteredProdTags = filteredProdTags;
+    },
+    setTempAdditionalProductLevels: (
+      state: CustomizeStateType,
+      action: PayloadAction<string[]>,
+    ) => {
+      state.tempAdditionalProductLevels = action.payload;
+    },
+    resetAdditionalProductData: (state: CustomizeStateType) => {
+      state.additionalProductLevels = [];
+      state.tempAdditionalProductLevels = [];
+      state.productAttributes = [];
+    },
+    setProductAttributes: (
+      state: CustomizeStateType,
+      action: PayloadAction<ProductAttributeRow[]>,
+    ) => {
+      state.productAttributes = action.payload;
     },
     setChartSetting: (
       state: CustomizeStateType,
@@ -719,8 +888,17 @@ export const customizeSlice = createSlice({
     },
   },
   extraReducers: builder => {
+    builder.addCase(fetchProductAttributes.fulfilled, (state, action) => {
+      state.productAttributes = action.payload.attributes;
+    });
     builder.addCase(getPeriodMappings.fulfilled, (state, action) => {
       state.periodNameMapping = action.payload.periodMappings;
+      state.periodNameMappingLoaded = true;
+    });
+    builder.addCase(getFactsByOrderId.fulfilled, (state, action) => {
+      state.factsByOrder = Array.isArray(action.payload.factsByOrder)
+        ? action.payload.factsByOrder
+        : [];
     });
     builder.addCase(getExternalCodes.fulfilled, (state, action) => {
       state.externalCodes = action.payload.externalCodes;
@@ -744,5 +922,15 @@ export const {
   setProductGroupOptions,
   setGroupOptionsFlag,
   setChartSetting,
+  setTempAdditionalProductLevels,
+  setProductAttributes,
+  resetAdditionalProductData,
+  setFactFilterSettings,
+  setFactTempFilter,
+  setFactFilterEnabled,
+  setFactFilterDatasource,
+  setFilteredProdTags,
+  setFactFilterDisabled,
+  restoreFactFilters,
 } = customizeSlice.actions;
 export default customizeSlice.reducer;

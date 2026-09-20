@@ -17,9 +17,10 @@ from sqlalchemy import (
     JSON,
     Enum as SAEnum
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 
 from superset.user_custom_selectors.constants import UserCustomSelectorsValueType
+from superset.custom_products.constants import CustomProductsValueType
 
 SCHEMA_NAME = "extra_meta"
 
@@ -55,6 +56,44 @@ assoc_role_company = Table(
         "id_company",
         Integer,
         ForeignKey(f"{SCHEMA_NAME}.companies.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    schema=SCHEMA_NAME,
+)
+
+# --- избранные компании пользователя ---
+assoc_user_f_company = Table(
+    "lnk_user_f_company",
+    Model.metadata,
+    Column(
+        "id_user",
+        Integer,
+        ForeignKey(User.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "id_company",
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.companies.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    schema=SCHEMA_NAME,
+)
+
+# --- избранные ордера пользователя ---
+assoc_user_f_order = Table(
+    "lnk_user_f_order",
+    Model.metadata,
+    Column(
+        "id_user",
+        Integer,
+        ForeignKey(User.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "id_order",
+        BigInteger,
+        ForeignKey(f"{SCHEMA_NAME}.orders.id", ondelete="CASCADE"),
         primary_key=True,
     ),
     schema=SCHEMA_NAME,
@@ -182,6 +221,8 @@ class ExtIntUser(Model):
 
     id = Column(Integer, ForeignKey(User.id, ondelete="CASCADE"), primary_key=True, autoincrement=False)
     is_external = Column(Boolean)
+    # название компании пользователя из SSO, приезжает синхронизацией из МУП
+    company_name_sso = Column(Text)
 
     user = relationship(User, backref="extint_flag", passive_deletes=True)
 
@@ -220,6 +261,9 @@ class BiFactList(Model):
     aggr_mkt = Column(Text, nullable=True)
     calc_rule_sql_parsed = Column(Text, nullable=True)
     source_data_column = Column(Text, nullable=True)
+    show_estimation_mark = Column(Text, nullable=False, server_default="false")
+    name_rating = Column(Text, nullable=True)
+    display_order_rating = Column(Integer, nullable=True)
 
     def __repr__(self):
         return f"{self.ext_code} - {self.sdesc}"
@@ -377,6 +421,7 @@ class AddRoleSettings(Model):
     )
     limit_user_selectors_owned = Column(Integer, nullable=False)
     limit_user_custom_selectors_owned = Column(Integer, nullable=False, server_default="0")
+    limit_custom_products_owned = Column(Integer, nullable=False, server_default="0")
 
     role = relationship("Role", passive_deletes=True)
 
@@ -466,3 +511,86 @@ class PeriodMap(Model):
     use_last_period_date = Column(Boolean, nullable=False, default=False, server_default="false")
     use_label = Column(Boolean, nullable=False, default=False, server_default="false")
 
+class CustomProducts(Model):
+    """Model for storing custom products"""
+    
+    __tablename__ = "custom_products"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id", "company_id", "order_id", "name", "product_base_type",
+            name="uq_custom_products_owner_company_order_name_product_base_type"
+        ),
+        {"schema": SCHEMA_NAME}
+    )
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+        onupdate=func.now(),
+        server_onupdate=func.now(),
+    )
+    company_id = Column(Integer, ForeignKey(f"{SCHEMA_NAME}.companies.id", ondelete="CASCADE"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("ab_user.id", ondelete="CASCADE"), nullable=False)
+    order_id = Column(BigInteger, ForeignKey(f"{SCHEMA_NAME}.orders.id", ondelete="CASCADE"), nullable=False)
+    product_base_type = Column(SAEnum(CustomProductsValueType, values_callable=lambda x: [e.value for e in x]), nullable=False) # basic | advanced
+    is_shared = Column(Boolean, nullable=False, default=False, server_default="false")
+    is_shared_internal = Column(Boolean, nullable=False, default=False, server_default="false")
+    dynamic_value = Column(JSON, nullable=True)
+    static_value = Column(JSON, nullable=True)
+
+    owner = relationship("User", passive_deletes=True)
+
+class FactFolder(Model):
+    """Model for storing fact folders for fact constructor"""
+    
+    __tablename__ = "fact_folders"
+    __table_args__ = {"schema": SCHEMA_NAME}
+
+    id = Column(Integer, primary_key=True)
+    # колонка ссылается на id, так как иерархично связаны
+    # нельзя удалить строку, если parent_id на нее ссылается
+    parent_id = Column(
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.fact_folders.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name = Column(String, nullable=False)
+    display_order = Column(Integer, nullable=True)
+    # python объект. не живет в бд. строит связи дети-родители и наборот
+    children = relationship(
+        "FactFolder",
+        backref=backref("parent", remote_side=[id]),
+        passive_deletes=True,
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+    )
+
+    fact_links = relationship("FactFolderLink", passive_deletes=True)
+
+class FactFolderLink(Model):
+    """Model for storing links between facts and fact folders"""
+
+    __tablename__ = "lnk_fact_fact_folder"
+    __table_args__ = {"schema": SCHEMA_NAME}
+
+    ext_code = Column(
+        String,
+        ForeignKey(f"{SCHEMA_NAME}.bi_fact_list.ext_code", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    id_folder = Column(
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.fact_folders.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    display_order = Column(Integer, nullable=True)

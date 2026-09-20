@@ -25,6 +25,7 @@ import {
   ensureIsArray,
   getChartBuildQueryRegistry,
   getChartMetadataRegistry,
+  getStarredFactLabels,
   SupersetClient,
 } from '@superset-ui/core';
 import { availableDomains } from 'src/utils/hostNamesConfig';
@@ -39,6 +40,7 @@ import {
 import { DashboardStandaloneMode } from 'src/dashboard/util/constants';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { factsDataApplier } from 'src/components/Chart/factsUtils';
+import { applyNullDataToResponses } from 'src/dashboard/util/excelExport/applyNullData';
 
 export function getChartKey(explore) {
   const { slice, form_data } = explore;
@@ -302,6 +304,23 @@ export const exportChart = ({
         query,
       );
 
+      // нулевые строки график дописывает при отрисовке, выгрузке их надо добавить самой
+      const exportJson = applyNullDataToResponses(
+        newJson?.result,
+        formData,
+        stateForExcel,
+      );
+
+      // подписи оценочных фактов: в файле помечаем их звёздочкой, как на дашборде
+      const starredFactLabels = [
+        ...getStarredFactLabels(
+          (newJson?.result || []).flatMap(
+            item => item?.estimatedFacts || item?.estimated_facts || [],
+          ),
+          formData.customizeOptions?.externalCodes,
+        ),
+      ];
+
       const isExcel = resultFormat === 'xlsx';
       const mimeType = isExcel
         ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -319,10 +338,10 @@ export const exportChart = ({
           result_format: resultFormat,
           result_type: resultType,
           korus_export_info: formData.korusExportInfo,
-          json: newJson?.result,
+          json: exportJson,
           selectors: query?.queries?.[0].selectors,
           rls_restrictions: formData.rlsRestrictions,
-          form_data: formData,
+          form_data: { ...formData, excelStarredFactLabels: starredFactLabels },
         }),
         parseMethod,
         useStreaming: formData.useFacts,

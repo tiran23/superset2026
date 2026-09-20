@@ -144,29 +144,22 @@ except ImportError:
 
 SECRET_KEY = "1Jg37Cwy0y8t9W5D8H+t9vQ9iFUhSNDrwlmwHyNHHyVoeOJLxMtG/iwK"
 
-# Регистрируем ClickHouse dialect для SQLAlchemy (entry point не всегда подхватывается автоматически)
-try:
-    from sqlalchemy.dialects import registry as _sa_registry
-    _sa_registry.register(
-        "clickhouse.connect",
-        "clickhouse_connect.cc_sqlalchemy.dialect",
-        "ClickHouseDialect",
-    )
-except Exception:
-    pass
+# Блок авторизации keycloak
+# при дев режиме условие
+DEV_KEYCLOAK_AUTH = os.getenv("KEYCLOAK_AUTH", "production") == "dev"
 
-# --- Keycloak/OIDC block disabled for local dev (missing keycloak_security_manager module) ---
-# from keycloak_security_manager import OIDCSecurityManager
-# from flask_appbuilder.security.manager import AUTH_OID
-#
-# AUTH_TYPE = AUTH_OID
-# SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
-# OIDC_CLIENT_SECRETS =  '/app/docker/pythonpath_dev/client_secret.json'
-# OIDC_ID_TOKEN_COOKIE_SECURE = False
-# OIDC_OPENID_REALM: 'code9_demo_1'
-# OIDC_INTROSPECTION_AUTH_METHOD: 'client_secret_post'
-# CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
-# --- end Keycloak block ---
+if not DEV_KEYCLOAK_AUTH:
+    from flask_appbuilder.security.manager import AUTH_OID
+    from keycloak_security_manager import OIDCSecurityManager
+
+    AUTH_TYPE = AUTH_OID
+    SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
+    OIDC_CLIENT_SECRETS = "/app/docker/pythonpath_dev/client_secret.json"
+    OIDC_ID_TOKEN_COOKIE_SECURE = False
+    OIDC_OPENID_REALM: "code9_demo_1"
+    OIDC_INTROSPECTION_AUTH_METHOD: "client_secret_post"
+    CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
+# Блок авторизации keycloak
 
 
 # Will allow user self registration, allowing to create Flask users from Authorized User
@@ -192,7 +185,7 @@ SESSION_INTERFACE = RedisSessionInterface(SESSION_REDIS, use_signer=True, key_pr
 # Header will be used to create set of header rows
 # note: index option should not be overridden
 from typing import Any
-from superset.korus_plugin.korus_export_enum import ExcelExportHeaderKey, ExcelExportDictKey
+from superset.korus_plugin.excel.enums import ExcelExportHeaderKey, ExcelExportDictKey
 
 EXCEL_EXPORT: dict[str, Any] = {
     ExcelExportDictKey.ENGINE : {
@@ -223,7 +216,7 @@ EXCEL_EXPORT: dict[str, Any] = {
             "Location" : "title",
             "Sort" : 40,
         },
-        "SEPARATOR" : {
+        "SEPARATOR_1" : {
             "Type" : ExcelExportHeaderKey.SEPARATOR,
             "Label" : "Выбранные селекторы:",
             "Location" : "",
@@ -264,6 +257,24 @@ EXCEL_EXPORT: dict[str, Any] = {
             "Label" : "Период сравнения",
             "Location" : "selected_comparison_period",
             "Sort" : 110, 
+        },
+        "SEPARATOR_2" : {
+            "Type" : ExcelExportHeaderKey.SEPARATOR,
+            "Label" : "",
+            "Location" : "",
+            "Sort" : 150, 
+        },
+        "ADDITIONAL_HEADER" : {
+            "Type" : ExcelExportHeaderKey.ADD_HEADER,
+            "Label" : "Заголовок:",
+            "Location" : "",
+            "Sort" : 160, 
+        },
+        "ADDITIONAL_SUBHEADER" : {
+            "Type" : ExcelExportHeaderKey.ADD_SUBHEADER,
+            "Label" : "Подзаголовок:",
+            "Location" : "",
+            "Sort" : 170, 
         },
     }
 }

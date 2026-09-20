@@ -3,6 +3,7 @@ import React, {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
 } from 'react';
 import { styled, t } from '@superset-ui/core';
@@ -11,9 +12,14 @@ import Icons from 'src/components/Icons';
 import { AntdCard, AntdDropdown } from 'src/components';
 import { RatingContent } from './RatingContent';
 import { RatingData } from './types';
+import { useRating } from './hooks';
+import { COUNT_OPTS, QALITY_OPTS } from './const';
 
 export interface RatingPopoverHandle {
   close: () => void;
+  open: () => void;
+  isOpen: () => boolean;
+  getData: () => RatingData;
 }
 
 interface RatingPopoverProps {
@@ -22,7 +28,21 @@ interface RatingPopoverProps {
   chosenItems: any[];
   selectionItems: any;
   chosenProductsCount?: number;
+  addedProductKeys?: string[];
   mode: 'basic' | 'advanced';
+  disabled?: boolean;
+  initialData?: RatingData;
+  onDataChange?: (data: RatingData) => void;
+  onOpenChange?: (opened: boolean) => void;
+  isEditMode?: boolean;
+  onSaveRatingEdit?: (
+    data: RatingData,
+    dataLabels: {
+      marketLabel: string;
+      periodLabel: string;
+      measureLabel: string;
+    },
+  ) => void;
   handleAddDynamicRating: (
     name: string,
     data: RatingData,
@@ -35,6 +55,9 @@ interface RatingPopoverProps {
     mode: 'basic' | 'advanced',
     ratedProducts: any[],
   ) => boolean;
+  hideAddDynamic?: boolean;
+  // When building a custom product, the constructor quantity limit does not apply
+  unlimited?: boolean;
 }
 
 const FlexDiv = styled.div`
@@ -62,6 +85,14 @@ const Header = styled.div`
   font-weight: ${({ theme }) => theme.typography.weights.medium};
 `;
 
+const getDefaultRatingData = (): RatingData => ({
+  count: COUNT_OPTS[0].toString(),
+  measure: '',
+  quality: QALITY_OPTS[0].value as string,
+  marketKey: undefined,
+  periodKey: undefined,
+});
+
 const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
   (
     {
@@ -70,17 +101,89 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
       chosenItems,
       selectionItems,
       chosenProductsCount,
+      addedProductKeys,
       mode,
+      disabled = false,
+      initialData,
+      onDataChange,
+      onOpenChange,
+      isEditMode = false,
+      onSaveRatingEdit,
       handleAddDynamicRating,
+      hideAddDynamic = false,
+      unlimited = false,
     },
     ref,
   ) => {
     const [opened, setOpenened] = useState(false);
 
+    const [data, setData] = useState<RatingData>(
+      initialData ?? getDefaultRatingData(),
+    );
+    const [customCount, setCustomCount] = useState<number | undefined>();
+    const [lastLoadedParams, setLastLoadedParams] = useState<{
+      data: RatingData;
+      chosenItems: any[];
+      selectionItems: any;
+      mode: 'basic' | 'advanced';
+    } | null>(null);
+
+    const {
+      ratedProducts,
+      loadAndSetProducts,
+      checkProduct,
+      clearRatedProducts,
+      loading,
+      avaliableCount,
+      marketDictOptions,
+      periodDictOptions,
+      isAdded,
+    } = useRating(chosenProductsCount || 0, unlimited, addedProductKeys);
+
+    // Tracks the last value that flowed in via initialData (or the mount
+    // baseline) so the propagation effect below can tell a user-driven change
+    // apart from an echo of initialData — preventing a feedback loop and
+    // avoiding persisting the untouched default.
+    const lastPropagatedRef = useRef<RatingData | null>(null);
+
+    useEffect(() => {
+      if (initialData) {
+        lastPropagatedRef.current = initialData;
+        setData(initialData);
+      } else if (lastPropagatedRef.current !== null) {
+        // initialData was cleared (e.g. switched to an order with no saved
+        // rating) — reset the selects to defaults instead of keeping the
+        // previous order's values. RatingContent then fills market/period
+        // from the new order's options. Guarded by the ref so the initial
+        // mount (which intentionally doesn't propagate) is left untouched.
+        const defaults = getDefaultRatingData();
+        lastPropagatedRef.current = defaults;
+        setData(defaults);
+      }
+    }, [initialData]);
+
+    useEffect(() => {
+      if (lastPropagatedRef.current === null) {
+        // First render: record the baseline without propagating it.
+        lastPropagatedRef.current = data;
+        return;
+      }
+      if (data === lastPropagatedRef.current) {
+        return;
+      }
+      lastPropagatedRef.current = data;
+      onDataChange?.(data);
+    }, [data, onDataChange]);
+
     useImperativeHandle(ref, () => ({
       close: () => {
         setOpenened(false);
       },
+      open: () => {
+        setOpenened(true);
+      },
+      isOpen: () => opened,
+      getData: () => data,
     }));
 
     const onSubmit = (selected: any[]) => {
@@ -96,12 +199,27 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
       return success;
     };
 
+    useEffect(() => {
+      if (!opened || isEditMode) {
+        clearRatedProducts();
+      }
+    }, [opened, isEditMode]);
+
+    useEffect(() => {
+      if (disabled) setOpenened(false);
+    }, [disabled]);
+
+    useEffect(() => {
+      onOpenChange?.(opened);
+    }, [opened, onOpenChange]);
+
     return (
       <AntdDropdown
         placement="topLeft"
         visible={opened}
         zIndex={1000}
         arrow
+        disabled={disabled}
         overlay={
           opened ? (
             <AntdCard
@@ -121,7 +239,24 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
                 chosenItems={chosenItems}
                 selectionItems={selectionItems}
                 mode={mode}
-                chosenProductsCount={chosenProductsCount}
+                isEditMode={isEditMode}
+                onSaveRatingEdit={onSaveRatingEdit}
+                data={data}
+                setData={setData}
+                customCount={customCount}
+                setCustomCount={setCustomCount}
+                lastLoadedParams={lastLoadedParams}
+                setLastLoadedParams={setLastLoadedParams}
+                ratedProducts={ratedProducts}
+                checkProduct={checkProduct}
+                isAdded={isAdded}
+                loadAndSetProducts={loadAndSetProducts}
+                loading={loading}
+                avaliableCount={avaliableCount}
+                marketDictOptions={marketDictOptions}
+                periodDictOptions={periodDictOptions}
+                hideAddDynamic={hideAddDynamic}
+                unlimited={unlimited}
               />
             </AntdCard>
           ) : (
@@ -129,7 +264,11 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
           )
         }
       >
-        <Button buttonStyle="primary" onClick={() => setOpenened(true)}>
+        <Button
+          buttonStyle="primary"
+          disabled={disabled}
+          onClick={() => !disabled && setOpenened(prev => !prev)}
+        >
           {t('Rating')}
         </Button>
       </AntdDropdown>

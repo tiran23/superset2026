@@ -31,6 +31,8 @@ import {
   headerRowLimit,
   subheaderRowLimit,
   showHeaderComparisonPeriod,
+  headerPeriodSource,
+  headerPeriodMappingMode,
   showHeaderMetrics,
   showHeaderPeriod,
   showXAxisControl,
@@ -86,6 +88,18 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'show_xy_axis',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show x = y axis'),
+              renderTrigger: true,
+              default: false,
+              description: t('Show a diagonal dashed axis x = y'),
+            },
+          },
+        ],
         ['row_limit'],
         [
           {
@@ -130,6 +144,8 @@ const config: ControlPanelConfig = {
         [showHeaderMetrics],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
+        [headerPeriodSource],
+        [headerPeriodMappingMode],
       ],
     },
     {
@@ -232,6 +248,20 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'use_fact_dict_x_axis',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Use name from facts dictionary for X axis'),
+              renderTrigger: true,
+              default: false,
+              description: t(
+                'Substitutes sdesc_ru from the facts dictionary by the ext_code of the X axis metric. If no match is found, the manual input above is used.',
+              ),
+            },
+          },
+        ],
         [xAxisLabelRotation],
         [
           {
@@ -284,6 +314,20 @@ const config: ControlPanelConfig = {
               label: t('Y Axis Title'),
               renderTrigger: true,
               default: '',
+            },
+          },
+        ],
+        [
+          {
+            name: 'use_fact_dict_y_axis',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Use name from facts dictionary for Y axis'),
+              renderTrigger: true,
+              default: false,
+              description: t(
+                'Substitutes sdesc_ru from the facts dictionary by the ext_code of the Y axis metric. If no match is found, the manual input above is used.',
+              ),
             },
           },
         ],

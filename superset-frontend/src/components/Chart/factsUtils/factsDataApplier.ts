@@ -56,12 +56,16 @@ export const factsDataApplier = async (
 
     if (oneElementPeriod) {
       const periodValue = result.selected_period?.period[0];
+      const comparisonPeriodValue =
+        result.selected_period?.comparison_period?.[0];
 
       data.forEach(el => {
         if (el[coordinateKeys.period] === periodValue) {
           el[coordinateKeys.period] = 'period';
-        } else {
+        } else if (el[coordinateKeys.period] === comparisonPeriodValue) {
           el[coordinateKeys.period] = 'comparison_period';
+        } else {
+          el[coordinateKeys.period] = 'comparison_period_prev';
         }
       });
     }
@@ -72,6 +76,7 @@ export const factsDataApplier = async (
         selected_period: {
           period: ['period'],
           comparison_period: ['comparison_period'],
+          comparison_period_prev: ['comparison_period_prev'],
         },
       },
     };
@@ -90,6 +95,9 @@ export const factsDataApplier = async (
           // Оптимизация: предварительно вычисляем метрики и колонки один раз
           const currentQuery = query.queries[index];
           const factsMapping = item.facts_mapping || json.facts_mapping || [];
+          // estimated_facts - рассчитанные оценочно - их подписи помечаем звёздочкой
+          const estimatedFacts: string[] =
+            item.estimated_facts || json.estimated_facts || [];
           // Фильтруем и мапим метрики один раз
           const metricLabels: any[] = [];
           const metricAdoptedKeys: any[] = [];
@@ -119,10 +127,17 @@ export const factsDataApplier = async (
             }
           });
 
+          const additionalProductLevels: string[] =
+            formData.show_product_attribute_columns &&
+            Array.isArray(formData.additional_product_levels)
+              ? formData.additional_product_levels
+              : [];
+
           const queryKeys = [
             ...(showGroupsValues ? [groupsValuesName] : []),
             ...metricLabels,
             ...columnLabels,
+            ...additionalProductLevels,
           ];
 
           // Преобразуем queryKeys в Set для быстрого поиска O(1) вместо O(n)
@@ -174,7 +189,11 @@ export const factsDataApplier = async (
           const { data: formedData, othersValue } = calculateColumnsValues(
             dataToProcess,
             formData,
-            item,
+            {
+              ...item,
+              // columns нужны fillMissingSelectorRows для sqlExpression groupby
+              columns: currentQuery.columns || item.columns,
+            },
             coordinateKeys,
             factsMapping,
             state,
@@ -217,6 +236,12 @@ export const factsDataApplier = async (
                         'Comparison Period',
                       )}${joinSymbol}${periodIdentifier}`
                     : `${t('Comparison Period')}`;
+                } else if (period === 'comparison_period_prev') {
+                  translatedPeriod = periodIdentifier
+                    ? `${t(
+                        'Comparison Period - 1',
+                      )}${joinSymbol}${periodIdentifier}`
+                    : `${t('Comparison Period - 1')}`;
                 } else {
                   translatedPeriod = periodValue;
                 }
@@ -296,7 +321,8 @@ export const factsDataApplier = async (
                   coordinateKeys.periodIdentifier,
                 ),
               ),
-              state.selectors.selectors,
+              query.form_data?.selectors?.selectors ||
+                state.selectors.selectors,
               item?.selected_period || {},
             );
 
@@ -359,16 +385,20 @@ export const factsDataApplier = async (
               : cleanedData;
 
             // группируем данные по заданным условиям
+            const pivotRowKeys = [
+              ...query.queries[index].columns
+                .filter((column: any) => {
+                  const label = column.label || column;
+                  return !groupByColsSet.has(label);
+                })
+                .map((column: any) => column.label || column),
+              ...additionalProductLevels,
+            ];
             const pivotedData = groupByCols.length
               ? sortData(
                   pivotByMulti(
                     infoAddedData,
-                    query.queries[index].columns
-                      .filter((column: any) => {
-                        const label = column.label || column;
-                        return !groupByColsSet.has(label);
-                      })
-                      .map((column: any) => column.label || column),
+                    pivotRowKeys,
                     groupByCols,
                     query.queries[index].metrics
                       .filter((metric: any) => {
@@ -388,6 +418,9 @@ export const factsDataApplier = async (
                         },
                         {},
                       ),
+                      preserveOrder: Boolean(
+                        formData.use_sort_by_fact && formData.sort_by_fact,
+                      ),
                     },
                   ),
                   formData,
@@ -402,13 +435,15 @@ export const factsDataApplier = async (
               console.log('pivoted data', pivotedData);
             }
 
-            return pivotedData;
+            return { pivotedData, periodValues };
           };
 
-          const transformedData = transformData(formedData);
-          const othersData = othersValue
-            ? transformData(othersValue)
-            : undefined;
+          const { pivotedData: transformedData, periodValues } =
+            transformData(formedData);
+          const { pivotedData: othersData, periodValues: othersPeriodValues } =
+            othersValue
+              ? transformData(othersValue)
+              : { pivotedData: undefined, periodValues: undefined };
 
           // console.log(
           //   'dataSize: ',
@@ -457,9 +492,11 @@ export const factsDataApplier = async (
                   info_total: INFO_COLUMN_NAME_TOTAL,
                 }
               : new_label_map,
+            mappingPeriodValues: periodValues,
             old_label_map: item.label_map,
             data: transformedData,
             othersData,
+            estimatedFacts,
           };
         }),
     ),

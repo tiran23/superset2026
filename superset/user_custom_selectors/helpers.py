@@ -1,5 +1,6 @@
 import logging
 from typing import Optional, Union
+import copy
 
 from superset import security_manager
 from superset.extensions import db
@@ -10,9 +11,10 @@ from superset.user_selectors.services import (
     AddRoleSettingsRepository,
     ExtIntUserRepository
 )
+from superset.custom_products.services.custom_products_repository import CustomProductsRepository
 from superset.user_selectors.constants import ShareType
 from superset.user_custom_selectors.services import UserCustomSelectorsRepository
-from superset.korus_plugin.custom_models import UserCustomSelectors
+from superset.korus_plugin.custom_models import UserCustomSelectors, CustomProducts
 from superset.korus_plugin.exceptions import NotFoundError, ForbiddenError
 from superset.user_custom_selectors.constants import (
     AccessiblePairs,
@@ -49,6 +51,7 @@ class UserCustomSelectorsHelpers:
         self.ab_user_role_repository = AbUserRoleRepository(self._session)
         self.add_role_settings_repository = AddRoleSettingsRepository(self._session)
         self.ext_int_user_repository = ExtIntUserRepository(self._session)
+        self.custom_products_repository = CustomProductsRepository(self._session)
 
 
     def _can_edit_selectors_set(self) -> None:
@@ -84,6 +87,7 @@ class UserCustomSelectorsHelpers:
         self.user_custom_selectors_repository.create(user_custom_selector)
 
         result = self.user_custom_selectors_repository.get_by_id(user_custom_selector.id)
+
         return result
 
     def _validate_permission_to_create(self, data: UserCustomSelectors) -> None:
@@ -244,6 +248,10 @@ class UserCustomSelectorsHelpers:
         finally_result["created_count"] = created_count
         finally_result["set_limit"] = self.__get_limit_user_custom_selectors_owned(user_id)
 
+        limit_custom = self._get_custom_products_limit(user_id)
+        created_custom = self._get_created_custom_products_count(user_id)
+        finally_result["available_custom_count"] = max(0, limit_custom - created_custom)
+
         return finally_result
 
     def _validate_get_query_params(self, query_params: QueryParams) -> None:
@@ -278,12 +286,14 @@ class UserCustomSelectorsHelpers:
 
         result = []
         for selector in selectors:
-            selectors_value, selectors_count = self._build_custom_selectros_value(selector.selectors_value, selector.value_type)
+            _, selectors_count = self._build_custom_selectros_value(selector.selectors_value, selector.value_type)
+            contain_dynamic, custom_product_ids = self._extract_product_meta(selector.selectors_value or {})
             selector_dict = {
                 'id': selector.id,
                 'name': selector.name,
                 'updated_at': selector.updated_at,
-                'values_preview': selectors_value,
+                'contain_dynamic': contain_dynamic,
+                'custom_product_ids': custom_product_ids,
                 'value_count': selectors_count,
                 'value_type': selector.value_type,
                 'is_mine': is_mine,
@@ -576,3 +586,196 @@ class UserCustomSelectorsHelpers:
             and not self.__can_see_share_data(user_custom_selector, user_id)
         ):
             raise ForbiddenError("You are not allowed to see this user custom selector")
+
+    def _extract_product_meta(self, selectors_value: dict) -> tuple[bool, list[int]]:
+        """Парсит selectors_value, возвращает (contain_dynamic, custom_product_ids)."""
+        contain_dynamic = False
+        custom_product_ids: list[int] = []
+
+        for key in ("product", "productAll"):
+            selector_values = selectors_value.get(key, {})
+            for values_key in ("values", "selectedValue"):
+                values = selector_values.get(values_key, [])
+                if isinstance(values, dict):
+                    values = [values]
+                if not isinstance(values, list):
+                    logger.warning("selectors_value.%s.%s не список и не словарь: %r", key, values_key, values)
+                    continue
+                
+                for item in values:
+                    if not isinstance(item, dict):
+                        logger.warning("Элемент в %s.%s не словарь: %r", key, values_key, item)
+                        continue
+                    mode = item.get("productMode")
+                    if mode == "dynamic":
+                        contain_dynamic = True
+                    elif mode == "custom":
+                        product_id = item.get("id")
+                        if product_id is not None:
+                            # дедуплицируем кастомный продукт, чтоб он не попал в список дважды и не посчитал неправильно лимит
+                            if product_id not in custom_product_ids:
+                                custom_product_ids.append(product_id)
+
+        return contain_dynamic, custom_product_ids
+
+    def _get_custom_products_limit(self, user_id: UserId) -> int:
+        """Лимит кастомных продуктов по ролям пользователя."""
+        roles = self.ab_user_role_repository.get_user_roles(user_id)
+        total = 0
+        for role in roles:
+            settings = self.add_role_settings_repository.get_by_role_id(role.id)
+            if settings:
+                total += settings.limit_custom_products_owned
+        return total
+
+    def _get_created_custom_products_count(self, user_id: UserId) -> int:
+        """Количество созданных кастомных продуктов в доступных ордерах."""
+        ext_int_user = self.ext_int_user_repository.get_by_id(user_id)
+        is_external = ext_int_user.is_external if ext_int_user else False
+
+        existing = self.custom_products_repository.get_by_owner_id(user_id)
+        existing_order_ids = [p.order_id for p in existing]
+
+        accessible_pairs = self.ab_user_role_repository.get_accessible_order_pairs(
+            user_id, include_non_actual=not is_external
+        )
+        return len([oid for oid in existing_order_ids if oid in accessible_pairs])
+
+    def _build_copy_suffix(self, copy_type: str, author_username: str) -> str:
+        """Строит суффикс для имени копии в зависимости от типа копирования."""
+        if copy_type == "shared":
+            return f" (от {author_username})"
+        return "_copy"
+    
+    def _generate_copy_name(self, original_name: str, owner_id: int, copy_type: str, author_username: str) -> str:
+        """Генерирует уникальное имя копии: name_copy / name_copy(2) либо name (от author) / name (от author)(2)."""
+        suffix = self._build_copy_suffix(copy_type, author_username)
+        base = f"{original_name}{suffix}"
+        candidate = base
+        counter = 2
+        # если имя candidate есть в бд, то добаляем 1, если нет, то возвращаем
+        while self.user_custom_selectors_repository.name_exists_for_owner(candidate, owner_id):
+            candidate = f"{base}({counter})"
+            counter += 1
+        return candidate
+
+    def copy_user_custom_selector(self, id: int, user_id: int, copy_type: str) -> UserCustomSelectors:
+        """Создаёт копию селектора с новым именем и owner_id текущего пользователя."""
+        original = self.get_user_custom_selector_by_id(id, user_id)
+        data = {
+            "name": self._generate_copy_name(original.name, user_id, copy_type, original.owner.username),
+            "company_id": original.company_id,
+            "order_id": original.order_id,
+            "selectors_value": original.selectors_value,
+            "value_type": original.value_type,
+        }
+        return self.create_user_custom_selector(data, user_id)
+
+    def _generate_cp_copy_name(self, original_name: str, owner_id: int, company_id: int, order_id: int, product_base_type: str, copy_type: str, author_username: str) -> str:
+        """Генерирует уникальное имя копии CP: NAME_COPY / NAME_COPY(2) либо NAME (ОТ AUTHOR) / NAME (ОТ AUTHOR)(2)."""
+        if copy_type == "shared":
+            suffix = f" (ОТ {author_username.upper()})"
+        else:
+            suffix = "_COPY"
+        base = f"{original_name}{suffix}"
+        candidate = base
+        counter = 2
+        # пока в бд не находится cp с предложенным именем, добавляем (+1) к имени
+        while self.custom_products_repository.get_by_data(
+            owner_id=owner_id,
+            company_id=company_id,
+            order_id=order_id,
+            name=candidate,
+            product_base_type=product_base_type,
+        ):
+            candidate = f"{base}({counter})"
+            counter += 1
+        return candidate
+    
+    def _copy_custom_product(self, cp_id: int, user_id: int, copy_type: str, author_username: str) -> CustomProducts:
+        """Копирует CP-запись с owner_id текущего пользователя, возвращает новый объект."""
+        # получаем строку с кастомным продуктом по его айди (cp_id) из custom_product_ids из таблицы extra_meta.custom_products
+        original = self.custom_products_repository.get_by_id(cp_id)
+        if original is None:
+            raise NotFoundError(f"Custom product with id {cp_id} does not exist")
+        new_cp = CustomProducts(
+            name=self._generate_cp_copy_name(
+                original.name, user_id, original.company_id, original.order_id, 
+                original.product_base_type.value, copy_type, author_username
+            ),
+            company_id=original.company_id,
+            order_id=original.order_id,
+            product_base_type=original.product_base_type,
+            static_value=original.static_value,
+            dynamic_value=original.dynamic_value,
+            owner_id=user_id,
+        )
+        self.custom_products_repository.create(new_cp)
+        return new_cp
+
+    def _swap_custom_product_ids(self, selectors_value: dict, id_mapping: dict[int, int]) -> dict:
+        """
+        Свапает custom product id в selectors_value согласно маппингу.
+        id_mapping — словарь {старый_id: новый_id}, например {1: 3, 2: 4}
+        """
+        # создаем независимую копию selectors_value (не ссылку)
+        result = copy.deepcopy(selectors_value)
+        # меняем айди только для кастомных чз маппинг
+        for key in ("product", "productAll"):
+            # берем значения "values" и "selectedValue" для селектора
+            selector_values = result.get(key, {})
+            for values_key in ("values", "selectedValue"):
+                # получаем выбранные значения или все значения селектора
+                values = selector_values.get(values_key, {})
+                # обходим каждое значение
+                for item in values:
+                    # если элемент не кастомный - пропускаем
+                    if item.get("productMode") != "custom":
+                        continue
+                    # получаем значение кастомного
+                    old_id = item.get("id")
+                    # если айди нет - пропускаем
+                    if old_id is None:
+                        continue
+                    # если у айди есть маппинг на новый айди, то назначаем новый
+                    if old_id in id_mapping:
+                        item["id"] = id_mapping[old_id]
+        return result
+
+    def deep_copy_user_custom_selector(self, id: int, user_id: int, copy_type: str) -> UserCustomSelectors:
+        """Deep copy селектора: копирует CP-записи и свапает id в selectors_value."""
+        # получаем строку с селектором
+        original = self.get_user_custom_selector_by_id(id, user_id)
+        author_username = original.owner.username
+
+        # находим айди всех кастомных продуктов
+        _, custom_product_ids = self._extract_product_meta(original.selectors_value or {})
+
+        # проверяем лимит CP
+        limit_custom = self._get_custom_products_limit(user_id)
+        created_custom = self._get_created_custom_products_count(user_id)
+        available = limit_custom - created_custom
+        if len(custom_product_ids) > available:
+            raise ValueError(
+                f"Недостаточно слотов для кастомных продуктов: нужно {len(custom_product_ids)}, доступно {available}"
+            )
+
+        # копируем каждый CP, строим маппинг старый_id -> новый_id
+        id_mapping: dict[int, int] = {}
+        for cp_id in custom_product_ids:
+            new_cp = self._copy_custom_product(cp_id, user_id, copy_type, author_username)
+            id_mapping[cp_id] = new_cp.id
+
+        # свапаем id в selectors_value
+        new_selectors_value = self._swap_custom_product_ids(
+            original.selectors_value or {}, id_mapping
+        )
+
+        data = {
+            "name": self._generate_copy_name(original.name, user_id, copy_type, author_username),
+            "company_id": original.company_id,
+            "order_id": original.order_id,
+            "selectors_value": new_selectors_value,
+            "value_type": original.value_type,
+        }
+        return self.create_user_custom_selector(data, user_id)

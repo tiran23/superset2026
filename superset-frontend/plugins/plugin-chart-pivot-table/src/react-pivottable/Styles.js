@@ -20,10 +20,11 @@
 import { css, styled } from '@superset-ui/core';
 
 export const Styles = styled.div`
-  ${({ theme, isDashboardEditMode }) => css`
+  ${({ theme, isDashboardEditMode, disableLineWrap }) => css`
     table.pvtTable {
       position: ${isDashboardEditMode ? 'inherit' : 'relative'};
       width: calc(100% - ${theme.gridUnit}px);
+      ${disableLineWrap && 'table-layout: fixed;'}
       font-size: ${theme.typography.sizes.s}px;
       text-align: left;
       margin: ${theme.gridUnit}px;
@@ -142,5 +143,31 @@ export const Styles = styled.div`
       background-color: ${theme.colors.primary.light4};
       cursor: pointer;
     }
+
+    ${disableLineWrap &&
+    css`
+      table.pvtTable tbody th,
+      table.pvtTable tbody td {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 0;
+      }
+      table.pvtTable tbody .toggle-wrapper {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+      }
+      table.pvtTable tbody .toggle-wrapper > .toggle-val {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1;
+      }
+      table.pvtTable tbody .toggle {
+        flex: none;
+      }
+    `}
   `}
 `;

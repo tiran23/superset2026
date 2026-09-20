@@ -34,6 +34,7 @@ import {
   MenuObjectProps,
 } from 'src/types/bootstrapTypes';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { useIsRouteActive } from 'src/hooks/useIsRouteActive';
 import RightMenu from './RightMenu';
 
 interface MenuProps {
@@ -41,10 +42,19 @@ interface MenuProps {
   isFrontendRoute?: (path?: string) => boolean;
 }
 
-const StyledHeader = styled.header`
-  ${({ theme }) => `
+const StyledHeader = styled.header<{ isSticky?: boolean }>`
+  ${({ theme, isSticky }) => `
+      ${
+        isSticky
+          ? `position: sticky;
+             top: 0;
+             /* вместо margin-bottom, чтобы разделитель под шапкой
+                оставался виден и при скролле */
+             border-bottom: 2px solid ${theme.colors.grayscale.light4};`
+          : ''
+      }
       background-color: ${theme.colors.grayscale.light5};
-      margin-bottom: 2px;
+      margin-bottom: ${isSticky ? 0 : 2}px;
       z-index: 101;
 
       &:nth-last-of-type(2) nav {
@@ -196,6 +206,7 @@ export function Menu({
   const screens = useBreakpoint();
   const uiConfig = useUiConfig();
   const theme = useTheme();
+  const isWelcomePage = useIsRouteActive('/welcome');
 
   useEffect(() => {
     function handleResize() {
@@ -295,7 +306,12 @@ export function Menu({
     );
   };
   return (
-    <StyledHeader className="top" id="main-menu" role="navigation">
+    <StyledHeader
+      className="top"
+      id="main-menu"
+      role="navigation"
+      isSticky={isWelcomePage}
+    >
       <Global styles={globalStyles(theme)} />
       <Row>
         <Col md={9} xs={24}>

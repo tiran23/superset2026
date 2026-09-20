@@ -28,6 +28,11 @@ import React, {
 import { styled, t, useTheme } from '@superset-ui/core';
 import { Checkbox as AntdCheckbox, Tree as AntdTree } from 'antd';
 import type { DataNode } from 'antd/es/tree';
+import {
+  matchesSearch,
+  parseSearchQuery,
+  splitTextByMatches,
+} from 'src/utils/advancedSearch';
 import Icons from '../../../../../../../components/Icons';
 import { Input as Search } from '../../../../../../../components/Input';
 
@@ -278,60 +283,47 @@ export const Tree: React.FC<TreeProps> = ({
   };
 
   const treeData = useMemo(() => {
-    const filterTree = (data: DataNode[]): DataNode[] =>
-      data
-        .map(item => {
-          if (item.key.toString().includes('__show_more')) {
-            return item;
-          }
-          const strTitle = formatTitle
-            ? formatTitle(item.title as string)
-            : (item.title as string);
+    // The backend already filters the data by the search query (with its
+    // special syntax), so nodes are only decorated with highlights here —
+    // never pruned locally.
+    const parsedSearch = parseSearchQuery(searchQuery);
+    const decorateTree = (data: DataNode[]): DataNode[] =>
+      data.map(item => {
+        if (item.key.toString().includes('__show_more')) {
+          return item;
+        }
+        const strTitle = formatTitle
+          ? formatTitle(item.title as string)
+          : (item.title as string);
 
-          const index = strTitle
-            .toLowerCase()
-            .indexOf(searchQuery.toLowerCase());
-          const beforeStr = strTitle.substring(0, index);
-          const afterStr = strTitle.slice(index + searchQuery.length);
-          const match = strTitle.slice(index, index + searchQuery.length);
-
-          const title =
-            index > -1 ? (
-              <span>
-                {beforeStr}
+        const title = (
+          <span>
+            {splitTextByMatches(strTitle, parsedSearch).map((part, i) =>
+              part.matched ? (
                 <span
+                  // eslint-disable-next-line react/no-array-index-key
+                  key={i}
                   style={{
                     color: `${theme.colors.primary.base}`,
                     fontWeight: 'bold',
                   }}
                 >
-                  {match}
+                  {part.text}
                 </span>
-                {afterStr}
-              </span>
-            ) : (
-              <span>{strTitle}</span>
-            );
-          const filteredChildren = item.children
-            ? filterTree(item.children)
-            : [];
-          if (
-            index > -1 ||
-            filteredChildren.filter(
-              item => !item.key.toString().includes('__show_more'),
-            ).length > 0
-          ) {
-            return {
-              ...item,
-              title,
-              textTitle: item.title,
-              children: filteredChildren,
-            };
-          }
-          return null;
-        })
-        .filter(Boolean) as DataNode[];
-    const filteredTree = filterTree(initialData);
+              ) : (
+                part.text
+              ),
+            )}
+          </span>
+        );
+        return {
+          ...item,
+          title,
+          textTitle: item.title,
+          children: item.children ? decorateTree(item.children) : [],
+        };
+      });
+    const filteredTree = decorateTree(initialData);
     setFilteredData(filteredTree);
 
     if (withPagination) {
@@ -348,13 +340,15 @@ export const Tree: React.FC<TreeProps> = ({
 
   useEffect(() => {
     if (searchQuery) {
+      const parsedSearch = parseSearchQuery(searchQuery);
       const matchingItems = dataList.filter(item => {
         if (typeof item.key === 'string' && item.key.includes('__show_more')) {
           return false;
         }
-        return formatTitle(item.title, { type: 'full' })
-          .toLowerCase()
-          .includes(searchQuery.toLowerCase());
+        return matchesSearch(
+          formatTitle(item.title, { type: 'full' }),
+          parsedSearch,
+        );
       });
       const newExpandedKeys = new Set<string | number>();
       matchingItems.forEach(item => {
@@ -466,7 +460,7 @@ export const Tree: React.FC<TreeProps> = ({
           {withSelectAll && (
             <AntdCheckbox
               onChange={e => handleSelectAllChange(e, dataList, searchQuery)}
-              disabled={selectAllState.disabled}
+              disabled={!checkable || selectAllState.disabled}
               checked={selectAllState.checked}
               indeterminate={selectAllState.indeterminate}
             />

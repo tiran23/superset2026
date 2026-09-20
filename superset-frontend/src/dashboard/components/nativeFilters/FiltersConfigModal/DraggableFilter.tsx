@@ -138,7 +138,7 @@ export const DraggableFilter: React.FC<FilterTabTitleProps> = ({
         className="dragIcon"
         viewBox="4 4 16 16"
       />
-      <div css={{ flex: 1 }}>{children}</div>
+      <div css={{ flex: 1, minWidth: 0 }}>{children}</div>
     </Container>
   );
 };

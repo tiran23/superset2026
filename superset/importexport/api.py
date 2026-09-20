@@ -110,6 +110,8 @@ class ImportExportRestApi(BaseSupersetApi):
               multipart/form-data:
                 schema:
                   type: object
+                  required:
+                    - bundle
                   properties:
                     bundle:
                       description: upload file (ZIP or JSON)

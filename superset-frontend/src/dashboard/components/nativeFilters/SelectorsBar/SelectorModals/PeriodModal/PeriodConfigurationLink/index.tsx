@@ -31,6 +31,7 @@ import {
   selectorModalType,
 } from 'src/dashboard/components/nativeFilters/constants';
 import { useModalState } from '../../../hooks/useModalState';
+import { useCustomPeriodActions } from '../../../hooks/useCustomPeriodActions';
 import PeriodConfigModal from '../PeriodConfigModal/PeriodConfigModal';
 import { checkDefaultPeriodAvailability } from '../../utils';
 
@@ -73,6 +74,7 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
   const { selectedOptions, periodType, availablePeriods } = useSelector(
     (state: RootState) => state.selectors.selectors.period,
   );
+  const { applyPeriod, deletePeriod } = useCustomPeriodActions(modalType);
 
   const { value: periodValue } = selectedOptions || { value: '' };
 
@@ -188,6 +190,8 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
         isOpen={isOpen}
         onSave={submit}
         onCancel={close}
+        onApply={applyPeriod}
+        onDelete={deletePeriod}
       />
     </>
   );

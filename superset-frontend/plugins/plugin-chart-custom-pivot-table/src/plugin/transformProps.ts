@@ -23,12 +23,14 @@ import {
   findInCols,
   formatFulldesc,
   GenericDataType,
+  getStarredFactLabels,
   getTimeFormatter,
   getTimeFormatterForGranularity,
   getXAxisCategoryFormatter,
   QueryFormData,
   smartDateFormatter,
   TimeFormats,
+  getFactLimit,
 } from '@superset-ui/core';
 import { getColorFormatters } from '@superset-ui/chart-controls';
 import { DateFormatter } from '../types';
@@ -98,6 +100,16 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   const { data: noPeriodData = [] } = queriesData[1] || {};
 
   const addNullData = formData.addNullData || false;
+
+  const fd: any = formData;
+  const showProductAttributeColumns = Boolean(
+    fd.showProductAttributeColumns ?? fd.show_product_attribute_columns,
+  );
+  const additionalProductLevels: string[] = Array.isArray(
+    fd.additionalProductLevels ?? fd.additional_product_levels,
+  )
+    ? fd.additionalProductLevels ?? fd.additional_product_levels
+    : [];
 
   const sortKeys = {
     market: MKT_NAME,
@@ -203,11 +215,16 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     if (data.length) {
       const currentItemsMap = new Map<string, true>();
       const keys = Object.keys(data[0]);
+      const attributeKeys = showProductAttributeColumns
+        ? additionalProductLevels.filter(level => keys.includes(level))
+        : [];
       const zeroItemBase = Object.fromEntries(
         keys
           .filter(
             key =>
-              key !== coordinateKeys.market && key !== coordinateKeys.product,
+              key !== coordinateKeys.market &&
+              key !== coordinateKeys.product &&
+              !attributeKeys.includes(key),
           )
           .map(key => [key, 0]),
       );
@@ -218,11 +235,21 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
 
       const productsIn100Market = new Set<unknown>();
       const selectedMarkets = new Set<unknown>();
+      const productAttributes = new Map<unknown, DataRecord>();
 
       data.forEach((inner: DataRecord) => {
         const product = inner[coordinateKeys.product] || '';
         const market = inner[coordinateKeys.market] || '';
         currentItemsMap.set(`${product}|||${market}`, true);
+
+        if (attributeKeys.length && !productAttributes.has(product)) {
+          productAttributes.set(
+            product,
+            Object.fromEntries(
+              attributeKeys.map(level => [level, inner[level]]),
+            ),
+          );
+        }
 
         if (
           selectedMarket100Name &&
@@ -245,6 +272,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
               [coordinateKeys.product]: product,
               [coordinateKeys.market]: market,
               ...zeroItemBase,
+              ...(productAttributes.get(product) ?? {}),
             });
           }
         });
@@ -289,6 +317,8 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     colsToDrop,
     columnIndexConfig,
     textColumnIndexConfig,
+    rotateHeadersStartIndex,
+    disableLineWrap,
   } = formData;
 
   const { selectedFilters } = filterState;
@@ -343,8 +373,48 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
 
   let newData = findInCols(data, selectedSelectors);
   if (orderDesc) {
-    newData = data.reverse();
+    newData = [...data].reverse();
   }
+
+  const extendedGroupbyRows =
+    showProductAttributeColumns && additionalProductLevels.length > 0
+      ? [...(groupbyRows || []), ...additionalProductLevels]
+      : groupbyRows;
+
+  if (showProductAttributeColumns && additionalProductLevels.length > 0) {
+    const normalizeLevelValue = (v: any) =>
+      v == null ? '' : formatFulldesc(String(v), { type: 'short' });
+
+    [data, newData].forEach(arr => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach((row: any) => {
+        additionalProductLevels.forEach(level => {
+          if (level in row) {
+            row[level] = normalizeLevelValue(row[level]);
+          } else {
+            row[level] = '';
+          }
+        });
+      });
+    });
+  }
+
+  if (showProductAttributeColumns) {
+    // eslint-disable-next-line no-console
+    console.log('[NIQ-876 transformProps]', {
+      additionalProductLevels,
+      additionalProductAttributesLen: Array.isArray(
+        fd.additionalProductAttributes ?? fd.additional_product_attributes,
+      )
+        ? (fd.additionalProductAttributes ?? fd.additional_product_attributes)
+            .length
+        : null,
+      originalGroupbyRows: groupbyRows,
+      extendedGroupbyRows,
+      sampleDataKeys: data && data[0] ? Object.keys(data[0]) : null,
+    });
+  }
+  console.log(data, newData);
 
   return {
     customPageSize,
@@ -352,7 +422,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     height,
     data: formData.seriesLimitMetric ? data : newData,
     noPeriodData,
-    groupbyRows,
+    groupbyRows: extendedGroupbyRows,
     groupbyColumns,
     metrics,
     tableRenderer,
@@ -394,8 +464,19 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     colsToDrop,
     columnIndexConfig,
     textColumnIndexConfig,
+    rotateHeadersStartIndex,
+    disableLineWrap,
     sliceId,
     vizType,
     sortKeys,
+    // Подписи фактов из estimatedFacts - звёздочку навешивает PivotTableChart,
+    // там же в области видимости METRIC_KEY (ось «Метрика» не входит в colnames)
+    starredFactLabels: Array.from(
+      getStarredFactLabels(
+        (queriesData[0] as any)?.estimatedFacts,
+        formData.customizeOptions?.externalCodes,
+      ),
+    ),
+    factRowLimit: getFactLimit(formData),
   };
 }

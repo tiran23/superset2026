@@ -170,4 +170,8 @@ class ExportBiFactsCommand(BaseCommand):
             "aggr_per": fact.aggr_per,
             "aggr_prod": fact.aggr_prod,
             "aggr_mkt": fact.aggr_mkt,
+            "source_data_column": fact.source_data_column,
+            "show_estimation_mark": fact.show_estimation_mark,
+            "name_rating": fact.name_rating,
+            "display_order_rating": fact.display_order_rating,
         }

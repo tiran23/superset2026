@@ -440,8 +440,8 @@ const Select = forwardRef(
 
     useEffect(() => {
       // when `options` list is updated from component prop, reset states
-      setSelectOptions(initialOptions);
-    }, [initialOptions]);
+      setSelectOptions(initialOptionsSorted);
+    }, [initialOptionsSorted]);
 
     useEffect(() => {
       if (loading !== undefined && loading !== isLoading) {

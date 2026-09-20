@@ -1169,6 +1169,14 @@ class ChartDataSelectorSchema(Schema):
             ],
         },
     )
+    custom_selected_products = fields.List(
+        fields.Raw(),
+        required=False,
+    )
+    custom_selected_products_100 = fields.List(
+        fields.Raw(),
+        required=False,
+    )
     available_products_100 = fields.List(
         fields.Dict(),
         required=False,
@@ -1456,6 +1464,14 @@ class ChartDataQueryObjectSchema(Schema):
     )
     group_by_period = fields.Boolean(
         metadata={"description": "Group by period. Default: `false`"},
+        allow_none=True,
+    )
+    use_comparison_period_prev = fields.Boolean(
+        metadata={"description": "Use comparison period -1. Default: `false`"},
+        allow_none=True,
+    )
+    fixed_period = fields.Dict(
+        metadata={"description": "Use fixed_period. Default: `false`"},
         allow_none=True,
     )
     granularity = fields.String(

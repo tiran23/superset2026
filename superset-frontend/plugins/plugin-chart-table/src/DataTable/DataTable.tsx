@@ -71,6 +71,7 @@ export interface DataTableProps<D extends object> extends TableOptions<D> {
   wrapperRef?: MutableRefObject<HTMLDivElement>;
   onColumnOrderChange: () => void;
   onSortChange?: (sortBy: Array<{ id: string; desc: boolean }>) => void;
+  rowDisplayLimit?: number;
 }
 
 export interface RenderHTMLCellProps extends HTMLProps<HTMLTableCellElement> {
@@ -105,6 +106,7 @@ export default typedMemo(function DataTable<D extends object>({
   wrapperRef: userWrapperRef,
   onColumnOrderChange,
   onSortChange,
+  rowDisplayLimit,
   ...moreUseTableOptions
 }: DataTableProps<D>): JSX.Element {
   const tableHooks: PluginHook<D>[] = [
@@ -115,10 +117,20 @@ export default typedMemo(function DataTable<D extends object>({
     doSticky ? useSticky : [],
     hooks || [],
   ].flat();
-  const columnNames = Object.keys(data?.[0] || {});
+  // Limit by original query order before sorting, so column header sorts
+  // only reorder the already selected top-N rows.
+  const tableData = useMemo(() => {
+    if (!rowDisplayLimit || rowDisplayLimit <= 0 || !data?.length) {
+      return data;
+    }
+    return data.slice(0, rowDisplayLimit);
+  }, [data, rowDisplayLimit]);
+  const columnNames = Object.keys(tableData?.[0] || {});
   const previousColumnNames = usePrevious(columnNames);
-  const resultsSize = serverPagination ? rowCount : data.length;
-  const sortByRef = useRef([]); // cache initial `sortby` so sorting doesn't trigger page reset
+  const resultsSize = serverPagination ? rowCount : tableData.length;
+  const sortByRef = useRef(
+    Array.isArray(initialState_?.sortBy) ? initialState_.sortBy : [],
+  ); // cache initial `sortby` so sorting doesn't trigger page reset
   const pageSizeRef = useRef([initialPageSize, resultsSize]);
   const hasPagination = initialPageSize > 0 && resultsSize > 0; // pageSize == 0 means no pagination
   const hasGlobalControl = hasPagination || !!searchInput;
@@ -192,7 +204,7 @@ export default typedMemo(function DataTable<D extends object>({
   } = useTable<D>(
     {
       columns,
-      data,
+      data: tableData,
       initialState,
       getTableSize: defaultGetTableSize,
       globalFilter: defaultGlobalFilter,
@@ -224,19 +236,9 @@ export default typedMemo(function DataTable<D extends object>({
 
   const getNoResults = () => <div className="dt-no-results">{noResults}</div>;
 
-  if (!columns || columns.length === 0) {
-    return (
-      wrapStickyTable ? wrapStickyTable(getNoResults) : getNoResults()
-    ) as JSX.Element;
-  }
-
-  const shouldRenderFooter = columns.some(x => !!x.Footer);
-
-  let columnBeingDragged = -1;
-
   const unsortedFirstRow = useMemo(
-    () => (data && data.length > 0 ? data[0] : undefined),
-    [data],
+    () => (tableData && tableData.length > 0 ? tableData[0] : undefined),
+    [tableData],
   );
 
   const pinnedRow = useMemo(() => {
@@ -260,6 +262,16 @@ export default typedMemo(function DataTable<D extends object>({
     const filteredPage = page.filter(row => row.id !== pinnedRowId);
     return [pinnedRow, ...filteredPage];
   }, [page, pinnedRow]);
+
+  if (!columns || columns.length === 0) {
+    return (
+      wrapStickyTable ? wrapStickyTable(getNoResults) : getNoResults()
+    ) as JSX.Element;
+  }
+
+  const shouldRenderFooter = columns.some(x => !!x.Footer);
+
+  let columnBeingDragged = -1;
 
   const onDragStart = (e: React.DragEvent) => {
     const el = e.target as HTMLTableCellElement;

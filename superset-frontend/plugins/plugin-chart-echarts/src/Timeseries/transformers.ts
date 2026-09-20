@@ -51,6 +51,7 @@ import {
 import {
   EchartsTimeseriesSeriesType,
   ForecastSeriesEnum,
+  LegendModeInput,
   LegendOrientation,
   StackType,
 } from '../types';
@@ -67,7 +68,7 @@ import {
   formatAnnotationLabel,
   parseAnnotationOpacity,
 } from '../utils/annotation';
-import { getChartPadding } from '../utils/series';
+import { getChartPadding, isLegendShown } from '../utils/series';
 
 // based on weighted wiggle algorithm
 // source: https://ieeexplore.ieee.org/document/4658136
@@ -159,6 +160,8 @@ export function transformSeries(
     legendState?: LegendState;
     formatter?: ValueFormatter;
     totalStackedValues?: number[];
+    positiveStackedValues?: number[];
+    negativeStackedValues?: number[];
     showValueIndexes?: number[];
     thresholdValues?: number[];
     richTooltip?: boolean;
@@ -190,6 +193,8 @@ export function transformSeries(
     formatter,
     legendState,
     totalStackedValues = [],
+    positiveStackedValues = [],
+    negativeStackedValues = [],
     showValueIndexes = [],
     thresholdValues = [],
     richTooltip,
@@ -288,9 +293,22 @@ export function transformSeries(
     plotType === 'bar' &&
     !!showValue;
   const isAreaExpand = stack === StackControlsValue.Expand;
+  const getTotalLabelPosition = (isNegativeTotal: boolean) =>
+    isHorizontal
+      ? isNegativeTotal
+        ? 'left'
+        : 'right'
+      : isNegativeTotal
+        ? 'bottom'
+        : 'top';
   const markPointData = showTotalMarkPoints
     ? (series.data as [string | number, number][]).reduce<
-        { name: string; coord: (string | number)[]; value: number }[]
+        {
+          name: string;
+          coord: (string | number)[];
+          value: number;
+          label: { position: 'left' | 'right' | 'top' | 'bottom' };
+        }[]
       >((acc, point, dataIndex) => {
         if (seriesIndex !== showValueIndexes[dataIndex]) {
           return acc;
@@ -299,13 +317,31 @@ export function transformSeries(
         if (typeof totalValue !== 'number') {
           return acc;
         }
+        const isNegativeTotal = totalValue < 0;
+        // samesign stack: visual edge is the sum of values with the total's sign,
+        // not the algebraic total (positives and negatives grow from 0 opposite ways)
+        const positiveSum = positiveStackedValues[dataIndex];
+        const negativeSum = negativeStackedValues[dataIndex];
+        let anchorValue = totalValue;
+        if (!isAreaExpand && positiveStackedValues.length) {
+          if (isNegativeTotal) {
+            anchorValue =
+              typeof negativeSum === 'number' ? negativeSum : totalValue;
+          } else {
+            anchorValue =
+              typeof positiveSum === 'number' ? positiveSum : totalValue;
+          }
+        }
         const axisValue = isHorizontal ? point[1] : point[0];
         acc.push({
           name: '',
           coord: isHorizontal
-            ? [totalValue, axisValue]
-            : [axisValue, totalValue],
+            ? [anchorValue, axisValue]
+            : [axisValue, anchorValue],
           value: totalValue,
+          label: {
+            position: getTotalLabelPosition(isNegativeTotal),
+          },
         });
         return acc;
       }, [])
@@ -397,7 +433,10 @@ export function transformSeries(
             data: markPointData,
             label: {
               show: true,
-              position: isHorizontal ? 'right' : 'top',
+              position: getTotalLabelPosition(
+                markPointData.some(point => point.value < 0) &&
+                  markPointData.every(point => point.value <= 0),
+              ),
               distance: 6,
               color: 'black',
               fontSize: valueFontSize,
@@ -612,7 +651,7 @@ export function transformTimeseriesAnnotation(
 }
 
 export function getPadding(
-  showLegend: boolean,
+  showLegend: LegendModeInput,
   legendOrientation: LegendOrientation,
   addYAxisTitleOffset: boolean,
   zoomable: boolean,
@@ -653,7 +692,8 @@ export function getPadding(
             (Number(yAxisTitleMargin) || 0)
           : TIMESERIES_CONSTANTS.gridOffsetLeft,
       right:
-        (showLegend && legendOrientation === LegendOrientation.Right
+        (isLegendShown(showLegend) &&
+        legendOrientation === LegendOrientation.Right
           ? 0
           : TIMESERIES_CONSTANTS.gridOffsetRight) + (Number(paddingRight) || 0),
     },

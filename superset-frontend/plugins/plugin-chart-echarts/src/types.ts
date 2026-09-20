@@ -99,12 +99,17 @@ export type ForecastValue = {
   forecastUpper?: number;
 };
 
+import { LegendMode, LegendModeInput } from '@superset-ui/core';
+
+export { LegendMode };
+export type { LegendModeInput };
+
 export type LegendFormData = {
   legendFontSize: number;
   legendMargin: number | null | string;
   legendOrientation: LegendOrientation;
   legendType: LegendType;
-  showLegend: boolean;
+  showLegend: LegendMode;
 };
 
 export type PaddingFormData = {

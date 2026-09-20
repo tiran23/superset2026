@@ -5,12 +5,14 @@ interface SelectAllCheckboxProps {
   itemsList: string[];
   chosenItems: string[];
   onChange: () => void;
+  disabled?: boolean;
 }
 
 export const SelectAllCheckbox = ({
   itemsList,
   chosenItems,
   onChange,
+  disabled = false,
 }: SelectAllCheckboxProps) => {
   const allChecked = itemsList?.every(item => chosenItems.includes(item));
   const someChecked =
@@ -19,7 +21,7 @@ export const SelectAllCheckbox = ({
   return (
     <AntdCheckbox
       onChange={onChange}
-      disabled={itemsList?.length === 0}
+      disabled={disabled || itemsList?.length === 0}
       checked={allChecked}
       indeterminate={someChecked}
     />

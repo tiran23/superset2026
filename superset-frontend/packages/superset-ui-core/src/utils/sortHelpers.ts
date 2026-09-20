@@ -20,7 +20,7 @@ export function sortByOrder<T>(sourceArray: T[], orderArray: T[]): T[] {
 
 const findSortKey = (currentArr: string[], map: Record<string, string[]>) =>
   Object.keys(map).find(k =>
-    currentArr.every(e => map[k]?.some((el: string) => el.includes(e))),
+    currentArr.every(e => map[k]?.some((el: string) => el?.includes(e))),
   );
 
 // Вспомогательная функция сортировки любого массива по значениям селектора
@@ -29,7 +29,7 @@ export function sortBySelector(
   map: Record<string, string[]>,
 ): string[] {
   const selectorArrKey = Object.keys(map).find(k =>
-    currentArr.every(e => map[k]?.some((el: string) => el.includes(e))),
+    currentArr.every(e => map[k]?.some((el: string) => el?.includes(e))),
   );
 
   const orderedArray = selectorArrKey

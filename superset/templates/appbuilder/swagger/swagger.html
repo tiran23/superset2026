@@ -1,82 +1,88 @@
-{% extends "appbuilder/base.html" %}
+{% extends "appbuilder/base.html" %} {% block head_css %} {{ super() }}
+<link
+  href="{{ url_for('appbuilder.static',filename='css/swagger/swagger-ui.css') }}"
+  rel="stylesheet"
+/>
+{% endblock %} {% block head_js %} {{ super() }}
+<script
+  src="{{ url_for('appbuilder.static',filename='js/swagger-ui-bundle.js') }}"
+  nonce="{{ baselib.get_nonce() }}"
+></script>
+{% endblock %} {% block content %}
+<div id="swagger-ui"></div>
+<!-- `SwaggerUIBundle` is now available on the page -->
+<script nonce="{{ baselib.get_nonce() }}">
+  let csrfToken = null;
 
-{% block head_css %}
-    {{ super() }}
-    <link href="{{ url_for('appbuilder.static',filename='css/swagger/swagger-ui.css') }}"
-          rel="stylesheet">
-{% endblock %}
+  fetch("/api/v1/security/csrf_token/")
+    .then((response) => response.json())
+    .then((data) => {
+      csrfToken = data.result;
 
-{% block head_js %}
-    {{ super() }}
-    <script src="{{ url_for('appbuilder.static',filename='js/swagger-ui-bundle.js') }}"
-            nonce="{{ baselib.get_nonce() }}"></script>
-{% endblock %}
-
-{% block content %}
-    <div id="swagger-ui">
-    </div>
-    <!-- `SwaggerUIBundle` is now available on the page -->
-    <script nonce="{{ baselib.get_nonce() }}">
-
-    let csrfToken = null;
-        
-        fetch('/api/v1/security/csrf_token/')
-            .then(response => response.json())
-            .then(data => {
+      // инициализируем Swagger UI с автоматическим добавлением CSRF токена
+      const ui = SwaggerUIBundle({
+        url: "{{openapi_uri}}",
+        dom_id: "#swagger-ui",
+        presets: [
+          SwaggerUIBundle.presets.apis,
+          SwaggerUIBundle.SwaggerUIStandalonePreset,
+        ],
+        layout: "BaseLayout",
+        // добавляем CSRF
+        requestInterceptor: function (req) {
+          if (
+            req.method === "POST" ||
+            req.method === "PUT" ||
+            req.method === "DELETE" ||
+            req.method === "PATCH"
+          ) {
+            req.headers["X-CSRFToken"] = csrfToken;
+          }
+          // для export эндпоинтов отключаем кеш
+          if (req.url.includes("/export")) {
+            req.headers["Cache-Control"] =
+              "no-cache, no-store, must-revalidate";
+            req.headers["Pragma"] = "no-cache";
+            req.headers["Expires"] = "0";
+            //timestamp в query параметре что бы наверняка
+            req.url =
+              req.url + (req.url.includes("?") ? "&" : "?") + "_=" + Date.now();
+          }
+          return req;
+        },
+        // подстраховка
+        responseInterceptor: function (res) {
+          // если получили 400 с CSRF ошибкой, обновляем токен
+          if (
+            res.status === 400 &&
+            res.body &&
+            res.body.message &&
+            res.body.message.includes("CSRF")
+          ) {
+            fetch("/api/v1/security/csrf_token/")
+              .then((response) => response.json())
+              .then((data) => {
                 csrfToken = data.result;
-                
-                // инициализируем Swagger UI с автоматическим добавлением CSRF токена
-                const ui = SwaggerUIBundle({
-                    url: '{{openapi_uri}}',
-                    dom_id: '#swagger-ui',
-                    presets: [
-                        SwaggerUIBundle.presets.apis,
-                        SwaggerUIBundle.SwaggerUIStandalonePreset
-                    ],
-                    layout: "BaseLayout",
-                    // добавляем CSRF 
-                    requestInterceptor: function(req) {
-                        if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE' || req.method === 'PATCH') {
-                            req.headers['X-CSRFToken'] = csrfToken;
-                        }
-                        // для export эндпоинтов отключаем кеш
-                        if (req.url.includes('/export')) {
-                            req.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
-                            req.headers['Pragma'] = 'no-cache';
-                            req.headers['Expires'] = '0';
-                            //timestamp в query параметре что бы наверняка
-                            req.url = req.url + (req.url.includes('?') ? '&' : '?') + '_=' + Date.now();
-                        }
-                        return req;
-                    },
-                    // подстраховка
-                    responseInterceptor: function(res) {
-                        // если получили 400 с CSRF ошибкой, обновляем токен
-                        if (res.status === 400 && res.body && res.body.message && res.body.message.includes('CSRF')) {
-                            fetch('/api/v1/security/csrf_token/')
-                                .then(response => response.json())
-                                .then(data => {
-                                    csrfToken = data.result;
-                                });
-                        }
-                        return res;
-                    }
-                });
-            })
-            .catch(err => {
-                console.error('Ошибка при получении CSRF токена:', err);
-                console.warn('Swagger UI загружен без автоматического CSRF токена');
-                
-                // на случай если не получилось получить CSRF токен все равно запустим UI
-                const ui = SwaggerUIBundle({
-                    url: '{{openapi_uri}}',
-                    dom_id: '#swagger-ui',
-                    presets: [
-                        SwaggerUIBundle.presets.apis,
-                        SwaggerUIBundle.SwaggerUIStandalonePreset
-                    ],
-                    layout: "BaseLayout"
-                });
-            });
-    </script>
+              });
+          }
+          return res;
+        },
+      });
+    })
+    .catch((err) => {
+      console.error("Ошибка при получении CSRF токена:", err);
+      console.warn("Swagger UI загружен без автоматического CSRF токена");
+
+      // на случай если не получилось получить CSRF токен все равно запустим UI
+      const ui = SwaggerUIBundle({
+        url: "{{openapi_uri}}",
+        dom_id: "#swagger-ui",
+        presets: [
+          SwaggerUIBundle.presets.apis,
+          SwaggerUIBundle.SwaggerUIStandalonePreset,
+        ],
+        layout: "BaseLayout",
+      });
+    });
+</script>
 {% endblock %}

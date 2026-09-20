@@ -21,6 +21,9 @@ class BiFactResponseSchema(Schema):
     aggr_mkt = fields.String()
     calc_rule_sql_parsed = fields.String()
     source_data_column = fields.String()
+    show_estimation_mark = fields.Boolean()
+    name_rating = fields.String()
+    display_order_rating = fields.Integer()
 
     class Meta:
         ordered = True

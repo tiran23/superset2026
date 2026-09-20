@@ -18,11 +18,12 @@ from superset.constants import PERIOD_MAPPING_SELECTOR, SELECTOR_COLUMNS, \
     SELECTOR_DATASOURCES, FACTS_COLUMNS_MAPPING, TARGET_DATASOURCE_COLUMNS_ADV, \
     TARGET_DATASOURCE_COLUMNS_BASIC, HIER_NUM_COLUMN, CHAR_SOFT_EMPTY, \
     CHARS_SELECTOR_NAME, PRODUCT_SELECTOR_NAME, TEMP_TABLE_BATCH_SIZE, \
-    TEMP_TABLE_THRESHOLD, CUSTOM_PERIOD_SEPARATOR
+    TEMP_TABLE_THRESHOLD, CUSTOM_PERIOD_SEPARATOR, PRODUCT_ORDER_TABLE_NAME, \
+    PRODUCT_ORDER_SELECTOR_COLUMNS, TARGET_DATASOURCE, VALID_AGG_FUNCTIONS, \
+    IN_CLAUSE_BATCH_SIZE
 from superset.extensions import db
 from superset.models.core import Database
 from superset.connectors.sqla.models import SqlaTable
-from superset.korus_plugin.korus_export_enum import ExcelExportVizTypes
 from sqlalchemy.sql.selectable import Select, CTE
 
 from superset.superset_typing import FlaskResponse
@@ -68,6 +69,16 @@ class KorusUtils:
         #         logger.info(f"Dataset '{ds_name}' columns: {result}")
         return qry, dataset.database
 
+    @staticmethod
+    def get_product_order_db() -> tuple[Database, str]:
+        """Get Database and schema for product_order table via period_order dataset."""
+        period_ds: SqlaTable = db.session.query(SqlaTable).filter_by(
+            table_name=SELECTOR_DATASOURCES["Period"]
+        ).first()
+        if not period_ds:
+            raise ValueError(f"Dataset '{SELECTOR_DATASOURCES['Period']}' not found")
+        return period_ds.database, period_ds.schema
+    
     @staticmethod
     def check_all_datasets():
         from superset.connectors.sqla.models import SqlaTable
@@ -192,19 +203,27 @@ class KorusUtils:
     
     @staticmethod
     def get_level_name2num(
-        prod_ds: Select,
         prod_db: Database,
-        rls_restricton: dict,
-        prod_hier_level: int
+        rls_restriction: dict,
+        prod_hier_level: int,
+        schema: str = None,
     ) -> dict[str, int]:
         """
-        Get mapping of product level names to their numbers.
-        :param prod_ds:
-        :param prod_db:
-        :param rls_restricton:
-        :param prod_hier_level:
-        :return:
+        Build a mapping of product level names to their numeric levels.
+
+        :param prod_db: Database instance for query execution.
+        :param rls_restriction: Dictionary containing rls_restriction (column + value).
+        :param prod_hier_level: Product hierarchy level number to filter by hier_num.
+        :param schema: ClickHouse schema name.
+        :return: Dict mapping prod_level_name -> prod_level.
         """
+        product_order_tbl = sa.table(PRODUCT_ORDER_TABLE_NAME)
+        product_order_tbl.schema = schema
+
+        prod_ds = sa.select(
+            *[sa.column(col) for col in PRODUCT_ORDER_SELECTOR_COLUMNS]
+        ).select_from(product_order_tbl).subquery("_po")
+
         qry = sa.select(
             sa.case(
                 (prod_ds.c.prod_level == 1, prod_ds.c.prod_name),
@@ -212,8 +231,8 @@ class KorusUtils:
             ).label('prod_level_name'),
             prod_ds.c.prod_level
         ).distinct().select_from(prod_ds)
-        colname = column(rls_restricton['column'])
-        val = rls_restricton['value']
+        colname = column(rls_restriction['column'])
+        val = rls_restriction['value']
         if isinstance(val, (list, tuple, set)):
             qry = qry.where(colname.in_(val))
         else:
@@ -227,6 +246,253 @@ class KorusUtils:
                 result[row[0]] = row[1]
             return result
 
+    # @staticmethod
+    # def get_level_name2num(
+    #     prod_ds: Select,
+    #     prod_db: Database,
+    #     rls_restricton: dict,
+    #     prod_hier_level: int,
+    # ) -> dict[str, int]:
+    #     qry = sa.select(
+    #         sa.case(
+    #             (prod_ds.c.prod_level == 1, prod_ds.c.prod_name),
+    #             else_=prod_ds.c.prod_level_name
+    #         ).label('prod_level_name'),
+    #         prod_ds.c.prod_level
+    #     ).distinct().select_from(prod_ds)
+    #     colname = column(rls_restricton['column'])
+    #     val = rls_restricton['value']
+    #     if isinstance(val, (list, tuple, set)):
+    #         qry = qry.where(colname.in_(val))
+    #     else:
+    #         qry = qry.where(colname == val)
+    #     qry = qry.where(prod_ds.c.hier_num == prod_hier_level)
+
+    #     with prod_db.get_sqla_engine_with_context() as engine, engine.connect() as conn:
+    #         res = conn.execute(qry)
+    #         return {row[0]: row[1] for row in res}
+
+    @staticmethod
+    def get_fact_meta(ext_code: str) -> Optional[dict[str, str]]:
+        """
+        Физическая колонка факта и правила агрегации из bi_fact_list.
+
+        :return: None, если факт не найден или не является базовым
+        """
+        from superset.korus_plugin.custom_models import BiFactList
+
+        row = (
+            db.session.query(
+                BiFactList.ext_code,
+                BiFactList.source_data_column,
+                BiFactList.aggr_per,
+                BiFactList.aggr_mkt,
+                BiFactList.aggr_prod,
+            )
+            .filter(
+                BiFactList.ext_code == ext_code,
+                BiFactList.fact_type == "Базовый",
+            )
+            .first()
+        )
+
+        if not row:
+            return None
+
+        for agg_func in (row.aggr_per, row.aggr_mkt, row.aggr_prod):
+            if agg_func not in VALID_AGG_FUNCTIONS:
+                raise ValueError(
+                    f"Invalid aggregation function '{agg_func}' for fact '{ext_code}'"
+                )
+
+        return {
+            "source_data_column": row.source_data_column or row.ext_code,
+            "aggr_per": row.aggr_per,
+            "aggr_mkt": row.aggr_mkt,
+            "aggr_prod": row.aggr_prod,
+        }
+
+    @staticmethod
+    def resolve_basic_items_to_tags(
+        items: list[dict[str, Any]],
+        rls_restriction: dict = None,
+    ) -> dict[str, list[str]]:
+        """
+        Превращает описания базовых позиций («уровень + имя») в списки тегов.
+
+        Под одной комбинацией имён может лежать несколько узлов дерева — тогда
+        вернётся несколько тегов. Запрос идёт на группу «иерархия + набор
+        уровней», а не на позицию.
+
+        :param items: [{'id': str, 'hierarchy_id': int,
+                        'levels': [{'level': int, 'name': str}, ...]}, ...]
+        :return: {id позиции: [теги продуктов]}
+        """
+        result: dict[str, list[str]] = {str(item["id"]): [] for item in items}
+
+        groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+        for item in items:
+            levels = item.get("levels") or []
+            hierarchy_id = item.get("hierarchy_id")
+            if not levels or not hierarchy_id:
+                continue
+            level_nums = tuple(sorted(int(lvl["level"]) for lvl in levels))
+            groups[(hierarchy_id, level_nums)].append(item)
+
+        if not groups:
+            return result
+
+        prod_db, schema = KorusUtils.get_product_order_db()
+
+        for (hierarchy_id, level_nums), group_items in groups.items():
+            max_level = max(level_nums)
+
+            tc = KorusUtils.get_product_order_cte(
+                rls_restriction=rls_restriction,
+                prod_hier_level=hierarchy_id,
+                schema=schema,
+            )
+            _, _, hier_qry = KorusUtils.get_flat_product_hierarchy_query(
+                prod_db=prod_db,
+                tc=tc,
+                limit_level=max_level,
+            )
+            flat_hier_cte: CTE = hier_qry.cte("flat_hier")
+
+            name_columns = [
+                sa.func.arrayElement(
+                    sa.func.splitByString("|-|", flat_hier_cte.c["pn" + str(lvl)]),
+                    -1,
+                ).label("n" + str(lvl))
+                for lvl in level_nums
+            ]
+            qry = sa.select(
+                *name_columns,
+                flat_hier_cte.c["pt" + str(max_level)].label("prod_tag"),
+            ).select_from(flat_hier_cte)
+
+            tags_by_names: dict[tuple, list[str]] = defaultdict(list)
+            with prod_db.get_sqla_engine_with_context() as engine:
+                with engine.connect() as conn:
+                    for row in conn.execute(qry):
+                        tag = row[len(level_nums)]
+                        if not tag:
+                            continue
+                        names_key = tuple(row[i] for i in range(len(level_nums)))
+                        tags_by_names[names_key].append(tag)
+
+
+            for item in group_items:
+                name_by_level = {
+                    int(lvl["level"]): lvl["name"]
+                    for lvl in (item.get("levels") or [])
+                }
+                names_key = tuple(name_by_level[lvl] for lvl in level_nums)
+                result[str(item["id"])] = list(
+                    dict.fromkeys(tags_by_names.get(names_key, []))
+                )
+
+        return result
+
+    @staticmethod
+    def generate_product_fact_values(
+        target_select: Select,
+        target_db: Database,
+        fact_meta: dict[str, str],
+        selected_market: str,
+        selected_period: list[str],
+        items: list[dict[str, Any]],
+        rls_restriction: dict = None,
+    ) -> dict[str, Optional[float]]:
+        """
+        Считает значение факта для каждой позиции по явному списку тегов.
+
+        Берём значения по всем тегам, затем схлопываем их по позициям
+        в Python по правилу aggr_prod. Позиции без строк получают None.
+
+        :param fact_meta: результат get_fact_meta
+        :param items: [{'id': str, 'tags': [str, ...]}, ...]
+        :return: {id позиции: значение или None}
+        """
+        fact_col = fact_meta["source_data_column"]
+        aggr_prod = fact_meta["aggr_prod"]
+
+        all_tags: set[str] = set()
+        for item in items:
+            all_tags.update(
+                tag
+                for tag in (item.get("tags") or [])
+                if isinstance(tag, str) and tag
+            )
+
+
+        result: dict[str, Optional[float]] = {
+            str(item["id"]): None for item in items
+        }
+
+        # Пустой период означает, что подходящих per_tag не нашлось. Без
+        # этой проверки фильтр по периоду не наложился бы и мы бы просуммировали
+        # продажи за всю историю.
+        if not all_tags or not selected_period:
+            return result
+
+        tbl = target_select
+
+        filters: dict[str, Any] = {"per_tag": selected_period}
+        if selected_market:
+            filters["mkt_tag"] = selected_market
+        # Сравнение с None, а не проверка на истинность: order_id == 0 иначе
+        # молча снял бы RLS-ограничение.
+        if rls_restriction and rls_restriction.get("value") is not None:
+            filters[rls_restriction["column"]] = rls_restriction["value"]
+
+        def build_query(tags_chunk: list[str]) -> Select:
+            qry = (
+                sa.select(
+                    column("prod_tag"),
+                    sa.func.sum(column(fact_col)).label("value"),
+                )
+                .select_from(tbl)
+                .where(getattr(tbl.c, "prod_tag").in_(tags_chunk))
+                .group_by(column("prod_tag"))
+            )
+            for col, val in filters.items():
+                if isinstance(val, (list, tuple, set)):
+                    qry = qry.where(getattr(tbl.c, col).in_(val))
+                else:
+                    qry = qry.where(getattr(tbl.c, col) == val)
+            return qry
+
+        # Длинный IN не влезает в max_query_size, поэтому шлём частями.
+        tags_list = sorted(all_tags)
+        values_by_tag: dict[str, float] = {}
+        with target_db.get_sqla_engine_with_context() as engine:
+            with engine.connect() as conn:
+                for offset in range(0, len(tags_list), IN_CLAUSE_BATCH_SIZE):
+                    chunk = tags_list[offset : offset + IN_CLAUSE_BATCH_SIZE]
+                    for row in conn.execute(build_query(chunk)):
+                        if row[1] is not None:
+                            values_by_tag[row[0]] = float(row[1])
+
+        combine = {
+            "SUM": sum,
+            "MAX": max,
+            "MIN": min,
+            "AVG": lambda vals: sum(vals) / len(vals),
+            "COUNT": len,
+        }[aggr_prod]
+
+        for item in items:
+            found = [
+                values_by_tag[tag]
+                for tag in dict.fromkeys(item.get("tags") or [])
+                if tag in values_by_tag
+            ]
+            if found:
+                result[str(item["id"])] = combine(found)
+
+
+        return result
 
     @staticmethod
     def generate_raiting_product(
@@ -234,7 +500,7 @@ class KorusUtils:
         rating_db: Database,
         column_names: list[str],
         count_product: int,
-        fact: str,                        # 'U' | 'E' | 'V' ('box' | 'money' | 'kgl')
+        fact: str,                        # ext_code факта или легаси 'box' | 'money' | 'kgl'
         indicator: str,                   # 'asc' | 'desc' ('best' | 'worst')
         selected_market: str,
         selected_period: list[str],
@@ -259,8 +525,13 @@ class KorusUtils:
         :return: List of dicts for top products.
         """
 
-        # Получение колонки факта
-        fact_col = FACTS_COLUMNS_MAPPING[fact]
+        # Сохранённые динамические рейтинги присылают money/box/kgl, новые — ext_code
+        ext_code = FACTS_COLUMNS_MAPPING.get(fact, fact)
+        fact_meta = KorusUtils.get_fact_meta(ext_code)
+        if not fact_meta:
+            raise ValueError(f"Fact '{fact}' is not available for rating")
+        fact_col = fact_meta["source_data_column"]
+        agg_func = getattr(sa.func, fact_meta["aggr_prod"].lower())
 
         # # Формирование колонк для результата
         # column_names_new = ["PROD_TAG", "FULLDESC", fact_col]
@@ -285,9 +556,17 @@ class KorusUtils:
 
         # Сортировка
         ascending = indicator == "worst"
+        
+        # берём из rating_db
+        prod_db, schema = KorusUtils.get_product_order_db()
 
-        prod_ds, _ = KorusUtils.get_selectable_by_name(SELECTOR_DATASOURCES[PRODUCT_SELECTOR_NAME])
-        name2num: dict[str, int] = KorusUtils.get_level_name2num(prod_ds, rating_db, rls_restriction, prod_hier_level)
+        name2num = KorusUtils.get_level_name2num(
+            prod_db=prod_db,
+            rls_restriction=rls_restriction,
+            prod_hier_level=prod_hier_level,
+            schema=schema,
+        )
+
         hier = selected_options.get('hierarhy', [])
 
         selected_levels: list[int] = [
@@ -306,13 +585,13 @@ class KorusUtils:
         for lvl in selected_levels + filtered_levels:
             if lvl > max_selected_level:
                 max_selected_level = lvl
-        prod_cte = KorusUtils.get_product2_cte(
-            prod_ds=prod_ds,
+        prod_cte = KorusUtils.get_product_order_cte(
             rls_restriction=rls_restriction,
-            prod_hier_level=prod_hier_level
+            prod_hier_level=prod_hier_level,
+            schema=schema,
         )
         max_hier, clmns, hier_qry = KorusUtils.get_flat_product_hierarchy_query(
-            prod_db=rating_db,
+            prod_db=prod_db,
             tc=prod_cte,
             limit_level=max_selected_level if len(soft_chars) == 0 else -1
         )
@@ -336,12 +615,12 @@ class KorusUtils:
                 if ch_name == CHAR_SOFT_EMPTY:
                     soft_conditions.append(and_(
                         soft_tc.c.char_name == '',
-                        soft_tc.c.char_val.in_(ch_vals)
+                        soft_tc.c.char_val_name.in_(ch_vals)
                     ))
                 else:
                     soft_conditions.append(and_(
                         soft_tc.c.char_name == ch_name,
-                        soft_tc.c.char_val.in_(ch_vals)
+                        soft_tc.c.char_val_name.in_(ch_vals)
                     ))
             hier_qry = hier_qry.where(
                 or_(*soft_conditions)
@@ -385,7 +664,6 @@ class KorusUtils:
         tbl = rating_select
         res_columns: list
         filter_columns: list
-        agg_columns: list
         if mode == 'advanced':
             unp_list: list = []
             for step_sql in range(max_hier, 0, -1):
@@ -422,11 +700,6 @@ class KorusUtils:
                 column(col)
                 for col in TARGET_DATASOURCE_COLUMNS_ADV['FILTERS']
             ]
-            agg_columns = [
-                column(col)
-                for col in TARGET_DATASOURCE_COLUMNS_ADV['RATED']
-                if col == fact_col
-            ]
             qry = sa.select(* res_columns) \
                 .select_from(tbl) \
                 .join(query, tbl.c.prod_tag == query.c.prod_tag)
@@ -436,7 +709,7 @@ class KorusUtils:
                     qry = qry.where(getattr(tbl.c, col).in_(val))
                 else:
                     qry = qry.where(getattr(tbl.c, col) == val)
-            final_order = sa.func.sum(agg_columns[0])
+            final_order = agg_func(column(fact_col))
             qry = qry \
                 .group_by(*res_columns) \
                 .order_by(final_order.asc() if ascending else final_order.desc()) \
@@ -460,11 +733,6 @@ class KorusUtils:
                                [flat_hier_cte.c[f'pt{max_selected_level}'].label('prod_tag')]
             ).select_from(flat_hier_cte).cte('ratingcols')
 
-            agg_columns = [
-                column(col)
-                for col in TARGET_DATASOURCE_COLUMNS_BASIC['RATED']
-                if col == fact_col
-            ]
             rating_colnames: list = []
             for lvl in selected_levels:
                 rating_colnames.extend(
@@ -485,7 +753,7 @@ class KorusUtils:
                     qry = qry.where(getattr(tbl.c, col).in_(val))
                 else:
                     qry = qry.where(getattr(tbl.c, col) == val)
-            final_order = sa.func.sum(agg_columns[0])
+            final_order = agg_func(column(fact_col))
             qry = qry \
                 .group_by(*rating_colnames) \
                 .order_by(final_order.asc() if ascending else final_order.desc()) \
@@ -531,15 +799,49 @@ class KorusUtils:
     def get_product2_cte(
         prod_ds: Select,
         rls_restriction: dict = None,
-        prod_hier_level: int = None
+        prod_hier_level: int = None,
+    ) -> CTE:
+        filters = {}
+        if rls_restriction and isinstance(rls_restriction, dict):
+            rls_column = rls_restriction.get("column")
+            rls_value = rls_restriction.get("value")
+            if rls_column and rls_value:
+                filters[rls_column] = rls_value
+
+        if prod_hier_level:
+            filters[HIER_NUM_COLUMN.lower()] = prod_hier_level
+
+        for col, val in filters.items():
+            colname = column(col)
+            if isinstance(val, (list, tuple, set)):
+                prod_ds = prod_ds.where(colname.in_(val))
+            else:
+                prod_ds = prod_ds.where(colname == val)
+
+        return prod_ds.cte(name="src")
+    
+    @staticmethod
+    def get_product_order_cte(
+        rls_restriction: dict = None,
+        prod_hier_level: int = None,
+        schema: str = None,
     ) -> CTE:
         """
-        Get product2 CTE from the database.
-        :param prod_ds: Select query for product2 dataset.
-        :param rls_restriction: Dictionary containing rls_restriction.
-        :param prod_hier_level: Product hierarchy level number.
-        :return: CTE query to product2 dataset
+        Build a CTE from the product_order physical table.
+
+        :param rls_restriction: Dictionary containing rls_restriction (column + value).
+        :param prod_hier_level: Product hierarchy level number to filter by hier_num.
+        :param schema: ClickHouse schema name.
+        :return: CTE query over product_order table.
         """
+
+        product_order_tbl = sa.table(PRODUCT_ORDER_TABLE_NAME)
+        product_order_tbl.schema = schema
+
+        prod_ds = sa.select(
+            *[sa.column(col) for col in PRODUCT_ORDER_SELECTOR_COLUMNS]
+        ).select_from(product_order_tbl)
+
         # Фильтры
         filters = {}
         if rls_restriction and isinstance(rls_restriction, dict):
@@ -547,13 +849,10 @@ class KorusUtils:
             rls_value = rls_restriction.get("value")
             if rls_column and rls_value:
                 filters[rls_column] = rls_value
-        else:
-            rls_column = ''
 
         # Фильтруем по prod_hier_level
         if prod_hier_level:
             filters[HIER_NUM_COLUMN.lower()] = prod_hier_level
-
 
         for col, val in filters.items():
             colname = column(col)
@@ -717,7 +1016,7 @@ class KorusUtils:
                 ),
                 sa.String,
             ).label('char_name'),
-            sa.func.arraySort(sa.func.groupArrayDistinct(tc.c.char_val)).label('char_vals'),
+            sa.func.arraySort(sa.func.groupArrayDistinct(tc.c.char_val_name)).label('char_vals'),
         )
 
         # Если список тегов небольшой, можно оставить IN. Иначе используем per-request staging-таблицу и JOIN.
@@ -732,20 +1031,20 @@ class KorusUtils:
             # псевдотаблица для генерации SQL JOIN
             stage_tbl = sa.table(
                 stage_table_name,
-                sa.column('prd_tag'),
+                sa.column('prod_tag'),
             )
             qry = (
                 qry.select_from(
                     tc.join(
                         stage_tbl,
-                        tc.c.prd_tag == stage_tbl.c.prd_tag,
+                        tc.c.prod_tag == stage_tbl.c.prod_tag,
                         isouter=False,
                     )
                 )
             )
         else:
             if isinstance(prod_tags, (list, tuple, set)) and len(prod_tags) > 0:
-                qry = qry.where(tc.c.prd_tag.in_(list(prod_tags)))
+                qry = qry.where(tc.c.prod_tag.in_(list(prod_tags)))
             qry = qry.select_from(tc)
 
         qry = (
@@ -755,24 +1054,28 @@ class KorusUtils:
 
         # Выполняем в одной сессии; при use_stage создаём таблицу, вставляем батчами по TEMP_TABLE_BATCH_SIZE, используем и удаляем
         with char_db.get_sqla_engine_with_context() as engine:
+            sql_str = str(qry.compile(engine, compile_kwargs={"literal_binds": True}))
+            logger.info(f"[SQL][get_available_chars!!!!!] {sql_str}")
+
+
             result: dict[str, list[str]] = {}
             try:
                 with engine.connect() as conn:
                     if use_stage:
                         # Создаём per-request таблицу в памяти
                         conn.execute(sa.text(
-                            f"CREATE TABLE {stage_table_name} (prd_tag String) ENGINE = Memory"
+                            f"CREATE TABLE {stage_table_name} (prod_tag String) ENGINE = Memory"
                         ))
 
                         # Де-дупликация и батчинг
                         unique_tags = list({t for t in prod_tags if t is not None})
                         insert_sql = sa.text(
-                            f"INSERT INTO {stage_table_name} (prd_tag) VALUES (:prd_tag)"
+                            f"INSERT INTO {stage_table_name} (prod_tag) VALUES (:prod_tag)"
                         )
                         offset = 0
                         while offset < len(unique_tags):
                             chunk = unique_tags[offset: offset + TEMP_TABLE_BATCH_SIZE]
-                            params = [{"prd_tag": tag} for tag in chunk]
+                            params = [{"prod_tag": tag} for tag in chunk]
                             if params:
                                 conn.execute(insert_sql, params)
                             offset += TEMP_TABLE_BATCH_SIZE
@@ -841,10 +1144,12 @@ class KorusUtils:
             and ``start_tag`` ready to be JSON‑serialised.
         """
         # start_def = time.perf_counter()
-        prod_ds, prod_db = KorusUtils.get_selectable_by_name(
-            SELECTOR_DATASOURCES[PRODUCT_SELECTOR_NAME])
-        tc: CTE = KorusUtils.get_product2_cte(prod_ds, rls_restriction, prod_hier_level)
-
+        prod_db, schema = KorusUtils.get_product_order_db()
+        tc: CTE = KorusUtils.get_product_order_cte(
+            rls_restriction=rls_restriction,
+            prod_hier_level=prod_hier_level,
+            schema=schema,
+        )
 
         # общая часть сложных запросов для продуктов и фильтров
         max_hier, clmns, hier_qry = KorusUtils.get_flat_product_hierarchy_query(
@@ -1146,52 +1451,3 @@ class KorusUtils:
             status=status,
             mimetype="application/json",
         )
-
-
-def process_client_data_json(json: list[dict[str, Any]], viz_type: str, form_data: dict[str, Any]) -> dict[str, Any]:
-    """
-    Обрабатывает список пришедших с клиента данных в зависимости от viz_type
-    Возвращает словарь вида
-    {
-        "main_data" : [ {}, {}, {}] # основной набор данных
-        "viz_type" : [{}, {}, {}] # набор данных для логики при выгрузке
-    }
-    """
-
-    return_dict = {
-        "main_data" : []
-    }
-
-    if viz_type == ExcelExportVizTypes.MIXED_TIMESERIES:
-        from itertools import chain
-        # извлекаем data и объединяем в один список из словарей
-        data =  list(chain.from_iterable( [ d.get("data", []) for d in json ] ))
-
-        # Найдем общие ключи во всех словарях внутри списка:
-        common_keys = set.intersection(*(set(d.keys()) for d in data))
-        group_keys = tuple(common_keys)
-
-        result = {}
-        for d in data:
-            # Создаём ключ для конкретного словаря
-            group_key = tuple(d[k] for k in group_keys)
-            # производим мердж по ключу
-            if group_key not in result:
-                result[group_key] = {}
-            result[group_key].update(d)
-            
-        return_dict["main_data"] = list(result.values())
-        return return_dict
-    
-    elif viz_type == ExcelExportVizTypes.CUSTOM_PIVOT_TABLE:
-        return_dict["main_data"] = json[0].get("data", [])
-
-        if form_data.get("useTwoQueries", False):
-            return_dict[viz_type] = json[1].get("data", [])
-            return return_dict
-        else:
-            return return_dict
-
-    else:
-        return_dict["main_data"] = json[0].get("data", [])
-        return return_dict

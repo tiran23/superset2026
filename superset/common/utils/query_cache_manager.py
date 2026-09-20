@@ -67,6 +67,7 @@ class QueryCacheManager:
         sql_rowcount: int | None = None,
         facts_mapping: list[dict] | None = None,
         selected_period: dict[str, Any] | None = None,
+        estimated_facts: list[str] | None = None,
     ) -> None:
         self.df = df
         self.query = query
@@ -85,6 +86,7 @@ class QueryCacheManager:
         self.sql_rowcount = sql_rowcount
         self.facts_mapping = facts_mapping or []
         self.selected_period = selected_period or {}
+        self.estimated_facts = estimated_facts or []
 
     # pylint: disable=too-many-arguments
     def set_query_result(
@@ -98,6 +100,7 @@ class QueryCacheManager:
         region: CacheRegion = CacheRegion.DEFAULT,
         facts_mapping: list[dict] | None = None,
         selected_period: dict[str, Any] | None = None,
+        estimated_facts: list[str] | None = None,
     ) -> None:
         """
         Set dataframe of query-result to specific cache region
@@ -114,6 +117,7 @@ class QueryCacheManager:
             self.annotation_data = {} if annotation_data is None else annotation_data
             self.facts_mapping = facts_mapping or []
             self.selected_period = selected_period or {}
+            self.estimated_facts = estimated_facts or []
 
             if self.status != QueryStatus.FAILED:
                 stats_logger.incr("loaded_from_source")
@@ -131,6 +135,7 @@ class QueryCacheManager:
                 "sql_rowcount": self.sql_rowcount,
                 "facts_mapping": self.facts_mapping,
                 "selected_period": self.selected_period,
+                "estimated_facts": self.estimated_facts,
             }
             if self.is_loaded and key and self.status != QueryStatus.FAILED:
                 self.set(
@@ -188,6 +193,7 @@ class QueryCacheManager:
                 query_cache.cache_value = cache_value
                 query_cache.facts_mapping = cache_value.get("facts_mapping", []) 
                 query_cache.selected_period = cache_value.get("selected_period", {})
+                query_cache.estimated_facts = cache_value.get("estimated_facts", [])
                 stats_logger.incr("loaded_from_cache")
             except KeyError as ex:
                 logger.exception(ex)

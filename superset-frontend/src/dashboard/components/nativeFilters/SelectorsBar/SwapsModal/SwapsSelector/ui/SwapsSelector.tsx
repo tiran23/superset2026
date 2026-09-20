@@ -2,22 +2,59 @@ import { styled, t } from '@superset-ui/core';
 import React, { memo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Select } from 'src/components';
+import Icons from 'src/components/Icons';
 import {
   selectTempChartSwap,
   selectTempGroupSwap,
   setChangesFlag,
 } from 'src/dashboard/features/facts/factsSlice';
+import {
+  getSwapOptionValues,
+  isSwapSelectable,
+} from 'src/dashboard/features/facts/swapUtils';
+import { FactColumn, FactGroup } from 'src/dashboard/features/facts/types';
 import { RootState } from 'src/dashboard/types';
+import { SwapCustomizeLink } from '../../SwapCustomizeModal';
+import { SelectWithCustomDropdown } from '../../../../components/SelectWithCustomDropdown';
 
 interface SwapsSelectorProps {
   className?: string;
 }
 
 const SelectorTip = styled.div`
+  display: flex;
+  gap: 5px;
+  align-items: center;
   color: ${({ theme }) => theme.colors.grayscale.light1};
   font-weight: 500;
   margin-bottom: 3px;
   margin-top: 3px;
+`;
+
+const SelectorQuantityTipText = styled.div`
+  color: ${({ theme }) => theme.colors.grayscale.light1};
+  font-weight: 500;
+  margin-bottom: 3px;
+`;
+
+// Подсказка о лимите выбора, как у остальных селекторов
+const SelectorQuantityTip = ({ quantity }: { quantity: number }) => {
+  if (quantity > 1) {
+    return (
+      <SelectorQuantityTipText>{`${t('Choose up to')} ${quantity} ${t(
+        'variants',
+      )}`}</SelectorQuantityTipText>
+    );
+  }
+  return null;
+};
+
+const StyledSelectorIcon = styled(Icons.Selector)`
+  color: ${({ theme }) => theme.colors.grayscale.base};
+  cursor: pointer;
+  svg {
+    fill: none;
+  }
 `;
 const StyledTitleBoldSpan = styled.div`
   font-size: ${({ theme }) => theme.typography.sizes.m}px;
@@ -106,7 +143,7 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
                       selectTempChartSwap({
                         parentColId: groupSwap.parentColId,
                         sliceId: groupSwap.swapSliceId,
-                        selectedSwapId: groupSwap.swapValueId,
+                        selectedSwapIds: [groupSwap.swapValueId],
                       }),
                     );
                   });
@@ -132,52 +169,67 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
             )}
             <div>
               {swap.swaps
-                .filter(
-                  s =>
-                    !(
-                      s.defaultValue.disable &&
-                      s.swapValues.every(v => v.disable)
-                    ),
-                )
+                .filter(isSwapSelectable)
                 // .filter(s => s.swapValues.length)
-                .map(swapElem => (
-                  <div>
-                    <SelectorTip>{swapElem.name}</SelectorTip>
-                    <Select
-                      value={swapElem.selectedSwapId}
-                      onChange={(v: string) => {
-                        dispatch(setChangesFlag(true));
-                        dispatch(
-                          selectTempChartSwap({
-                            parentColId: swapElem.parentCol.id,
-                            sliceId: swap.sliceId,
-                            selectedSwapId: v,
-                          }),
-                        );
-                      }}
-                      options={[
-                        swapElem.defaultValue.disable
-                          ? null
-                          : {
-                              label: swapElem.group
-                                ? swapElem.defaultValue.groupName
-                                : getExternalCodeLabel(
-                                    swapElem.defaultValue.columnName,
-                                  ),
-                              value: swapElem.defaultValue.id,
-                            },
-                        ...swapElem.swapValues
-                          .filter(s => !s.disable)
-                          .map(s => ({
-                            label: swapElem.group
-                              ? s.groupName
-                              : getExternalCodeLabel(s.columnName),
-                            value: s.id,
-                          })),
-                      ].filter(Boolean)}
-                    />
-                  </div>
-                ))}
+                .map(swapElem => {
+                  // Сколько фактов можно выбрать в плейсхолдере на дашборде
+                  const maxSelection = swapElem.canCustomize
+                    ? (swapElem.dashboardCount ?? 1)
+                    : 1;
+                  const isMultiple = maxSelection > 1;
+                  const selectedIds = swapElem.selectedSwapIds ?? [];
+                  const isOverLimit =
+                    isMultiple && selectedIds.length >= maxSelection;
+
+                  // У кастомизируемого плейсхолдера в селекторе доступен только
+                  // факт по умолчанию и факты, добавленные в модалке кастомизации
+                  const options = getSwapOptionValues(swapElem).map(value => ({
+                    label: swapElem.group
+                      ? (value as FactGroup).groupName
+                      : getExternalCodeLabel((value as FactColumn).columnName),
+                    value: value.id,
+                    disabled: isOverLimit && !selectedIds.includes(value.id),
+                  }));
+
+                  return (
+                    <div>
+                      <SelectorTip>
+                        {swapElem.canCustomize ? (
+                          <SwapCustomizeLink
+                            swap={swapElem}
+                            sliceId={swap.sliceId}
+                          >
+                            <StyledSelectorIcon iconSize="l" />
+                            <span style={{ margin: 0 }}>{swapElem.name}</span>
+                          </SwapCustomizeLink>
+                        ) : (
+                          swapElem.name
+                        )}
+                      </SelectorTip>
+                      <SelectorQuantityTip quantity={maxSelection} />
+                      <SelectWithCustomDropdown
+                        mode={isMultiple ? 'multiple' : undefined}
+                        value={isMultiple ? selectedIds : selectedIds[0]}
+                        onChange={(v: string | string[]) => {
+                          const ids = (Array.isArray(v) ? v : [v])
+                            .filter(Boolean)
+                            .slice(0, maxSelection);
+                          dispatch(setChangesFlag(true));
+                          dispatch(
+                            selectTempChartSwap({
+                              parentColId: swapElem.parentCol.id,
+                              sliceId: swap.sliceId,
+                              selectedSwapIds: ids,
+                            }),
+                          );
+                        }}
+                        options={options}
+                        allowSelectAll={isMultiple}
+                        selectLimit={maxSelection}
+                      />
+                    </div>
+                  );
+                })}
             </div>
           </StyledBlock>
         ))}

@@ -4,22 +4,19 @@ import rison from 'rison';
 import { getFromStorage } from './utils/utils';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 
-export type OrderStyle = {
-  fontFamily?: string;
-  fontSize?: number;
-  textColor?: string;
-  logoBase64?: string;
-};
-
 export type OptionType = {
   id: number;
   label: string;
   value: number;
   isOnHold?: boolean;
-  colorPalette?: string[];
-} & OrderStyle;
-
-type ILookupItem = { id: number; name: string; on_hold?: boolean };
+  isFavorite?: boolean;
+};
+type ILookupItem = {
+  id: number;
+  name: string;
+  on_hold?: boolean;
+  is_favorite?: boolean;
+};
 export type SliceKey = 'orders' | 'companies';
 
 type CommonEntityState = {
@@ -27,6 +24,7 @@ type CommonEntityState = {
   selectedValue: OptionType | null;
   loaded: boolean;
   allOptions: OptionType[];
+  favoritesOnly: boolean;
 };
 
 export type OrdersStateType = Record<SliceKey, CommonEntityState>;
@@ -37,44 +35,24 @@ const initialState: OrdersStateType = {
     allOptions: [],
     selectedValue: null,
     loaded: false,
+    favoritesOnly: false,
   },
   companies: {
     filteredOptions: [],
     allOptions: [],
     selectedValue: null,
     loaded: false,
+    favoritesOnly: false,
   },
 };
 
-const readOrderStorage = (id: number): { colorPalette?: string[]; style: OrderStyle } => {
-  let colorPalette: string[] | undefined;
-  let style: OrderStyle = {};
-  try {
-    const raw = localStorage.getItem(`order_palette_${id}`);
-    if (raw) colorPalette = JSON.parse(raw) as string[];
-  } catch {
-    // corrupt localStorage entry — ignore
-  }
-  try {
-    const raw = localStorage.getItem(`order_style_${id}`);
-    if (raw) style = JSON.parse(raw) as OrderStyle;
-  } catch {
-    // corrupt localStorage entry — ignore
-  }
-  return { colorPalette, style };
-};
-
-const mapToOptionType = (option: ILookupItem): OptionType => {
-  const { colorPalette, style } = readOrderStorage(option.id);
-  return {
-    id: option.id,
-    label: option.name,
-    value: option.id,
-    isOnHold: option.on_hold,
-    colorPalette,
-    ...style,
-  };
-};
+const mapToOptionType = (option: ILookupItem): OptionType => ({
+  id: option.id,
+  label: option.name,
+  value: option.id,
+  isOnHold: option.on_hold,
+  isFavorite: option.is_favorite,
+});
 
 export const getUserCompanies = createAsyncThunk<{
   options: OptionType[];
@@ -85,10 +63,15 @@ export const getUserCompanies = createAsyncThunk<{
       endpoint: `/api/v1/me/companies/`,
     });
     const options = res.json.result.companies.map(mapToOptionType);
-    const selected = getFromStorage<OptionType>(
+    const stored = getFromStorage<OptionType | null>(
       ORDERS_STORAGE_KEYS.companies,
-      options[0] ?? null,
+      null,
     );
+    // сверяем сохранённый выбор со списком: защита от битого/устаревшего значения
+    const selected =
+      options.find((option: OptionType) => option.id === stored?.id) ??
+      options[0] ??
+      null;
     return { options, selected };
   } catch {
     return { options: [], selected: null };
@@ -160,6 +143,31 @@ export const getFilteredOrders = createAsyncThunk<
   },
 );
 
+export const toggleFavorite = createAsyncThunk<
+  void,
+  { key: SliceKey; id: number; isFavorite: boolean }
+>('orders/toggleFavorite', async ({ key, id, isFavorite }) => {
+  await SupersetClient.request({
+    method: isFavorite ? 'POST' : 'DELETE',
+    endpoint: `/api/v1/me/${key}/${id}/favorite/`,
+  });
+});
+
+const setFavoriteInLists = (
+  state: OrdersStateType,
+  key: SliceKey,
+  id: number,
+  isFavorite: boolean,
+) => {
+  [state[key].allOptions, state[key].filteredOptions].forEach(list =>
+    list.forEach(option => {
+      if (option.id === id) {
+        option.isFavorite = isFavorite;
+      }
+    }),
+  );
+};
+
 export const ordersSlice = createSlice({
   name: 'ordersSlice',
   initialState,
@@ -178,35 +186,12 @@ export const ordersSlice = createSlice({
       const { key } = action.payload;
       state[key].filteredOptions = state[key].allOptions;
     },
-    setOrderColorPalette: (
+    setFavoritesOnly: <K extends SliceKey>(
       state: OrdersStateType,
-      action: PayloadAction<{ orderId: number; palette: string[] }>,
+      action: PayloadAction<{ key: K; value: boolean }>,
     ) => {
-      const { orderId, palette } = action.payload;
-      const applyPalette = (opt: OptionType | null) =>
-        opt?.id === orderId ? { ...opt, colorPalette: palette } : opt;
-      state.orders.selectedValue = applyPalette(state.orders.selectedValue);
-      state.orders.allOptions = state.orders.allOptions.map(o =>
-        o.id === orderId ? { ...o, colorPalette: palette } : o,
-      );
-      state.orders.filteredOptions = state.orders.filteredOptions.map(o =>
-        o.id === orderId ? { ...o, colorPalette: palette } : o,
-      );
-    },
-    setOrderStyle: (
-      state: OrdersStateType,
-      action: PayloadAction<{ orderId: number } & OrderStyle>,
-    ) => {
-      const { orderId, ...style } = action.payload;
-      const patch = (opt: OptionType | null) =>
-        opt?.id === orderId ? { ...opt, ...style } : opt;
-      state.orders.selectedValue = patch(state.orders.selectedValue);
-      state.orders.allOptions = state.orders.allOptions.map(o =>
-        o.id === orderId ? { ...o, ...style } : o,
-      );
-      state.orders.filteredOptions = state.orders.filteredOptions.map(o =>
-        o.id === orderId ? { ...o, ...style } : o,
-      );
+      const { key, value } = action.payload;
+      state[key].favoritesOnly = value;
     },
   },
   extraReducers: builder => {
@@ -222,6 +207,14 @@ export const ordersSlice = createSlice({
     });
 
     builder.addCase(getUserOrders.fulfilled, (state, action) => {
+      // сбрасываем фильтр избранного, если среди ордеров компании нет избранных
+      if (
+        state.orders.favoritesOnly &&
+        !action.payload.options.some(option => option.isFavorite)
+      ) {
+        state.orders.favoritesOnly = false;
+      }
+
       if (!action.payload.selected) {
         state.orders.filteredOptions = state.orders.selectedValue
           ? [state.orders.selectedValue]
@@ -248,10 +241,21 @@ export const ordersSlice = createSlice({
     builder.addCase(getUserOrders.rejected, state => {
       state.orders.loaded = true;
     });
+
+    // оптимистичное обновление звёздочки: красим сразу, откатываем при ошибке
+    builder.addCase(toggleFavorite.pending, (state, action) => {
+      const { key, id, isFavorite } = action.meta.arg;
+      setFavoriteInLists(state, key, id, isFavorite);
+    });
+    builder.addCase(toggleFavorite.rejected, (state, action) => {
+      const { key, id, isFavorite } = action.meta.arg;
+      setFavoriteInLists(state, key, id, !isFavorite);
+    });
   },
 });
 
-export const { updateEntity, resetEntityFilter, setOrderColorPalette, setOrderStyle } = ordersSlice.actions;
+export const { updateEntity, resetEntityFilter, setFavoritesOnly } =
+  ordersSlice.actions;
 
 export const selectEntityAndSetOrder = createAsyncThunk<
   void,

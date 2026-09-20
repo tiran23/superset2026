@@ -25,7 +25,8 @@ class UserCustomSelectorsGetListResponseSchema(Schema):
     id = fields.Integer()
     name = fields.String()
     updated_at = fields.DateTime()
-    values_preview = fields.List(fields.String())
+    contain_dynamic = fields.Boolean()
+    custom_product_ids = fields.List(fields.Integer())
     value_count = fields.String()
     is_mine = fields.Boolean()
     is_shared = fields.Boolean()
@@ -42,6 +43,7 @@ class UserCustomSelectorsGetListResponseWithCanCreateSchema(Schema):
     result = fields.List(fields.Nested(UserCustomSelectorsGetListResponseSchema))
     can_create = fields.Boolean()
     created_count = fields.Integer()
+    available_custom_count = fields.Integer()
     set_limit = fields.Integer()
 
     class Meta:

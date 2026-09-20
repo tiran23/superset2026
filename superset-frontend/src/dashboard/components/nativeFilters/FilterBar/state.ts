@@ -25,7 +25,7 @@ import {
   Filter,
   Filters,
 } from '@superset-ui/core';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChartsState, RootState } from 'src/dashboard/types';
 import { NATIVE_FILTER_PREFIX } from '../FiltersConfigModal/utils';
 
@@ -87,6 +87,52 @@ export const useFilterUpdates = (
       }
     });
   }, [dataMaskApplied, dataMaskSelected, filters, setDataMaskSelected]);
+};
+
+// Loading indicator for apply buttons: stays on from startApplyLoading()
+// until charts have entered and then left the loading state
+export const useApplyLoading = () => {
+  const charts = useSelector<RootState, ChartsState>(state => state.charts);
+  const [isApplyLoading, setIsApplyLoading] = useState(false);
+  const hasSeenLoadingRef = useRef(false);
+
+  const startApplyLoading = useCallback(() => {
+    hasSeenLoadingRef.current = false;
+    setIsApplyLoading(true);
+  }, []);
+  const stopApplyLoading = useCallback(() => setIsApplyLoading(false), []);
+
+  useEffect(() => {
+    if (!isApplyLoading) {
+      return undefined;
+    }
+
+    // Charts in never-opened tabs keep chartStatus 'loading' forever, so
+    // compare loaded charts against the mounted ones, as useInitialization does
+    const numberOfCharts = document.querySelectorAll(
+      '[data-ui-anchor="chart"]',
+    ).length;
+    const numberOfLoadedCharts = Object.values(charts).filter(
+      ({ chartStatus }) => chartStatus !== 'loading',
+    ).length;
+
+    if (numberOfLoadedCharts < numberOfCharts) {
+      hasSeenLoadingRef.current = true;
+      return undefined;
+    }
+    if (hasSeenLoadingRef.current) {
+      setIsApplyLoading(false);
+      return undefined;
+    }
+    if (numberOfCharts === 0) {
+      // No charts on dashboard — nothing will ever start loading
+      const timeout = setTimeout(() => setIsApplyLoading(false), 1000);
+      return () => clearTimeout(timeout);
+    }
+    return undefined;
+  }, [charts, isApplyLoading]);
+
+  return { isApplyLoading, startApplyLoading, stopApplyLoading };
 };
 
 // Load filters after charts loaded

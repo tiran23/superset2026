@@ -4,6 +4,7 @@ import {PickerLocale} from 'antd/lib/date-picker/generatePicker';
 import {t} from '@superset-ui/core';
 import {Theme} from '@emotion/react';
 import moment from 'moment';
+import { getNearestAvailableYear, getYearBounds } from './yearUtils';
 
 interface Props {
   title: string;
@@ -14,6 +15,7 @@ interface Props {
   theme: Theme;
   locale: PickerLocale;
   currentYear?: number;
+  availableYears: Set<number>;
 }
 
 function MonthDateInput({
@@ -25,7 +27,57 @@ function MonthDateInput({
   theme,
   locale,
   currentYear = moment().isoWeekYear(),
+  availableYears,
 }: Props) {
+  const [viewDate, setViewDate] = useState<Moment>(moment().year(currentYear));
+  const [panelMode, setPanelMode] = useState<'month' | 'year' | 'decade'>(
+    'month',
+  );
+
+  useEffect(() => {
+    setViewDate(prev =>
+      prev.year() === currentYear ? prev : moment().year(currentYear),
+    );
+  }, [currentYear]);
+
+  const { minYear, maxYear } = getYearBounds(availableYears, viewDate.year());
+
+  const handlePickerValueChange = (next: Moment) => {
+    const targetYear = next.year();
+    if (availableYears.has(targetYear)) {
+      setViewDate(next);
+      return;
+    }
+    const direction = targetYear > viewDate.year() ? 1 : -1;
+    const snapped = getNearestAvailableYear(
+      availableYears,
+      viewDate.year(),
+      direction,
+    );
+    if (snapped !== null) {
+      setViewDate(next.clone().year(snapped));
+    }
+  };
+
+  const year = viewDate.year();
+  let windowStart = year;
+  let windowEnd = year;
+  if (panelMode === 'year') {
+    windowStart = Math.floor(year / 10) * 10;
+    windowEnd = windowStart + 9;
+  } else if (panelMode === 'decade') {
+    windowStart = Math.floor(year / 100) * 100;
+    windowEnd = windowStart + 99;
+  }
+
+  const panelClassName = [
+    'period-month-panel',
+    minYear < windowStart ? '' : 'hide-super-prev',
+    maxYear > windowEnd ? '' : 'hide-super-next',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <label
@@ -46,7 +98,17 @@ function MonthDateInput({
         onChange={value => onChange(value)}
         format="MMMM YYYY"
         disabledDate={disableDate}
-        defaultPickerValue={moment(`${currentYear}`)}
+        onPanelChange={(_, mode) =>
+          setPanelMode(mode as 'month' | 'year' | 'decade')
+        }
+        panelRender={node => (
+          <div className={panelClassName}>
+            {React.cloneElement(node as React.ReactElement, {
+              pickerValue: viewDate,
+              onPickerValueChange: handlePickerValueChange,
+            })}
+          </div>
+        )}
       />
     </div>
   );

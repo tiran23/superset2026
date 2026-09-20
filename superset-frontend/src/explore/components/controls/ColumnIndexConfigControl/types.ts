@@ -23,6 +23,7 @@ import { ConditionalFormattingConfig } from '../ConditionalFormattingControl/typ
 
 export type ColumnIndexConfig = {
   columnIndex: number;
+  defaultSort?: 'asc' | 'desc';
   horizontalAlign?: 'left' | 'right' | 'center';
   fontWeight?: 'normal' | 'bold';
   cellValueD3Format?: string;
@@ -48,6 +49,7 @@ export type ColumnIndexConfigControlProps = ControlComponentProps<
   queryResponse?: ChartDataResponseResult;
   label: string;
   description: string;
+  isText?: boolean;
 };
 
 export type CustomConditionalFormarringConfig = ConditionalFormattingConfig & {

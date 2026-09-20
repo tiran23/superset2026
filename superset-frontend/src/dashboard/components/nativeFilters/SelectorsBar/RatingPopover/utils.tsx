@@ -1,10 +1,37 @@
 import { css, t } from '@superset-ui/core';
+import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 import { MarketOption, ObjectRawOption, RawOption } from './types';
 import { AntdSelect } from 'src/components';
 import {
   AvailableMarketsType,
   MarketHierarchyType,
 } from '../../FilterBar/types';
+
+const BASIC_FACT_TYPE = 'Базовый';
+
+const collator = new Intl.Collator('ru', {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+// Порядок из справочника: сначала факты с display_order_rating по возрастанию,
+// затем незаполненные. Внутри одинакового номера и внутри незаполненных — алфавит.
+export const prepareRatingFacts = (facts: ExternalCode[]): ObjectRawOption[] =>
+  facts
+    .filter(fact => fact.fact_type === BASIC_FACT_TYPE && fact.name_rating)
+    .sort((a, b) => {
+      const byName = collator.compare(a.name_rating ?? '', b.name_rating ?? '');
+      const orderA = a.display_order_rating;
+      const orderB = b.display_order_rating;
+      if (orderA == null && orderB == null) return byName;
+      if (orderA == null) return 1;
+      if (orderB == null) return -1;
+      return orderA - orderB || byName;
+    })
+    .map(fact => ({
+      label: fact.name_rating as string,
+      value: fact.ext_code,
+    }));
 
 export const transformToOpts = (arr: Array<RawOption>): ObjectRawOption[] =>
   arr.map(el =>

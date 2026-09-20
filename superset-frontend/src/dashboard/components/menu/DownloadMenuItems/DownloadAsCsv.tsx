@@ -4,6 +4,7 @@ import { useStore } from 'react-redux';
 import { Menu } from 'src/components/Menu';
 import { buildDashboardExcelPayload } from 'src/dashboard/util/excelExport';
 import { LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_CSV } from 'src/logger/LogUtils';
+import { useBusinessEventLogger } from 'src/dashboard/util/businessLogging';
 
 export default function DownloadAsCsv({
   text,
@@ -16,6 +17,7 @@ export default function DownloadAsCsv({
   logEvent?: Function;
 }) {
   const store = useStore();
+  const logBusinessEvent = useBusinessEventLogger();
   const [isLoading, setIsLoading] = useState(false);
 
   const onSave = async (e: React.MouseEvent) => {
@@ -49,6 +51,7 @@ export default function DownloadAsCsv({
       a.click();
       URL.revokeObjectURL(url);
 
+      logBusinessEvent('export', { export_format: 'csv' });
       logEvent?.(LOG_ACTIONS_DASHBOARD_DOWNLOAD_AS_CSV);
     } catch (error) {
       logging.error(error);
