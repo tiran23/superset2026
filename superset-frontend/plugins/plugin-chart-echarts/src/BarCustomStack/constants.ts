@@ -32,6 +32,7 @@ import {
 //   DEFAULT_TITLE_FORM_DATA,
 // } from '../constants';
 import { defaultXAxis } from '../defaults';
+import { MarketGridLayoutOptions } from './types';
 
 // @ts-ignore
 export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
@@ -89,8 +90,20 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   sort_series_type: 'name',
   sort_series_ascending: true,
   stackByDimension: false,
+  compactMarketGroups: false,
+  compactMarketGroupsPct: 2,
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
   'When using other than adaptive formatting, labels may overlap',
 );
+
+// примерно подобранны дефолты для гридов в компакт режиме
+export const DEFAULTS: Required<MarketGridLayoutOptions> = {
+  groupGapPct: 2,
+  outerLeftPct: 3,
+  outerRightPct: 2,
+  topPx: 25,
+  bottomPx: 20,
+  xAxisMargin: 10,
+};

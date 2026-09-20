@@ -70,6 +70,7 @@ const {
   zoomable,
   orientation,
   stackByDimension,
+  compactMarketGroups,
   showXaxis,
   showYaxis,
   sort_series_type,
@@ -487,6 +488,48 @@ const config: ControlPanelConfig = {
                   choices: valueAsStringArr,
                 };
               },
+            },
+          },
+        ],
+        // компакт настройка в виде чекбокса и ВСЕ!
+        [
+          {
+            name: 'compactMarketGroups',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Compact categories within groups'),
+              default: compactMarketGroups,
+              renderTrigger: true,
+              description: t(
+                'Halve the distance between categories in the same group while preserving the distance between groups by fake gap (most easier way) or custom series logic but it doesnt work on full',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) => {
+                const arr = controls.groupby?.value;
+                return (
+                  Array.isArray(arr) &&
+                  [2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value) &&
+                  controls?.orientation?.value === OrientationType.Vertical
+                );
+              },
+            },
+          },
+        ],
+        // числовые значения гэпа в процентах для compactMarketGroups
+        [
+          {
+            name: 'compactMarketGroupsGapPct',
+            config: {
+              type: 'TextControl',
+              label: t('Value of gap in %'),
+              renderTrigger: true,
+              isInt: true,
+              default: DEFAULT_FORM_DATA.compactMarketGroupsGapPct,
+              description: t(
+                'Value of group gap in % for compacting within groups',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.compactMarketGroups?.value),
             },
           },
         ],

@@ -98,6 +98,8 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';
   showExtraControls: boolean;
   percentageThreshold: number;
+  compactMarketGroups: boolean;
+  compactMarketGroupsPct: number;
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;
