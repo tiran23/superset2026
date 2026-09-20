@@ -95,3 +95,75 @@ export const estimateYAxisReservePx = ({
 
   return Math.ceil(maxLabelWidth + axisLabelMargin + axisTickLength);
 };
+
+// измеряем реальную ширину текста в px как это делает containLabel: true в echarts
+// откатываемся на грубую оценку по количеству символов.
+let _measureCanvas: HTMLCanvasElement | undefined;
+
+export const measureTextWidthPx = (
+  text: string,
+  fontSizePx: number,
+): number => {
+  if (typeof document === 'undefined') {
+    return text.length * fontSizePx * 0.6; // фоллбэк примерный
+  }
+
+  _measureCanvas = _measureCanvas ?? document.createElement('canvas');
+  const ctx = _measureCanvas.getContext('2d');
+  if (!ctx) return text.length * fontSizePx * 0.6;
+  ctx.font = `${fontSizePx}px`;
+  return ctx.measureText(text).width;
+};
+
+// сколько занимает одна строка высоты
+// 0 градусов — это просто высота строки (~1.2×fontSize).
+// 90 градусов — это вся длина текста (вертикаль).
+export const estimateRotatedLabelHeightPx = (
+  text: string,
+  fontSizePx: number,
+  rotationDeg: number,
+): number => {
+  const angleRad = (Math.abs(rotationDeg) * Math.PI) / 180;
+  const textWidth = measureTextWidthPx(text, fontSizePx);
+  const textHeight = fontSizePx * 1.2; // стандартный line-height ~1.2
+  return (
+    Math.abs(textWidth * Math.sin(angleRad)) +
+    Math.abs(textHeight * Math.cos(angleRad))
+  );
+};
+
+// bottomPx под две строки compact-оси (1-ый и 2-ой уровни).
+export const estimateCompactBottomPx = (params: {
+  productLabels?: string[];
+  marketLabels?: string[];
+  fontSizePx: number;
+  rotationDeg: number;
+  marketRowOffsetPx?: number;
+  gapPx?: number; // запас между строками или до края
+}): number => {
+  const {
+    productLabels,
+    marketLabels,
+    fontSizePx,
+    rotationDeg,
+    marketRowOffsetPx = 30,
+    gapPx = 12,
+  } = params;
+
+  const productRowHeight = Math.max(
+    0,
+    ...productLabels.map(t =>
+      estimateRotatedLabelHeightPx(String(t ?? ''), fontSizePx, rotationDeg),
+    ),
+  );
+  const marketRowHeight = Math.max(
+    0,
+    ...marketLabels.map(t =>
+      estimateRotatedLabelHeightPx(String(t ?? ''), fontSizePx, 0),
+    ),
+  );
+
+  return (
+    Math.max(productRowHeight, marketRowOffsetPx + marketRowHeight) + gapPx
+  );
+};

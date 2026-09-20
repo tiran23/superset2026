@@ -6,7 +6,7 @@ import {
   MarketGridLayoutResult,
   SeriesLike,
 } from './types';
-import { safeNumber } from './utils';
+import { estimateCompactBottomPx, safeNumber } from './utils';
 
 // считает раскладку grid'ов
 // для каждого market (как и раньше — это cross join mkt x prod),
@@ -50,10 +50,20 @@ export function buildMarketGridLayout(
     ? safeNumber(opts.chartPadding!.top, DEFAULTS.topPx, 0)
     : safeNumber(merged.topPx, DEFAULTS.topPx, 0);
 
-  const SECOND_LABEL_ROW_PX = 30 + 18;
+  // считаем по тени лейбла (грязно) при повороте более чем на 0 градусов иначе фоллбэк offset 30 + 18
+  const compactBottomExtra =
+    merged.xAxisLabelFontSize > 0
+      ? estimateCompactBottomPx({
+          productLabels: opts.productLabels,
+          marketLabels: opts.marketLabels,
+          fontSizePx: safeNumber(opts.xAxisLabelFontSize, 12, 8, 32),
+          rotationDeg: safeNumber(opts.xAxisLabelRotation, 0, -90, 90),
+        })
+      : 48;
+
   const bottomPx = hasRealPadding
     ? safeNumber(
-        (opts.chartPadding!.bottom ?? 0) + SECOND_LABEL_ROW_PX,
+        (opts.chartPadding!.bottom ?? 0) + compactBottomExtra,
         DEFAULTS.bottomPx,
         0,
       )
@@ -150,14 +160,14 @@ export const compactMarketAxisBuilder = ({
       data: [market],
       show: showXaxis,
       position: 'bottom',
-      offset: 30,
+      offset: xAxisLabelRotation > 0 ? 0 : 30,
       axisLine: { show: false },
       axisTick: { show: false },
       splitLine: { show: false },
       axisLabel: {
         interval: 0,
         formatter: formatValue,
-        align: 'center',
+        rotate: xAxisLabelRotation,
       },
     },
   ]);

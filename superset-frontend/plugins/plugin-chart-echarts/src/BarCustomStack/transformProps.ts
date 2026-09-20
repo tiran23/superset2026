@@ -211,6 +211,7 @@ export default function transformProps(
     xAxisBounds,
     xAxisForceCategorical,
     xAxisLabelRotation,
+    xAxisLabelFontSize,
     xAxisSort,
     xAxisSortAsc,
     xAxisSortSeries,
@@ -1293,6 +1294,10 @@ export default function transformProps(
           chartPadding: padding,
           chartWidth: width,
           yAxisReservePx,
+          xAxisLabelRotation,
+          xAxisLabelFontSize,
+          productLabels: xAxisLabels.map(l => String(formattedValue(l) ?? l)),
+          marketLabels: newSeriesDim.map(m => String(formattedValue(m) ?? m)),
         });
 
         // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс

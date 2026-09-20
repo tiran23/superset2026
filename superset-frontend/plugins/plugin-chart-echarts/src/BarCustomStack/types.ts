@@ -26,6 +26,15 @@ export interface MarketGridLayoutOptions {
 
   // calc value (самостоятельно виртуальный резерв)
   yAxisReservePx?: number;
+
+  // градус поворота оси X
+  xAxisLabelRotation?: number;
+
+  // font size of x axis label
+  xAxisLabelFontSize?: number;
+
+  productLabels?: string[];
+  marketLabels?: string[];
 }
 
 export interface MarketGridEntry {
