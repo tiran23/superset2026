@@ -10,6 +10,25 @@ const BI_FACT_CODE_PATTERN = /^[A-Za-z_][A-Za-z0-9_%]*$/;
 const BI_FACT_AGGREGATE_PATTERN =
   /^(SUM|AVG|MIN|COUNT|MAX|COUNT_DISTINCT|LM)\s*\(\s*([A-Za-z_][A-Za-z0-9_%]*)\s*\)$/i;
 
+// TODO: надо понять как не зная точно все суффиксы и рекурсивно обходить,
+// скорее всего их много
+const KNOWN_SUFFIXES = [
+  '_CUR',
+  '_TP',
+  '_ACV',
+  '_TM',
+  '_COMP',
+  '_CHG',
+  '_DIFF',
+  '_M',
+  '_EFF',
+  '_ABS',
+  '_AV',
+  '_U',
+  '_ITEM',
+  '_MIN',
+];
+
 //  функции для будущего резолва вложенных фактов
 const BI_FACT_WRAPPER_FUNCTIONS = new Set([
   'SUM',
@@ -21,19 +40,50 @@ const BI_FACT_WRAPPER_FUNCTIONS = new Set([
   'LM',
 ]);
 
+// V_CUR_TP_TM -> V_CUR_TP -> V_CUR -> V
+// V_CHG_ABS_TM -> V_CHG_ABS -> V_CHG -> V
+const resolveKnownCode = (
+  rawToken: string,
+  knownCodes: Set<string>,
+): string | null => {
+  let current = rawToken;
+
+  for (let i = 0; i < 10; i += 1) {
+    if (knownCodes.has(current)) {
+      return current;
+    }
+
+    const upper = current.toUpperCase();
+    const matchedSuffix = KNOWN_SUFFIXES.find(suffix => upper.endsWith(suffix));
+
+    if (!matchedSuffix) {
+      return null;
+    }
+
+    current = current.slice(0, -matchedSuffix.length);
+  }
+
+  return null;
+};
+
 // нормализуем все факты по пути
 // убираем с них все возможные агрегатные функции или подобное
-const normalizeDashboardBiFactCode = (biFactCode: string): string[] => {
+// пытаемся зарезолвить итоговый токен к известному эксткоду
+const normalizeDashboardBiFactCode = (
+  biFactCode: string,
+  knownCodes: Set<string>,
+): string[] => {
   const trimmed = biFactCode.trim();
 
   const aggregateMatch = trimmed.match(BI_FACT_AGGREGATE_PATTERN);
 
   if (aggregateMatch) {
-    return [aggregateMatch[2]];
+    const inner = aggregateMatch[2];
+    return [resolveKnownCode(inner, knownCodes) ?? inner];
   }
 
   if (BI_FACT_CODE_PATTERN.test(trimmed)) {
-    return [trimmed];
+    return [resolveKnownCode(trimmed, knownCodes) ?? trimmed];
   }
 
   return [];
@@ -79,22 +129,31 @@ const normalizeCalcRuleToken = (
 };
 
 // строим граф зависимости 1 раз
+// TODO: по mock.ts видно, что calc_rule_ecode не имеет суффиксов cur, tp, tm, comp
+// там просто "V [100% Рынок]" и плюс еще какое-то описание на русском
+// реально теперь возможно суффиксы есть в поле calc_rule_sql
+// поэтому попробую парсить оба поля и объединю найденные зависимости
 const buildBiFactDependencyGraph = (externalCodes: ExternalCode[]) => {
   const knownCodes = new Set(externalCodes.map(item => item.ext_code));
   const graph = new Map<string, Set<string>>();
 
   externalCodes.forEach(item => {
-    const formula = item.calc_rule_ecode || '';
+    const formulas = [
+      item.calc_rule_ecode || '',
+      item.calc_rule_sql_parsed || '',
+    ];
 
     const deps = new Set<string>();
 
-    const tokenizedFormulaIdentifiers = tokenizeFormulaIdentifiers(formula);
-    tokenizedFormulaIdentifiers.forEach(token => {
-      const normalized = normalizeCalcRuleToken(token, knownCodes);
+    formulas.forEach(formula => {
+      const tokenizedFormulaIdentifiers = tokenizeFormulaIdentifiers(formula);
+      tokenizedFormulaIdentifiers.forEach(token => {
+        const normalized = resolveKnownCode(token, knownCodes);
 
-      if (normalized && normalized !== item.ext_code) {
-        deps.add(normalized);
-      }
+        if (normalized && normalized !== item.ext_code) {
+          deps.add(normalized);
+        }
+      });
     });
 
     graph.set(item.ext_code, deps);
@@ -116,17 +175,34 @@ export const resolveAllBiFacts = (
   // заранее построим граф, чтобы не бегать для каждого правила по всем externalCodes
   const graph = buildBiFactDependencyGraph(externalCodes);
 
+  // для заказчика: понять что не удалось зарезолвить
+  // todo: заказчик должен скинуть скрин варнов в консоли для дальнейшей аналитики
+  const unresolvedCodes = new Set<string>();
+
   // заполняем очередь
   dashboardBiFactCodes.forEach(rawCode => {
-    const normalizedDashboardBiFactCode = normalizeDashboardBiFactCode(rawCode);
+    const normalizedDashboardBiFactCode = normalizeDashboardBiFactCode(
+      rawCode,
+      knownCodes,
+    );
+
     normalizedDashboardBiFactCode.forEach(normalizedCode => {
       resultCodes.add(normalizedCode);
 
       if (knownCodes.has(normalizedCode)) {
         queue.push(normalizedCode);
+      } else {
+        unresolvedCodes.add(rawCode);
       }
     });
   });
+
+  if (unresolvedCodes.size > 0) {
+    console.warn(
+      'resolveAllBiFacts module не удалось зарезолвить bi_fact коды:',
+      Array.from(unresolvedCodes),
+    );
+  }
 
   let index = 0;
 
