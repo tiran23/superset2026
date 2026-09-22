@@ -29,6 +29,12 @@ const KNOWN_SUFFIXES = [
   '_MIN',
 ];
 
+// черный список суффиксов которые будут исключены из конечного списка фактов
+const BLACKLIST_SUFFIXES = new Set(['V', 'E', 'U', 'E2', 'E3', 'E4', 'E5']);
+
+// исключения из черного списка, которые будут дальше идти по алгоритму
+const BLACKLIST_EXCEPTIONS = new Set(['V_CUR', 'E_CUR']);
+
 //  функции для будущего резолва вложенных фактов
 const BI_FACT_WRAPPER_FUNCTIONS = new Set([
   'SUM',
@@ -162,6 +168,14 @@ const buildBiFactDependencyGraph = (externalCodes: ExternalCode[]) => {
   return graph;
 };
 
+const isBlackListedBiFactCode = (code: string): boolean => {
+  if (BLACKLIST_EXCEPTIONS.has(code)) return false;
+  if (BLACKLIST_SUFFIXES.has(code)) return true;
+  return Array.from(BLACKLIST_SUFFIXES).some(base =>
+    code.startsWith(`${base}_`),
+  );
+};
+
 // резолвим все биай факты
 // собираем детские факты от родительских calc_rule правил
 export const resolveAllBiFacts = (
@@ -225,5 +239,7 @@ export const resolveAllBiFacts = (
     });
   }
 
-  return resultCodes;
+  return new Set(
+    Array.from(resultCodes).filter(code => !isBlackListedBiFactCode(code)),
+  );
 };
