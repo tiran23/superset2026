@@ -13,27 +13,33 @@ const BI_FACT_AGGREGATE_PATTERN =
 // TODO: надо понять как не зная точно все суффиксы и рекурсивно обходить,
 // скорее всего их много
 const KNOWN_SUFFIXES = [
-  '_CUR',
   '_TP',
-  '_ACV',
   '_TM',
   '_COMP',
-  '_CHG',
-  '_DIFF',
-  '_M',
-  '_EFF',
-  '_ABS',
-  '_AV',
-  '_U',
-  '_ITEM',
-  '_MIN',
+  '_TP_TM',
+  '_TM_TP',
+  '_TTM',
+  '_TP_COMP',
+  '_TM_COMP',
+  '_COMP_TP',
+  '_COMP_TM',
+  'V_CHG',
 ];
 
 // черный список суффиксов которые будут исключены из конечного списка фактов
-const BLACKLIST_SUFFIXES = new Set(['V', 'E', 'U', 'E2', 'E3', 'E4', 'E5']);
+const BLACKLIST_SUFFIXES = new Set([
+  'V',
+  'E',
+  'U',
+  'E2',
+  'E3',
+  'E4',
+  'E5',
+  'PU',
+]);
 
 // исключения из черного списка, которые будут дальше идти по алгоритму
-const BLACKLIST_EXCEPTIONS = new Set(['V_CUR', 'E_CUR']);
+const BLACKLIST_EXCEPTIONS = new Set(['V_CUR', 'E_CUR', 'U_CUR', 'E2_CUR']);
 
 //  функции для будущего резолва вложенных фактов
 const BI_FACT_WRAPPER_FUNCTIONS = new Set([
@@ -168,12 +174,30 @@ const buildBiFactDependencyGraph = (externalCodes: ExternalCode[]) => {
   return graph;
 };
 
+// fix: теперь код факта приравнивается к блэклисту через распознание
+// KNOWN_SUFFIXES, а не через произвольное совпадение первых символов
+// DO: переиспользована логика с resolveKnownCode
 const isBlackListedBiFactCode = (code: string): boolean => {
   if (BLACKLIST_EXCEPTIONS.has(code)) return false;
   if (BLACKLIST_SUFFIXES.has(code)) return true;
-  return Array.from(BLACKLIST_SUFFIXES).some(base =>
-    code.startsWith(`${base}_`),
-  );
+
+  let currentCode = code;
+
+  for (let i = 0; i < 10; i += 1) {
+    const upperCode = currentCode.toUpperCase();
+    const matchedSuffix = KNOWN_SUFFIXES.find(suffix =>
+      upperCode.endsWith(suffix),
+    );
+
+    if (!matchedSuffix) return false;
+
+    currentCode = currentCode.slice(0, -matchedSuffix.length);
+
+    if (BLACKLIST_EXCEPTIONS.has(currentCode)) return false;
+    if (BLACKLIST_SUFFIXES.has(currentCode)) return true;
+  }
+
+  return false;
 };
 
 // резолвим все биай факты
