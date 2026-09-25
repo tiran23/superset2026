@@ -51,10 +51,15 @@ function applySwapHandler(
 ): Record<string, any> {
   const nextFormData: Record<string, any> = { ...formData };
 
+  // В плейсхолдере может быть выбрано несколько фактов (dashboardCount > 1)
   const selectedValues = swaps
-    .map(s =>
-      [s.defaultValue, ...s.swapValues].find(v => v.id === s.selectedSwapId),
-    )
+    .flatMap(s => {
+      const availableValues = [s.defaultValue, ...s.swapValues];
+
+      return (s.selectedSwapIds ?? []).map(id =>
+        availableValues.find(v => v.id === id),
+      );
+    })
     .filter(Boolean) as Array<FactColumn | FactGroup>;
 
   // Сводим выбранные значения к списку FactColumn.
@@ -159,7 +164,7 @@ export const factsApplier = (formData: any, facts: FactsState) => {
 
   touchedFormDataKeys.forEach(formDataKey => {
     const selectedSwaps = foundChartSwap.swaps.filter(
-      s => s.formDataName === formDataKey && s.selectedSwapId,
+      s => s.formDataName === formDataKey && s.selectedSwapIds?.length,
     );
     if (!selectedSwaps.length) return;
 
