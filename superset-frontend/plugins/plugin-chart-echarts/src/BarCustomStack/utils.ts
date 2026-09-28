@@ -32,22 +32,50 @@ export const getNiceMax = ({ rawMax, targetSplits = 5 }: IGetNiceMaxProps) => {
   return { max, interval, splits };
 };
 
-// безопасное приведение к числу из контроллера
-export const safeNumber = (
-  value: unknown,
-  fallback: number,
-  min = -Infinity,
-  max = +Infinity,
-): number => {
-  const num = Number(value);
-  if (
-    value === undefined ||
-    value === null ||
-    value === '' ||
-    !Number.isFinite(num)
-  )
-    return fallback;
-  return Math.min(max, Math.max(min, num));
+// showPercent-трансформация
+export const applyPercentTransform = <T extends { data: any[][] }>(
+  seriesList: T[],
+  totals: number[],
+): T[] =>
+  seriesList.map(series => ({
+    ...series,
+    data: series.data.map((record: any[], index: number) => [
+      record[0],
+      totals[index] !== 0 ? (record[1] / totals[index]) * 100 : 0,
+    ]),
+  }));
+
+export const computeStackAggregates = (seriesList: { data: any[][] }[]) => {
+  const length = seriesList[0]?.data?.length || 0;
+  const positive: number[] = [];
+  const negative: number[] = [];
+  const totals: number[] = [];
+  const absTotals: number[] = [];
+  const topSeriesIndex: number[] = [];
+
+  for (let dataIndex = 0; dataIndex < length; dataIndex += 1) {
+    let pos = 0;
+    let neg = 0;
+    let total = 0;
+    let absTotal = 0;
+    let top = 0;
+    seriesList.forEach((series, seriesIndex) => {
+      const value = series.data?.[dataIndex]?.[1];
+      if (typeof value !== 'number') return;
+      if (value >= 0) pos += value;
+      else neg += value;
+      total += value;
+      absTotal += Math.abs(value);
+      top = seriesIndex;
+    });
+    positive[dataIndex] = pos;
+    negative[dataIndex] = neg;
+    totals[dataIndex] = total;
+    absTotals[dataIndex] = absTotal;
+    topSeriesIndex[dataIndex] = top;
+  }
+
+  return { positive, negative, totals, absTotals, topSeriesIndex };
 };
 
 // приблизительное измерение (virtual containLabel: true)
@@ -111,7 +139,7 @@ export const measureTextWidthPx = (
   _measureCanvas = _measureCanvas ?? document.createElement('canvas');
   const ctx = _measureCanvas.getContext('2d');
   if (!ctx) return text.length * fontSizePx * 0.6;
-  ctx.font = `${fontSizePx}px`;
+  ctx.font = `${fontSizePx}px sans-serif`;
   return ctx.measureText(text).width;
 };
 

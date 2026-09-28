@@ -32,7 +32,6 @@ import {
 //   DEFAULT_TITLE_FORM_DATA,
 // } from '../constants';
 import { defaultXAxis } from '../defaults';
-import { MarketGridLayoutOptions } from './types';
 
 // @ts-ignore
 export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
@@ -99,11 +98,7 @@ export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
 );
 
 // примерно подобранны дефолты для гридов в компакт режиме
-export const DEFAULTS: Required<MarketGridLayoutOptions> = {
-  groupGapPct: 2,
-  outerLeftPct: 3,
-  outerRightPct: 2,
-  topPx: 25,
-  bottomPx: 20,
-  xAxisMargin: 10,
+export const DEFAULTS = {
+  leftPadding: 3,
+  rightPadding: 2,
 };

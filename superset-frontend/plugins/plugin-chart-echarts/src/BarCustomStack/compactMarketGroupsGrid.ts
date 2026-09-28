@@ -6,71 +6,43 @@ import {
   MarketGridLayoutResult,
   SeriesLike,
 } from './types';
-import { estimateCompactBottomPx, safeNumber } from './utils';
+import { estimateCompactBottomPx } from './utils';
 
 // считает раскладку grid'ов
 // для каждого market (как и раньше — это cross join mkt x prod),
 // поэтому все grid'ы получают равную ширину
 export function buildMarketGridLayout(
   markets: string[],
-  opts: MarketGridLayoutOptions = {},
-): MarketGridLayoutResult & { backgroundGrid?: Record<string, any> } {
-  const merged = { ...DEFAULTS, ...opts };
+  opts: MarketGridLayoutOptions,
+): MarketGridLayoutResult {
+  const { groupGapPct, xAxisLabelFontSize, chartPadding, chartWidth } = opts;
 
-  // safeNumber для безопасного отдачи значений
-  const groupGapPct = safeNumber(
-    merged.groupGapPct,
-    DEFAULTS.groupGapPct,
-    0,
-    40,
-  );
+  const hasRealPadding = Boolean(chartPadding) && chartWidth > 0;
 
-  const chartWidth = safeNumber(opts.chartWidth, 0, 0);
-  const hasRealPadding = Boolean(opts.chartPadding) && chartWidth > 0;
+  const leftPadding = hasRealPadding
+    ? ((opts.yAxisReservePx ?? 0) / chartWidth) * 100
+    : DEFAULTS.leftPadding;
 
-  const outerLeftPct = hasRealPadding
-    ? safeNumber(
-        ((opts.yAxisReservePx ?? 0) / chartWidth) * 100,
-        DEFAULTS.outerLeftPct,
-        0,
-        40,
-      )
-    : safeNumber(merged.outerLeftPct, DEFAULTS.outerLeftPct, 0, 40);
+  const rightPadding = hasRealPadding
+    ? ((opts.chartPadding!.right ?? 0) / chartWidth) * 100
+    : DEFAULTS.rightPadding;
 
-  const outerRightPct = hasRealPadding
-    ? safeNumber(
-        ((opts.chartPadding!.right ?? 0) / chartWidth) * 100,
-        DEFAULTS.outerRightPct,
-        0,
-        40,
-      )
-    : safeNumber(merged.outerRightPct, DEFAULTS.outerRightPct, 0, 40);
-
-  const topPx = hasRealPadding
-    ? safeNumber(opts.chartPadding!.top, DEFAULTS.topPx, 0)
-    : safeNumber(merged.topPx, DEFAULTS.topPx, 0);
+  const topPx = opts.chartPadding!.top;
 
   // считаем по тени лейбла (грязно) при повороте более чем на 0 градусов иначе фоллбэк offset 30 + 18
   const compactBottomExtra =
-    merged.xAxisLabelFontSize > 0
+    xAxisLabelFontSize > 0
       ? estimateCompactBottomPx({
           productLabels: opts.productLabels,
           marketLabels: opts.marketLabels,
-          fontSizePx: safeNumber(opts.xAxisLabelFontSize, 12, 8, 32),
-          rotationDeg: safeNumber(opts.xAxisLabelRotation, 0, -90, 90),
+          fontSizePx: opts.xAxisLabelFontSize,
+          rotationDeg: opts.xAxisLabelRotation,
         })
       : 48;
-
-  const bottomPx = hasRealPadding
-    ? safeNumber(
-        (opts.chartPadding!.bottom ?? 0) + compactBottomExtra,
-        DEFAULTS.bottomPx,
-        0,
-      )
-    : safeNumber(merged.bottomPx, DEFAULTS.bottomPx, 0);
+  const bottomPx = (opts.chartPadding!.bottom ?? 0) + compactBottomExtra;
 
   const n = markets.length || 1;
-  const availableWidthPct = Math.max(0, 100 - outerLeftPct - outerRightPct);
+  const availableWidthPct = Math.max(0, 100 - leftPadding - rightPadding);
   // не даю гэпам съесть всю ширину, если рынков очень много
   const gapPct = Math.min(
     groupGapPct,
@@ -79,7 +51,7 @@ export function buildMarketGridLayout(
   const totalGapPct = gapPct * Math.max(n - 1, 0);
   const widthPct = (availableWidthPct - totalGapPct) / n;
 
-  let cursorPct = outerLeftPct;
+  let cursorPct = leftPadding;
   const entries: MarketGridEntry[] = markets.map((market, gridIndex) => {
     const grid = {
       left: `${cursorPct}%`,
@@ -97,8 +69,8 @@ export function buildMarketGridLayout(
 
   // бэкраунд сетку передаем здесь
   const backgroundGrid = {
-    left: `${outerLeftPct}%`,
-    right: `${outerRightPct}%`,
+    left: `${leftPadding}%`,
+    right: `${rightPadding}%`,
     top: topPx,
     bottom: bottomPx,
     show: false,
