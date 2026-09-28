@@ -39,7 +39,13 @@ const BLACKLIST_SUFFIXES = new Set([
 ]);
 
 // исключения из черного списка, которые будут дальше идти по алгоритму
-const BLACKLIST_EXCEPTIONS = new Set(['V_CUR', 'E_CUR', 'U_CUR', 'E2_CUR']);
+const BLACKLIST_EXCEPTIONS = new Set([
+  'V_CUR',
+  'E_CUR',
+  'U_CUR',
+  'E2_CUR',
+  'PU_CUR',
+]);
 
 //  функции для будущего резолва вложенных фактов
 const BI_FACT_WRAPPER_FUNCTIONS = new Set([
@@ -107,39 +113,6 @@ const tokenizeFormulaIdentifiers = (formula: string): string[] => {
   return matches ?? [];
 };
 
-// нормализуем поле calc_rule
-// убираем все префиксы и суффиксы всевозможные (будут добавляться скорее всего)
-const normalizeCalcRuleToken = (
-  token: string,
-  knownCodes: Set<string>,
-): string | null => {
-  if (knownCodes.has(token)) {
-    return token;
-  }
-
-  const suffixes = [
-    '_CUR',
-    '_TP',
-    '_TM',
-    '_COMP',
-    '_cur',
-    '_tp',
-    '_tm',
-    '_comp',
-  ];
-
-  const normalizedToken = suffixes
-    .map(suffix => {
-      if (token.endsWith(suffix)) {
-        return token.slice(0, -suffix.length);
-      }
-      return null;
-    })
-    .find(candidate => candidate && knownCodes.has(candidate));
-
-  return normalizedToken || null;
-};
-
 // строим граф зависимости 1 раз
 // TODO: по mock.ts видно, что calc_rule_ecode не имеет суффиксов cur, tp, tm, comp
 // там просто "V [100% Рынок]" и плюс еще какое-то описание на русском
@@ -193,8 +166,11 @@ const isBlackListedBiFactCode = (code: string): boolean => {
 
     currentCode = currentCode.slice(0, -matchedSuffix.length);
 
-    if (BLACKLIST_EXCEPTIONS.has(currentCode)) return false;
-    if (BLACKLIST_SUFFIXES.has(currentCode)) return true;
+    if (
+      BLACKLIST_EXCEPTIONS.has(currentCode) ||
+      BLACKLIST_SUFFIXES.has(currentCode)
+    )
+      return true;
   }
 
   return false;

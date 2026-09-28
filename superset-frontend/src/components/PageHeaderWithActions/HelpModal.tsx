@@ -94,6 +94,7 @@ export const HelpModal = ({
   }, []);
 
   const closeHelp = useCallback(() => {
+    setIsPreview(true);
     setHelpOpen(false);
   }, []);
 
@@ -202,13 +203,13 @@ export const HelpModal = ({
         }
       >
         <ErrorBoundary>
-          <StyledModalBody style={{ padding: theme.gridUnit * 4 }}>
+          <StyledModalBody style={{ paddingInline: theme.gridUnit * 4 }}>
             {isPreview ? (
               <div style={{ width: '100%', height: '100%', overflowY: 'auto' }}>
                 {editableTitleProps.canEdit ? (
                   <MarkDownWindow />
                 ) : (
-                  <Tabs>
+                  <Tabs style={{ marginTop: 0 }}>
                     {showAboutDashboards && (
                       <Tabs.TabPane tab={t('Help')} key="help">
                         <MarkDownWindow />
