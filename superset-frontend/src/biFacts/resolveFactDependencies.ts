@@ -193,12 +193,23 @@ export const resolveAllBiFacts = (
   // todo: заказчик должен скинуть скрин варнов в консоли для дальнейшей аналитики
   const unresolvedCodes = new Set<string>();
 
+  // логи по проблеме с TP/TM
+  const logs: Array<{
+    raw: string;
+    normalized: string[];
+  }> = [];
+
   // заполняем очередь
   dashboardBiFactCodes.forEach(rawCode => {
     const normalizedDashboardBiFactCode = normalizeDashboardBiFactCode(
       rawCode,
       knownCodes,
     );
+
+    logs.push({
+      raw: rawCode,
+      normalized: normalizedDashboardBiFactCode,
+    });
 
     normalizedDashboardBiFactCode.forEach(normalizedCode => {
       resultCodes.add(normalizedCode);
@@ -210,6 +221,15 @@ export const resolveAllBiFacts = (
       }
     });
   });
+
+  const TP_TM_REGULAR = /_TP|_TM/i;
+
+  const tpAndTmRaws = logs.filter(entry => TP_TM_REGULAR.test(entry.raw));
+  if (tpAndTmRaws.length > 0)
+    console.warn(
+      '[resolveAllBiFacts][DEBUG] сырые коды с дашборда, в которых есть TP/TM:',
+      tpAndTmRaws,
+    );
 
   if (unresolvedCodes.size > 0) {
     console.warn(
@@ -238,6 +258,18 @@ export const resolveAllBiFacts = (
       }
     });
   }
+
+  const tpAndTmCodes = Array.from(resultCodes).filter(code =>
+    TP_TM_REGULAR.test(code),
+  );
+  if (tpAndTmCodes.length > 0)
+    console.warn(
+      '[resolveAllBiFacts][DEBUG] TP/TM коды перед фильтрацией от черного списка:',
+      tpAndTmCodes.map(code => ({
+        code,
+        blacklisted: isBlackListedBiFactCode(code),
+      })),
+    );
 
   return new Set(
     Array.from(resultCodes).filter(code => !isBlackListedBiFactCode(code)),
