@@ -147,14 +147,32 @@ const buildBiFactDependencyGraph = (externalCodes: ExternalCode[]) => {
   return graph;
 };
 
+export const canonicalizeBiFactCode = (code: string): string => {
+  const upper = code.toUpperCase();
+
+  const basesByLengthDesc = Array.from(BLACKLIST_SUFFIXES).sort(
+    (a, b) => b.length - a.length,
+  );
+
+  for (let i = 0; i < basesByLengthDesc.length; i += 1) {
+    const base = basesByLengthDesc[i];
+    const legacyPrefix = `${base}CUR`;
+    if (upper.startsWith(legacyPrefix) && code[base.length] !== '_')
+      return `${base}_CUR${upper.slice(legacyPrefix.length)}`;
+  }
+
+  return upper;
+};
+
 // fix: теперь код факта приравнивается к блэклисту через распознание
 // KNOWN_SUFFIXES, а не через произвольное совпадение первых символов
 // DO: переиспользована логика с resolveKnownCode
 const isBlackListedBiFactCode = (code: string): boolean => {
-  if (BLACKLIST_EXCEPTIONS.has(code)) return false;
-  if (BLACKLIST_SUFFIXES.has(code)) return true;
+  const canonicalizedCode = canonicalizeBiFactCode(code);
+  if (BLACKLIST_EXCEPTIONS.has(canonicalizedCode)) return false;
+  if (BLACKLIST_SUFFIXES.has(canonicalizedCode)) return true;
 
-  let currentCode = code;
+  let currentCode = canonicalizedCode;
 
   for (let i = 0; i < 10; i += 1) {
     const upperCode = currentCode.toUpperCase();
