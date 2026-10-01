@@ -25,7 +25,6 @@ import {
   getNumberFormatter,
   getXAxisCategoryFormatter,
   NumberFormatter,
-  getXAxisCategoryFormatter,
   applyCustomSettings,
 } from '@superset-ui/core';
 import { isEmpty } from 'lodash';
