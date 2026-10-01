@@ -74,6 +74,7 @@ import {
 } from '../../../utils/forecast';
 import {
   getPercentFormatter,
+  getTooltipNumberFormatter,
   getTooltipTimeFormatter,
   getXAxisFormatter,
   getYAxisFormatter,
@@ -183,6 +184,7 @@ export default function transformProps(
     timeCompare,
     stack,
     tooltipTimeFormat,
+    tooltipNumberFormat,
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
@@ -283,6 +285,7 @@ export default function transformProps(
 
   const refs: Refs = {};
   const groupBy = ensureIsArray(groupby);
+  const tooltipNumberFormatter = getTooltipNumberFormatter(tooltipNumberFormat);
   const labelMapArray: { [key: string]: string[] }[] = queriesData.map(
     queryData =>
       Object.entries(
@@ -696,10 +699,20 @@ export default function transformProps(
           ...transformedSeries,
           __collectionIndex: index,
           tooltipFormatterKey,
+          // value labels keep the axis format, only the tooltip takes tooltipNumberFormat
           tooltipFormatter: getColumnFormatter(
             tooltipFormatterKey,
             columnFormatting,
-            seriesFormatter,
+            tooltipNumberFormatter
+              ? getTooltipFormatter(
+                  seriesName,
+                  tooltipFormatterKey,
+                  columnFormatting,
+                  isPercentFormatter
+                    ? percentFormatterLocal
+                    : tooltipNumberFormatter,
+                )
+              : seriesFormatter,
           ),
         };
         if (stack === StackControlsValue.Stream) {

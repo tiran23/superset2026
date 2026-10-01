@@ -24,6 +24,7 @@ import {
   ControlSetRow,
   ControlSubSectionHeader,
   CustomControlItem,
+  D3_FORMAT_OPTIONS,
   DEFAULT_SORT_SERIES_DATA,
   sharedControls,
   SORT_SERIES_CHOICES,
@@ -548,11 +549,29 @@ const tooltipSortByMetricControl: ControlSetItem = {
   },
 };
 
+// named apart from the table and pivot tooltip formats: some saved Bar and Custom Bar Stack charts carry tooltipValueFormat='SMART_NUMBER'
+export const tooltipNumberFormatControl: CustomControlItem = {
+  name: 'tooltipNumberFormat',
+  config: {
+    type: 'SelectControl',
+    freeForm: true,
+    clearable: true,
+    renderTrigger: true,
+    label: t('Tooltip value format'),
+    placeholder: t('Same as axis'),
+    choices: D3_FORMAT_OPTIONS,
+    description: t(
+      'Number format for values in the tooltip only. Empty keeps the axis format.',
+    ),
+  },
+};
+
 export const richTooltipSection: ControlSetRow[] = [
   [<ControlSubSectionHeader>{t('Tooltip')}</ControlSubSectionHeader>],
   [richTooltipControl],
   [tooltipSortByMetricControl],
   [tooltipTimeFormatControl],
+  [tooltipNumberFormatControl],
 ];
 
 const sortSeriesType: ControlSetItem = {

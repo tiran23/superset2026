@@ -80,6 +80,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   stack: StackType;
   timeCompare?: string[];
   tooltipTimeFormat?: string;
+  tooltipNumberFormat?: string;
   truncateXAxis: boolean;
   truncateYAxis: boolean;
   dynamicYAxisMin: boolean;

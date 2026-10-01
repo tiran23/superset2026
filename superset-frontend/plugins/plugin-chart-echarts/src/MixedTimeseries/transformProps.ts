@@ -99,6 +99,7 @@ import {
 import { TIMEGRAIN_TO_TIMESTAMP, TIMESERIES_CONSTANTS } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  getTooltipNumberFormatter,
   getTooltipTimeFormatter,
   getXAxisFormatter,
   getYAxisFormatter,
@@ -321,6 +322,8 @@ export default function transformProps(
     dynamicYAxisMin,
     dynamicYAxisMax,
     tooltipTimeFormat,
+    tooltipNumberFormat,
+    tooltipNumberFormatSecondary,
     yAxisFormat,
     currencyFormat,
     yAxisFormatSecondary,
@@ -471,6 +474,14 @@ export default function transformProps(
     yAxisFormatSecondary,
     currencyFormatSecondary,
   );
+
+  // share mode holds percents, an absolute-number format does not apply
+  const tooltipNumberFormatter = contributionMode
+    ? undefined
+    : getTooltipNumberFormatter(tooltipNumberFormat);
+  const tooltipNumberFormatterSecondary = contributionMode
+    ? undefined
+    : getTooltipNumberFormatter(tooltipNumberFormatSecondary);
 
   const primarySeries = new Set<string>();
   const secondarySeries = new Set<string>();
@@ -928,20 +939,24 @@ export default function transformProps(
               formatterKey =
                 groupbyB.length === 0 ? inverted[key] : labelMapB[key]?.[0];
             }
-            const tooltipFormatter = getFormatter(
-              customFormatters,
-              formatter,
-              metrics,
-              formatterKey,
-              !!contributionMode,
-            );
-            const tooltipFormatterSecondary = getFormatter(
-              customFormattersSecondary,
-              formatterSecondary,
-              metricsB,
-              formatterKey,
-              !!contributionMode,
-            );
+            const tooltipFormatter =
+              tooltipNumberFormatter ??
+              getFormatter(
+                customFormatters,
+                formatter,
+                metrics,
+                formatterKey,
+                !!contributionMode,
+              );
+            const tooltipFormatterSecondary =
+              tooltipNumberFormatterSecondary ??
+              getFormatter(
+                customFormattersSecondary,
+                formatterSecondary,
+                metricsB,
+                formatterKey,
+                !!contributionMode,
+              );
             const content = formatForecastTooltipSeries({
               ...value,
               seriesName: seriesNameFormatter(key),

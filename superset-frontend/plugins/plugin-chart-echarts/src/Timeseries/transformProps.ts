@@ -84,6 +84,7 @@ import {
 } from '../utils/forecast';
 import {
   getPercentFormatter,
+  getTooltipNumberFormatter,
   getTooltipTimeFormatter,
   getXAxisFormatter,
   getYAxisFormatter,
@@ -218,6 +219,7 @@ export default function transformProps(
     timeCompare,
     stack,
     tooltipTimeFormat,
+    tooltipNumberFormat,
     tooltipSortByMetric,
     truncateXAxis,
     truncateYAxis,
@@ -429,6 +431,11 @@ export default function transformProps(
     logAxis,
   });
   const percentFormatter = getPercentFormatter(yAxisFormat);
+  // share modes hold percents: with a tooltip format set they are shown as percents
+  const tooltipNumberFormatter =
+    tooltipNumberFormat && forcePercentFormatter
+      ? percentFormatter
+      : getTooltipNumberFormatter(tooltipNumberFormat);
   const defaultFormatter = currencyFormat?.symbol
     ? new CurrencyFormatter({ d3Format: yAxisFormat, currency: currencyFormat })
     : getNumberFormatter(yAxisFormat);
@@ -827,7 +834,8 @@ export default function transformProps(
             ...value,
             seriesName: seriesNameFormatter(key),
             formatter:
-              yAxisFormat === 'treshold-billion'
+              tooltipNumberFormatter ??
+              (yAxisFormat === 'treshold-billion'
                 ? originalNumberFormatter
                 : forcePercentFormatter
                   ? percentFormatter
@@ -835,7 +843,7 @@ export default function transformProps(
                       customFormatters,
                       metrics,
                       formatterKey,
-                    ) ?? defaultFormatter,
+                    ) ?? defaultFormatter),
           });
           const contentStyle =
             key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';

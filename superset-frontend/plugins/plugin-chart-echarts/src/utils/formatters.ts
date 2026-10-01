@@ -24,12 +24,14 @@ import {
   getTimeFormatter,
   isSavedMetric,
   NumberFormats,
+  NumberFormatter,
   QueryFormMetric,
   smartDateDetailedFormatter,
   smartDateFormatter,
   TimeFormatter,
   ValueFormatter,
 } from '@superset-ui/core';
+import { sanitizeHtml } from './series';
 
 export const getPercentFormatter = (format?: string) =>
   getNumberFormatter(
@@ -64,6 +66,32 @@ export const getYAxisFormatter = (
   }
   return defaultFormatter ?? getNumberFormatter();
 };
+
+// "Original value": d3 '~g' turns large numbers into 1.23457e+6, tables show every digit instead
+const formatOriginalValue = (value: number) =>
+  new Intl.NumberFormat('en-US', {
+    useGrouping: true,
+    maximumFractionDigits: 20,
+  }).format(value);
+
+/**
+ * Formatter for numbers in the tooltip only; undefined when no format is set, so the
+ * caller keeps its axis formatter. The output is HTML-escaped: ECharts renders tooltips
+ * as HTML and an invalid free-form format comes back as text that includes the format.
+ */
+export function getTooltipNumberFormatter(
+  format?: string | null,
+): ValueFormatter | undefined {
+  if (!format) {
+    return undefined;
+  }
+  const formatValue =
+    format === '~g' ? formatOriginalValue : getNumberFormatter(format);
+  return new NumberFormatter({
+    id: `tooltip:${format}`,
+    formatFunc: value => sanitizeHtml(formatValue(value)),
+  });
+}
 
 export function getTooltipTimeFormatter(
   format?: string,

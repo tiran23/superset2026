@@ -47,6 +47,7 @@ import {
   showXAxisControl,
   hideXAxisLineControl,
   showYAxisControl,
+  tooltipNumberFormatControl,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
@@ -435,6 +436,19 @@ const config: ControlPanelConfig = {
         ['x_axis_time_format'],
         [xAxisLabelRotation],
         ...richTooltipSection,
+        // the tooltip picks the format by y-axis, like y_axis_format and y_axis_format_secondary
+        [
+          {
+            name: 'tooltipNumberFormatSecondary',
+            config: {
+              ...tooltipNumberFormatControl.config,
+              label: t('Secondary y-axis tooltip value format'),
+              description: t(
+                'Number format for tooltip values of series on the secondary y-axis. Empty keeps the secondary y-axis format.',
+              ),
+            },
+          },
+        ],
         // eslint-disable-next-line react/jsx-key
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
         [showYAxisControl],

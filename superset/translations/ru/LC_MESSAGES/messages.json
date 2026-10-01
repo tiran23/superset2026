@@ -1249,6 +1249,16 @@
       "Default format for numeric cell tooltips. Used when column index configuration does not provide a tooltip format.": [
         "Формат по умолчанию для числовых ячеек подсказки. Используется, когда конфигурация столбцов не предоставляет формат подсказки."
       ],
+      "Same as axis": ["Как у оси"],
+      "Number format for values in the tooltip only. Empty keeps the axis format.": [
+        "Формат чисел только для значений в подсказке. Если пусто, используется формат оси."
+      ],
+      "Secondary y-axis tooltip value format": [
+        "Формат подсказки значений вторичной оси Y"
+      ],
+      "Number format for tooltip values of series on the secondary y-axis. Empty keeps the secondary y-axis format.": [
+        "Формат чисел в подсказке для рядов на вторичной оси Y. Если пусто, используется формат вторичной оси Y."
+      ],
       "Configure column": ["Настроить колонку"],
       "Column №": ["Колонка №"],
       "Figure": ["Фигура"],
