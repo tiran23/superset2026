@@ -1,10 +1,11 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useContext, useMemo } from 'react';
 import { styled, t } from '@superset-ui/core';
 import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
 import { useSelector } from 'react-redux';
 import { RootState, Slice } from 'src/dashboard/types';
 import { resolveAllBiFacts } from 'src/biFacts/resolveFactDependencies';
 import { factsApplier } from 'src/dashboard/features/facts/applyFactSwaps';
+import { DashboardBiFactsReadinessContext } from 'src/dashboard/containers/DashboardPage';
 import Table, { ColumnsType, TableSize } from '../Table';
 import { DashboardBiFactRow } from './types';
 import { getDashboardBiFactCodes } from './utils';
@@ -60,6 +61,8 @@ const columns: ColumnsType<DashboardBiFactRow> = [
 ];
 
 const DashboardBiFactsTableComponent = () => {
+  const isBiFactsReady = useContext(DashboardBiFactsReadinessContext);
+
   const { externalCodes } = useSelector(
     (state: RootState) => state.customizeOptions,
   );
@@ -86,11 +89,12 @@ const DashboardBiFactsTableComponent = () => {
     return getDashboardBiFactCodes(effectiveSlices);
   }, [slices, facts]);
 
+  const allRequiresCodes = useMemo(
+    () => resolveAllBiFacts(dashboardBiFactCodes, externalCodes),
+    [dashboardBiFactCodes, externalCodes],
+  );
+
   const data = useMemo<DashboardBiFactRow[]>(() => {
-    const allRequiresCodes = resolveAllBiFacts(
-      dashboardBiFactCodes,
-      externalCodes,
-    );
     const factsByCode = new Map(
       externalCodes.map(fact => [fact.ext_code, fact] as const),
     );
@@ -104,7 +108,21 @@ const DashboardBiFactsTableComponent = () => {
         calc_rule_ru: fact.calc_rule_ru,
         definition: fact.definition,
       }));
-  }, [dashboardBiFactCodes, externalCodes]);
+  }, [allRequiresCodes, externalCodes]);
+
+  if (!isBiFactsReady)
+    return (
+      <BiFactsTableWrapper>
+        <Table
+          data={[]}
+          columns={columns}
+          size={TableSize.Small}
+          usePagination={false}
+          loading
+          locale={{ emptyText: t('Loading BI facts…') }}
+        />
+      </BiFactsTableWrapper>
+    );
 
   return (
     <BiFactsTableWrapper>

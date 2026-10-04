@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { FC, useEffect, useMemo, useRef } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { Global } from '@emotion/react';
 import { useHistory } from 'react-router-dom';
 import {
@@ -90,6 +90,8 @@ import {
 import { resolveFactSwapsForOrder } from '../features/facts/utils';
 
 export const DashboardPageIdContext = React.createContext('');
+// реакт контекст для готовности показать факты
+export const DashboardBiFactsReadinessContext = React.createContext(false);
 
 const DashboardBuilder = React.lazy(
   () =>
@@ -126,6 +128,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     status,
   } = useDashboardDatasets(idOrSlug);
   const isDashboardHydrated = useRef(false);
+  const [biFactsReady, setBiFactsReady] = useState(false);
 
   const error = dashboardApiError || chartsApiError;
   const { dashboard_title, css, metadata, id = 0 } = dashboard || {};
@@ -180,6 +183,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   useEffect(() => {
     // eslint-disable-next-line consistent-return
     async function getDataMaskApplied() {
+      setBiFactsReady(false);
       const permalinkKey = getUrlParam(URL_PARAMS.permalinkKey);
       const nativeFilterKeyValue = getUrlParam(URL_PARAMS.nativeFiltersKey);
       const isOldRison = getUrlParam(URL_PARAMS.nativeFilters);
@@ -395,6 +399,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           dispatch(updateSelectorsToGet(selectorsToGet));
         }
         dispatch(setSelectorsInfoLoaded(true));
+        setBiFactsReady(true);
       }
       return null;
     }
@@ -469,11 +474,13 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         ]}
       />
       <SyncDashboardState dashboardPageId={dashboardPageId} />
-      <DashboardPageIdContext.Provider value={dashboardPageId}>
-        <DashboardContainer>
-          <DashboardBuilder />
-        </DashboardContainer>
-      </DashboardPageIdContext.Provider>
+      <DashboardBiFactsReadinessContext.Provider value={biFactsReady}>
+        <DashboardPageIdContext.Provider value={dashboardPageId}>
+          <DashboardContainer>
+            <DashboardBuilder />
+          </DashboardContainer>
+        </DashboardPageIdContext.Provider>
+      </DashboardBiFactsReadinessContext.Provider>
     </>
   );
 };
