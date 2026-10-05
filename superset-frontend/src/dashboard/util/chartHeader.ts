@@ -23,6 +23,11 @@ import { findPeriodMappingOption } from 'src/components/Chart/factsUtils/simpleH
 
 export const SHOW_IN_HEADER = 'showInHeader';
 export const SHOW_IN_SUBHEADER = 'showInSubheader';
+// продукт и рынок в этих режимах выводятся только значениями, без подписи «Продукт:»
+const NO_LABEL_MODES = {
+  [SHOW_IN_HEADER]: 'showInHeaderNoLabel',
+  [SHOW_IN_SUBHEADER]: 'showInSubheaderNoLabel',
+};
 export const PERIOD_PLACEHOLDER = '…';
 const PERIOD_SOURCE_MAPPING = 'mapping';
 const MAPPING_MODE_ALIAS_WITH_LAST_PERIOD = 'aliasWithLastPeriod';
@@ -62,14 +67,20 @@ export interface ChartHeaderInput {
   placeholder?: boolean;
 }
 
-function formatLabeledList(prefixKey: string, labels?: string[]) {
+function formatLabeledList(
+  prefixKey: string,
+  labels?: string[],
+  withLabel = true,
+) {
   const filtered = (labels || [])
     .filter(Boolean)
     // |-| технический разделитель уровней иерархии заменяется на пробел
     .map(label =>
       typeof label === 'string' ? label.split('|-|').join(' ') : label,
     );
-  return filtered.length ? `${t(prefixKey)}: ${filtered.join(', ')}` : null;
+  if (!filtered.length) return null;
+  const list = filtered.join(', ');
+  return withLabel ? `${t(prefixKey)}: ${list}` : list;
 }
 
 export function getMetricNames(
@@ -246,19 +257,31 @@ function buildParts(
     parts.push(metrics.join('; '));
   }
 
+  const selectorSegment = (
+    setting: string | undefined,
+    prefixKey: string,
+    selectedLabels?: string[],
+  ) => {
+    if (setting === mode) return formatLabeledList(prefixKey, selectedLabels);
+    if (setting === NO_LABEL_MODES[mode]) {
+      return formatLabeledList(prefixKey, selectedLabels, false);
+    }
+    return null;
+  };
+
   const factsSegments = [
-    showHeaderMarket === mode
-      ? formatLabeledList('Market', selectedMarketLabels)
-      : null,
-    showHeader100Market === mode
-      ? formatLabeledList('100% Market', selected100MarketLabels)
-      : null,
-    showHeaderProduct === mode
-      ? formatLabeledList('Product', selectedProductLabels)
-      : null,
-    showHeader100Product === mode
-      ? formatLabeledList('100% Product', selected100ProductLabels)
-      : null,
+    selectorSegment(showHeaderMarket, 'Market', selectedMarketLabels),
+    selectorSegment(
+      showHeader100Market,
+      '100% Market',
+      selected100MarketLabels,
+    ),
+    selectorSegment(showHeaderProduct, 'Product', selectedProductLabels),
+    selectorSegment(
+      showHeader100Product,
+      '100% Product',
+      selected100ProductLabels,
+    ),
   ].filter(Boolean) as string[];
   if (factsSegments.length) parts.push(factsSegments.join('; '));
 

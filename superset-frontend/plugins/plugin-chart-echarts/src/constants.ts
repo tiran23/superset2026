@@ -125,12 +125,21 @@ export enum ShowHeaderMode {
   DontShow = 'dontShow',
   ShowInHeader = 'showInHeader',
   ShowInSubheader = 'showInSubheader',
+  ShowInHeaderNoLabel = 'showInHeaderNoLabel',
+  ShowInSubheaderNoLabel = 'showInSubheaderNoLabel',
 }
 
 export const SHOW_HEADER_CHOICES: [ShowHeaderMode, string][] = [
   [ShowHeaderMode.DontShow, t("don't show")],
   [ShowHeaderMode.ShowInHeader, t('show in header')],
   [ShowHeaderMode.ShowInSubheader, t('show in subheader')],
+];
+
+// product and market can also be shown as bare values; metrics and periods have no prefix to drop
+export const SELECTOR_SHOW_HEADER_CHOICES: [ShowHeaderMode, string][] = [
+  ...SHOW_HEADER_CHOICES,
+  [ShowHeaderMode.ShowInHeaderNoLabel, t('show in header (no label)')],
+  [ShowHeaderMode.ShowInSubheaderNoLabel, t('show in subheader (no label)')],
 ];
 
 export const DEFAULT_SHOW_HEADER = ShowHeaderMode.DontShow;

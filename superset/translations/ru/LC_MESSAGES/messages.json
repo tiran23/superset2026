@@ -6287,6 +6287,8 @@
       "don't show": ["не показывать"],
       "show in header": ["показывать в заголовке"],
       "show in subheader": ["показывать в подзаголовке"],
+      "show in header (no label)": ["показывать в заголовке (без подписи)"],
+      "show in subheader (no label)": ["показывать в подзаголовке (без подписи)"],
       "metrics": ["метрики"],
       "period": ["период"],
       "comparison period": ["период сравнения"],
