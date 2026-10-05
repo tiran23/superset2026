@@ -420,6 +420,15 @@ const SelectedSelectors: React.FC<{
   const selectedLabels: React.ReactNode[] = selectorConfigs
     .map(cfg => {
       const selector = selectors?.[cfg.key];
+      // Рынок/Продукт с несколькими выбранными значениями в виджет не выводим
+      const selectedOptions = selector?.initialSelectedOptions;
+      if (
+        (cfg.key === 'market' || cfg.key === 'product') &&
+        Array.isArray(selectedOptions) &&
+        selectedOptions.length > 1
+      ) {
+        return null;
+      }
       const value = getSelectedOptionLabels(selector, cfg.key, selectors);
       return selector?.showInDashboardLegend && value ? (
         <>
