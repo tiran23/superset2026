@@ -154,6 +154,7 @@ function DashboardCard({
             )}
           </ListViewCard.Actions>
         }
+        dashboardSlug={dashboard.slug}
       />
     </CardStyles>
   );

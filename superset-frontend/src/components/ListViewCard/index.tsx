@@ -48,6 +48,10 @@ const StyledCard = styled(AntdCard)`
     .gradient-container {
       position: relative;
       height: 100%;
+      width: 100%;
+    }
+    .gradient-number {
+      position: absolute;
     }
     &:hover {
       box-shadow: 8px 8px 28px 0px ${theme.colors.grayscale.light1};
@@ -60,10 +64,28 @@ const StyledCard = styled(AntdCard)`
   `}
 `;
 
+const DashboardSlug = styled.span`
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: ${({ theme }) => theme.colors.grayscale.light3};
+  border: 2px solid ${({ theme }) => theme.colors.primary.light5};
+  padding: ${({ theme }) => theme.gridUnit * 0.5}px
+    ${({ theme }) => theme.gridUnit * 2}px;
+  z-index: 1;
+  pointer-events: none;
+  font-weight: 700;
+`;
+
 const Cover = styled.div`
   height: 264px;
   border-bottom: 1px solid ${({ theme }) => theme.colors.grayscale.light2};
   overflow: hidden;
+
+  .image-container {
+    position: relative;
+    height: 100%;
+  }
 
   .cover-footer {
     transform: translateY(${({ theme }) => theme.gridUnit * 9}px);
@@ -163,6 +185,7 @@ interface CardProps {
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
   url?: string;
+  dashboardSlug?: string;
   linkComponent?: React.ComponentType<LinkProps>;
   imgURL?: string;
   imgFallbackURL?: string;
@@ -185,6 +208,7 @@ function ListViewCard({
   title,
   subtitle,
   url,
+  dashboardSlug,
   linkComponent,
   titleRight,
   imgURL,
@@ -210,16 +234,21 @@ function ListViewCard({
         cover || (
           <Tooltip mouseEnterDelay={0.5} title={description}>
             <Cover>
-              <Link to={url!}>
-                <div className="gradient-container">
-                  <ImageLoader
-                    src={imgURL || ''}
-                    fallback={imgFallbackURL || ''}
-                    isLoading={loading}
-                    position={imgPosition}
-                  />
-                </div>
-              </Link>
+              <div className="image-container">
+                <Link to={url!}>
+                  <div className="gradient-container">
+                    <ImageLoader
+                      src={imgURL || ''}
+                      fallback={imgFallbackURL || ''}
+                      isLoading={loading}
+                      position={imgPosition}
+                    />
+                  </div>
+                </Link>
+                {dashboardSlug && (
+                  <DashboardSlug>{dashboardSlug}</DashboardSlug>
+                )}
+              </div>
               <CoverFooter className="cover-footer">
                 {!loading && coverLeft && (
                   <CoverFooterLeft>{coverLeft}</CoverFooterLeft>

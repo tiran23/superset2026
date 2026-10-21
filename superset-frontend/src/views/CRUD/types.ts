@@ -66,6 +66,7 @@ export interface Dashboard {
   published: boolean;
   url: string;
   thumbnail_url: string;
+  slug?: string;
   owners: Owner[];
   loading?: boolean;
 }
