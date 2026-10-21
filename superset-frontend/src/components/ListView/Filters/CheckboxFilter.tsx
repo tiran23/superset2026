@@ -4,6 +4,7 @@ import Icons from 'src/components/Icons';
 import { BaseFilter, FilterHandler } from './Base';
 
 interface CheckboxFilterProps extends BaseFilter {
+  isFavorite?: boolean;
   onToggle: (value: { label: string; value: string | number } | undefined) => void;
 }
 
@@ -34,7 +35,7 @@ const Container = styled.div`
 `;
 
 function CheckboxFilter(
-  { initialValue, onToggle }: CheckboxFilterProps,
+  { initialValue, isFavorite, onToggle }: CheckboxFilterProps,
   ref: React.RefObject<FilterHandler>,
 ) {
   const [isActive, setIsActive] = useState(initialValue?.value === true);
@@ -54,6 +55,7 @@ function CheckboxFilter(
 
   return (
     <Container
+      className={isFavorite ? 'favorite-filter' : undefined}
       role="button"
       tabIndex={0}
       onClick={toggle}

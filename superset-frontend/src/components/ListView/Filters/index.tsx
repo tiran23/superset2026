@@ -69,6 +69,7 @@ function UIFilters(
             fetchSelects,
             key,
             id,
+            urlDisplay,
             input,
             paginate,
             selects,
@@ -84,6 +85,7 @@ function UIFilters(
                 ref={filterRefs[index]}
                 Header={Header}
                 initialValue={initialValue}
+                isFavorite={urlDisplay === 'favorite'}
                 key={key}
                 onToggle={value => updateFilterValue(index, value)}
               />
