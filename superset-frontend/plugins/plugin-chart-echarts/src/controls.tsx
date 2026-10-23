@@ -548,6 +548,17 @@ const tooltipSortByMetricControl: ControlSetItem = {
   },
 };
 
+export const tooltipNumberFormatControl: CustomControlItem = {
+  // not tooltipValueFormat: some saved charts already carry 'SMART_NUMBER' under that key
+  name: 'tooltipNumberFormat',
+  config: {
+    ...sharedControls.y_axis_format,
+    label: t('Tooltip value format'),
+    // no default: control defaults are applied to saved charts on load and would change their tooltips
+    default: undefined,
+  },
+};
+
 export const richTooltipSection: ControlSetRow[] = [
   [<ControlSubSectionHeader>{t('Tooltip')}</ControlSubSectionHeader>],
   [richTooltipControl],

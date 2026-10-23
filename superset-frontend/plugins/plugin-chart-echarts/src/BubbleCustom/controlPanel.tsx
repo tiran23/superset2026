@@ -42,6 +42,7 @@ import {
   xAxisLabelRotation,
   xAxisTruncateSection,
   yAxisTruncateSection,
+  tooltipNumberFormatControl,
 } from '../controls';
 import { defaultYAxis } from '../defaults';
 
@@ -197,6 +198,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [tooltipNumberFormatControl],
         [
           {
             name: 'opacity',

@@ -99,6 +99,7 @@ import {
 import { TIMEGRAIN_TO_TIMESTAMP, TIMESERIES_CONSTANTS } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  getTooltipNumberFormatter,
   getTooltipTimeFormatter,
   getXAxisFormatter,
   getYAxisFormatter,
@@ -321,6 +322,8 @@ export default function transformProps(
     dynamicYAxisMin,
     dynamicYAxisMax,
     tooltipTimeFormat,
+    tooltipNumberFormat,
+    tooltipNumberFormatSecondary,
     yAxisFormat,
     currencyFormat,
     yAxisFormatSecondary,
@@ -457,6 +460,10 @@ export default function transformProps(
           currency: currencyFormatSecondary,
         })
       : getNumberFormatter(yAxisFormatSecondary);
+  const tooltipNumberFormatter = getTooltipNumberFormatter(tooltipNumberFormat);
+  const tooltipNumberFormatterSecondary = getTooltipNumberFormatter(
+    tooltipNumberFormatSecondary,
+  );
   const customFormatters = buildCustomFormatters(
     [...ensureIsArray(metrics), ...ensureIsArray(metricsB)],
     currencyFormats,
@@ -946,8 +953,8 @@ export default function transformProps(
               ...value,
               seriesName: seriesNameFormatter(key),
               formatter: primarySeries.has(key)
-                ? tooltipFormatter
-                : tooltipFormatterSecondary,
+                ? tooltipNumberFormatter ?? tooltipFormatter
+                : tooltipNumberFormatterSecondary ?? tooltipFormatterSecondary,
             });
             const contentStyle =
               key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';

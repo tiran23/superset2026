@@ -1246,6 +1246,12 @@
       "Period is grouped": ["Период сгруппирован"],
       "Queries count": ["Количество запросов"],
       "Tooltip value format": ["Формат подсказки значений"],
+      "Primary y-axis tooltip value format": [
+        "Формат подсказки значений первичной оси Y"
+      ],
+      "Secondary y-axis tooltip value format": [
+        "Формат подсказки значений вторичной оси Y"
+      ],
       "Default format for numeric cell tooltips. Used when column index configuration does not provide a tooltip format.": [
         "Формат по умолчанию для числовых ячеек подсказки. Используется, когда конфигурация столбцов не предоставляет формат подсказки."
       ],

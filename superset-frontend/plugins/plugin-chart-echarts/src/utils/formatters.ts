@@ -24,12 +24,36 @@ import {
   getTimeFormatter,
   isSavedMetric,
   NumberFormats,
+  NumberFormatter,
   QueryFormMetric,
   smartDateDetailedFormatter,
   smartDateFormatter,
   TimeFormatter,
   ValueFormatter,
 } from '@superset-ui/core';
+
+// "Original value" in D3_FORMAT_OPTIONS: d3 rounds it to 6 significant digits,
+// so it is formatted like the table tooltip, with every digit (20 is the Intl maximum)
+const ORIGINAL_VALUE_FORMAT = '~g';
+
+const formatOriginalValue = (value: number) =>
+  new Intl.NumberFormat('en-US', {
+    useGrouping: true,
+    maximumFractionDigits: 20,
+  }).format(value);
+
+export const getTooltipNumberFormatter = (format?: string) => {
+  if (!format) {
+    return undefined;
+  }
+  if (format === ORIGINAL_VALUE_FORMAT) {
+    return new NumberFormatter({
+      id: ORIGINAL_VALUE_FORMAT,
+      formatFunc: formatOriginalValue,
+    });
+  }
+  return getNumberFormatter(format);
+};
 
 export const getPercentFormatter = (format?: string) =>
   getNumberFormatter(
