@@ -312,6 +312,12 @@ function createCustomizeSection(
         },
       },
     ],
+    [
+      {
+        ...tooltipNumberFormatControl,
+        name: `tooltipNumberFormat${controlSuffix}`,
+      },
+    ],
   ];
 }
 
@@ -436,25 +442,6 @@ const config: ControlPanelConfig = {
         ['x_axis_time_format'],
         [xAxisLabelRotation],
         ...richTooltipSection,
-        // the tooltip formats each series by its y-axis, like the axis formats below
-        [
-          {
-            ...tooltipNumberFormatControl,
-            config: {
-              ...tooltipNumberFormatControl.config,
-              label: t('Primary y-axis tooltip value format'),
-            },
-          },
-        ],
-        [
-          {
-            name: 'tooltipNumberFormatSecondary',
-            config: {
-              ...tooltipNumberFormatControl.config,
-              label: t('Secondary y-axis tooltip value format'),
-            },
-          },
-        ],
         // eslint-disable-next-line react/jsx-key
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
         [showYAxisControl],

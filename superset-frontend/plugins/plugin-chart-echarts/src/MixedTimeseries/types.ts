@@ -61,7 +61,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   timeGrainSqla?: TimeGranularity;
   tooltipTimeFormat?: string;
   tooltipNumberFormat?: string;
-  tooltipNumberFormatSecondary?: string;
+  tooltipNumberFormatB?: string;
   zoomable: boolean;
   richTooltip: boolean;
   xAxisLabelRotation: number;

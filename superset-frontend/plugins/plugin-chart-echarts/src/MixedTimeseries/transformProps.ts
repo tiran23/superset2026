@@ -323,7 +323,7 @@ export default function transformProps(
     dynamicYAxisMax,
     tooltipTimeFormat,
     tooltipNumberFormat,
-    tooltipNumberFormatSecondary,
+    tooltipNumberFormatB,
     yAxisFormat,
     currencyFormat,
     yAxisFormatSecondary,
@@ -461,9 +461,8 @@ export default function transformProps(
         })
       : getNumberFormatter(yAxisFormatSecondary);
   const tooltipNumberFormatter = getTooltipNumberFormatter(tooltipNumberFormat);
-  const tooltipNumberFormatterSecondary = getTooltipNumberFormatter(
-    tooltipNumberFormatSecondary,
-  );
+  const tooltipNumberFormatterB =
+    getTooltipNumberFormatter(tooltipNumberFormatB);
   const customFormatters = buildCustomFormatters(
     [...ensureIsArray(metrics), ...ensureIsArray(metricsB)],
     currencyFormats,
@@ -496,6 +495,10 @@ export default function transformProps(
   );
   rawSeriesB.forEach(seriesOption =>
     mapSeriesIdToAxis(seriesOption, yAxisIndexB),
+  );
+  // tooltip value formats belong to queries, whichever y-axis their series are on
+  const querySeriesA = new Set(
+    rawSeriesA.map(seriesOption => seriesOption.id as string),
   );
   const showValueIndexesA = extractShowValueIndexes(rawSeriesA, {
     stack,
@@ -949,12 +952,17 @@ export default function transformProps(
               formatterKey,
               !!contributionMode,
             );
+            const queryNumberFormatter = querySeriesA.has(key)
+              ? tooltipNumberFormatter
+              : tooltipNumberFormatterB;
             const content = formatForecastTooltipSeries({
               ...value,
               seriesName: seriesNameFormatter(key),
-              formatter: primarySeries.has(key)
-                ? tooltipNumberFormatter ?? tooltipFormatter
-                : tooltipNumberFormatterSecondary ?? tooltipFormatterSecondary,
+              formatter:
+                queryNumberFormatter ??
+                (primarySeries.has(key)
+                  ? tooltipFormatter
+                  : tooltipFormatterSecondary),
             });
             const contentStyle =
               key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
