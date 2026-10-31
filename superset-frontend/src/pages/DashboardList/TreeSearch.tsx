@@ -7,6 +7,7 @@ import { FormLabel } from 'src/components/Form';
 import { SELECT_WIDTH } from 'src/components/ListView/utils';
 import { Book, Chapter, DashboardInTree } from './DashboardTreeView';
 import { DashboardFactsIndex } from './useBooksTree';
+import { OrdersInfo } from '../../types/Orders';
 
 const Container = styled.div`
   ${({ theme }) => `
@@ -228,16 +229,23 @@ const FactItem = styled.div`
   `}
 `;
 
-const FactHeader = styled.div`
-  ${({ theme }) => `
+const FactHeader = styled.div<{ isExpanded: boolean }>`
+  ${({ theme, isExpanded }) => `
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: ${theme.gridUnit * 2}px;
     padding: ${theme.gridUnit * 2}px ${theme.gridUnit * 3}px ${theme.gridUnit}px;
     background: ${theme.colors.grayscale.light5};
+    cursor: pointer;
+    user-select: none;
+
+    &:hover {
+      background: ${theme.colors.grayscale.light4};
+    }
 
     .fact-name {
+      flex: 1;
       font-size: ${theme.typography.sizes.m}px;
       font-weight: ${theme.typography.weights.medium};
       color: ${theme.colors.grayscale.dark2};
@@ -247,6 +255,17 @@ const FactHeader = styled.div`
       font-size: ${theme.typography.sizes.s}px;
       color: ${theme.colors.grayscale.base};
       font-family: ${theme.typography.families.monospace};
+    }
+
+    .fact-count {
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.grayscale.light1};
+    }
+
+    .expand-icon {
+      transition: transform 0.2s;
+      transform: rotate(${isExpanded ? '90deg' : '0deg'});
+      color: ${theme.colors.grayscale.light1};
     }
   `}
 `;
@@ -261,7 +280,7 @@ const FactMoreDashboards = styled.div`
 `;
 
 const MAX_RESULTS_PER_GROUP = 30;
-const MAX_DASHBOARDS_PER_FACT = 5;
+const MAX_DASHBOARDS_PER_FACT = 10;
 
 interface SearchResult {
   type: 'dashboard' | 'book' | 'chapter';
@@ -286,14 +305,16 @@ interface TreeSearchProps {
   favoriteStatus?: Record<number, boolean>;
   outsideDashboards?: any[];
   dashboardFacts?: DashboardFactsIndex | null;
+  ordersInfo?: OrdersInfo;
 }
 
-export default function TreeSearch({ books, onSelect, filters, treeFilters, showAllDashboards, favoriteStatus, outsideDashboards, dashboardFacts }: TreeSearchProps) {
+export default function TreeSearch({ books, onSelect, filters, treeFilters, showAllDashboards, favoriteStatus, outsideDashboards, dashboardFacts, ordersInfo }: TreeSearchProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showResults, setShowResults] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
     new Set()
   );
+  const [expandedFacts, setExpandedFacts] = useState<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Извлекаем значения фильтров
@@ -502,7 +523,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     
     return {
       dashboards: dashboards.slice(0, MAX_RESULTS_PER_GROUP),
-      facts: factSearchResults.slice(0, MAX_RESULTS_PER_GROUP),
+      facts: factSearchResults,
       books: books.slice(0, MAX_RESULTS_PER_GROUP),
       chapters: chapters.slice(0, MAX_RESULTS_PER_GROUP),
       totalDashboards: dashboards.length,
@@ -546,6 +567,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
       setExpandedGroups(withFacts(new Set<string>()));
     }
   }, [groupedResults]);
+
+  // Раскрытые факты относятся к прошлому запросу
+  useEffect(() => {
+    setExpandedFacts(new Set());
+  }, [searchQuery]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -593,6 +619,18 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         newSet.delete(groupName);
       } else {
         newSet.add(groupName);
+      }
+      return newSet;
+    });
+  };
+
+  const toggleFact = (factCode: string) => {
+    setExpandedFacts(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(factCode)) {
+        newSet.delete(factCode);
+      } else {
+        newSet.add(factCode);
       }
       return newSet;
     });
@@ -685,6 +723,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     );
   };
 
+  // Без ордера факты не ищутся: вместо списка подсказка
+  const showOrderHint =
+    !!ordersInfo?.isOrdersLoaded && !ordersInfo.selectedOrderId;
+  const isFactsGroupExpanded = showOrderHint || expandedGroups.has('facts');
+
   return (
     <Container ref={containerRef}>
       <FormLabel>{t('Поиск')}</FormLabel>
@@ -711,7 +754,9 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
 
       {showResults && searchQuery.length >= 2 && (
         <ResultsDropdown>
-          {searchResults.length === 0 && factSearchResults.length === 0 ? (
+          {searchResults.length === 0 &&
+          factSearchResults.length === 0 &&
+          !showOrderHint ? (
             <EmptyResults>{t('No results found')}</EmptyResults>
           ) : (
             <>
@@ -749,10 +794,10 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                 </ResultGroup>
               )}
 
-              {groupedResults.facts.length > 0 && (
+              {(groupedResults.facts.length > 0 || showOrderHint) && (
                 <ResultGroup>
                   <GroupTitle
-                    isExpanded={expandedGroups.has('facts')}
+                    isExpanded={isFactsGroupExpanded}
                     onClick={() => toggleGroup('facts')}
                     role="button"
                     tabIndex={0}
@@ -766,53 +811,73 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     <div className="group-title-text">
                       <span className="group-icon">{getGroupIcon('fact')}</span>
                       <span>{getGroupTitle('fact')}</span>
-                      <span className="group-count">({groupedResults.totalFacts})</span>
+                      {!showOrderHint && (
+                        <span className="group-count">
+                          ({groupedResults.totalFacts})
+                        </span>
+                      )}
                     </div>
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
                   {/* дашборды под фактом ограничены, поэтому группа раскрывается без потолка высоты */}
-                  <GroupContent
-                    isExpanded={expandedGroups.has('facts')}
-                    isUnbounded
-                  >
-                    {expandedGroups.has('facts') &&
+                  <GroupContent isExpanded={isFactsGroupExpanded} isUnbounded>
+                    {showOrderHint && (
+                      <EmptyResults>
+                        {t('Выберите ордер, чтобы искать по фактам')}
+                      </EmptyResults>
+                    )}
+                    {!showOrderHint &&
+                      expandedGroups.has('facts') &&
                       groupedResults.facts.map(fact => (
                         <FactItem
                           key={`fact-${fact.ext_code}`}
                           data-test="tree-search-fact"
                         >
-                          <FactHeader>
+                          <FactHeader
+                            isExpanded={expandedFacts.has(fact.ext_code)}
+                            onClick={() => toggleFact(fact.ext_code)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleFact(fact.ext_code);
+                              }
+                            }}
+                          >
                             <span className="fact-name">{fact.name}</span>
                             <span className="fact-code">{fact.ext_code}</span>
+                            <span className="fact-count">
+                              ({fact.dashboards.length})
+                            </span>
+                            <Icons.RightOutlined
+                              className="expand-icon"
+                              iconSize="s"
+                            />
                           </FactHeader>
-                          {fact.dashboards
-                            .slice(0, MAX_DASHBOARDS_PER_FACT)
-                            .map((result, idx) =>
-                              renderDashboardItem(
-                                result,
-                                `fact-${fact.ext_code}-dashboard-${idx}`,
-                              ),
-                            )}
-                          {fact.dashboards.length > MAX_DASHBOARDS_PER_FACT && (
-                            <FactMoreDashboards>
-                              {t(
-                                'Ещё дашбордов: %s',
-                                fact.dashboards.length -
-                                  MAX_DASHBOARDS_PER_FACT,
+                          {/* свёрнутый факт не рендерит дашборды: у каждого картинка превью */}
+                          {expandedFacts.has(fact.ext_code) &&
+                            fact.dashboards
+                              .slice(0, MAX_DASHBOARDS_PER_FACT)
+                              .map((result, idx) =>
+                                renderDashboardItem(
+                                  result,
+                                  `fact-${fact.ext_code}-dashboard-${idx}`,
+                                ),
                               )}
-                            </FactMoreDashboards>
-                          )}
+                          {expandedFacts.has(fact.ext_code) &&
+                            fact.dashboards.length >
+                              MAX_DASHBOARDS_PER_FACT && (
+                              <FactMoreDashboards>
+                                {t(
+                                  'Ещё дашбордов: %s',
+                                  fact.dashboards.length -
+                                    MAX_DASHBOARDS_PER_FACT,
+                                )}
+                              </FactMoreDashboards>
+                            )}
                         </FactItem>
                       ))}
-                    {groupedResults.totalFacts > MAX_RESULTS_PER_GROUP && (
-                      <ResultsLimitMessage>
-                        {t(
-                          'Показано %s из %s. Уточните поиск для просмотра всех результатов.',
-                          MAX_RESULTS_PER_GROUP,
-                          groupedResults.totalFacts,
-                        )}
-                      </ResultsLimitMessage>
-                    )}
                   </GroupContent>
                 </ResultGroup>
               )}

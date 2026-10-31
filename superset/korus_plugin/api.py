@@ -1719,6 +1719,8 @@ class BooksRestApi(BaseSupersetApi):
           description: >-
             Возвращает справочник используемых фактов и список фактов для каждого
             доступного дашборда с учетом прав доступа и выбранного заказа.
+            В индекс попадают только факты из папок или с "EFF" в коде;
+            без заказа индекс пустой.
           responses:
             200:
               description: Dashboard facts index
@@ -1787,11 +1789,7 @@ class BooksRestApi(BaseSupersetApi):
                     sess.commit()
                     return self.response(200, result=result)
 
-            user_id = g.user.id
-            user_type_query = sess.query(ka.ExtIntUser.is_external).filter(ka.ExtIntUser.id == user_id).first()
-            is_external_user = user_type_query.is_external if user_type_query else True
-
-            if is_external_user and not order_id and not is_admin:
+            if not order_id:
                 result = build_dashboard_facts_index([], [], None)
                 sess.commit()
                 return self.response(200, result=result)
@@ -1857,6 +1855,7 @@ class BooksRestApi(BaseSupersetApi):
             ]
 
             order_facts_data = None
+            folder_codes = None
             # without dashboards the index is empty anyway: skip the order query
             if order_id and dashboards_data:
                 order_facts_raw = BiFactHelpers()._get_bi_facts_by_order_id(order_id)
@@ -1870,11 +1869,15 @@ class BooksRestApi(BaseSupersetApi):
                     }
                     for fact in order_facts_raw
                 ]
+                folder_codes = {
+                    link.ext_code for link in sess.query(ka.FactFolderLink.ext_code).all()
+                }
 
             result = build_dashboard_facts_index(
                 dashboards_data,
                 facts_data,
                 order_facts_data,
+                folder_codes=folder_codes,
             )
             sess.commit()
             return self.response(200, result=result)

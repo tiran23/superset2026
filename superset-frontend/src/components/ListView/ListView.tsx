@@ -566,6 +566,7 @@ function ListView<T extends object = any>({
                   favoriteStatus={treeFavoriteStatus}
                   outsideDashboards={outsideDashboards}
                   dashboardFacts={dashboardFacts}
+                  ordersInfo={ordersInfo}
                 />
               </div>
             )}

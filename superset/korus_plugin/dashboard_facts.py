@@ -686,6 +686,7 @@ def _dashboard_fact_codes_with_catalog(
     available_base_facts: Optional[set[str]],
     order_codes: Optional[set[str]],
     chart_uuids: Optional[dict] = None,
+    folder_codes: Optional[set[str]] = None,
 ) -> list[str]:
     if order_codes is not None and not order_codes:
         return []
@@ -721,6 +722,9 @@ def _dashboard_fact_codes_with_catalog(
     if order_codes is not None:
         result &= order_codes
 
+    if folder_codes is not None:
+        result = {code for code in result if code in folder_codes or "EFF" in code}
+
     return sorted(result)
 
 
@@ -730,11 +734,13 @@ def dashboard_fact_codes(
     facts: list[dict],
     order_facts: Optional[list[dict]],
     chart_uuids: Optional[dict] = None,
+    folder_codes: Optional[set[str]] = None,
 ) -> list[str]:
     """Facts of the dashboard facts table, over every value of its facts selector.
 
     form_datas carry `slice_id`; chart_uuids maps chart uuid to slice id, as the
-    selector config refers to charts by uuid.
+    selector config refers to charts by uuid. With folder_codes only facts linked
+    to a folder or with "EFF" in the code are kept; None keeps every fact.
     """
     catalog = _build_facts_catalog(facts)
     available_base_facts, order_codes = _prepare_order_sets(order_facts)
@@ -745,6 +751,7 @@ def dashboard_fact_codes(
         available_base_facts,
         order_codes,
         chart_uuids,
+        folder_codes,
     )
 
 
@@ -752,6 +759,7 @@ def build_dashboard_facts_index(
     dashboards: Iterable[dict],
     facts: list[dict],
     order_facts: Optional[list[dict]],
+    folder_codes: Optional[set[str]] = None,
 ) -> dict:
     catalog = _build_facts_catalog(facts)
     available_base_facts, order_codes = _prepare_order_sets(order_facts)
@@ -770,6 +778,7 @@ def build_dashboard_facts_index(
             available_base_facts,
             order_codes,
             dashboard.get("chart_uuids"),
+            folder_codes,
         )
         if codes:
             result_dashboards.append({"id": dashboard.get("id"), "facts": codes})
