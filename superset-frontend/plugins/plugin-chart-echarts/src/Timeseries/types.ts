@@ -51,6 +51,14 @@ export enum EchartsTimeseriesSeriesType {
   End = 'end',
 }
 
+export type LabelAlternation =
+  | 'auto'
+  | 'all'
+  | 'skip_1'
+  | 'skip_2'
+  | 'skip_3'
+  | 'edges';
+
 export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
@@ -103,6 +111,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;
+  labelCountHideThreshold?: LabelAlternation;
 } & LegendFormData &
   TitleFormData;
 

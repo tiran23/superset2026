@@ -27,10 +27,13 @@ import {
   AdhocColumn,
   AnnotationLayer,
   applyCustomSettings,
+  AXIS_ORIGINAL_VALUES,
+  AXIS_POINTS_BY_INDEX,
   AxisType,
   DynamicAxisBoundsSpec,
   OTHERS_SERIES_NAME,
   buildCustomFormatters,
+  createTotalsMatcher,
   CurrencyFormatter,
   ensureIsArray,
   GenericDataType,
@@ -49,7 +52,7 @@ import {
   isIntervalAnnotationLayer,
   isPhysicalColumn,
   isTimeseriesAnnotationLayer,
-  sortBySelector,
+  limitIndicesKeepingTotals,
   t,
   TimeseriesChartDataResponseResult,
   withFactStar,
@@ -243,7 +246,8 @@ export default function transformProps(
     zoomable,
     valueFontSize,
     stackedValueLabelsMode,
-    labelHideThreshold,
+    dynamicTotalHide,
+    labelCountHideThreshold,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
   const resolvedStackedValueLabelsMode =
     stackedValueLabelsMode || (onlyTotalLegacy ? 'total' : 'segments');
@@ -341,25 +345,46 @@ export default function transformProps(
   const factLimitAxisValues = rebasedData.map(
     row => row[substituteColumn || xAxisLabel],
   );
+  // 100% рынок/продукт: вне сортировки, первыми и всегда внутри лимита.
+  // Опознаём по самой оси, а не по подмене (x_axis_substitute)
+  const totalsRank =
+    createTotalsMatcher({ formData: rawFormData })?.rank ?? null;
+  const totalsRankAt = totalsRank
+    ? (index: number) =>
+        totalsRank([
+          rebasedData[index]?.[xAxisLabel],
+          rebasedData[index]?.[substituteColumn || xAxisLabel],
+        ])
+    : null;
   const factLimitedIndices = getFactLimitedIndices(
     factLimitAxisValues,
     factRowLimit,
     Boolean(substituteColumn),
+    totalsRankAt,
   );
+  // Лимит по оси без сортировки по факту при закреплении 100% тоже режем до
+  // сборки серий — уже по итоговому порядку (см. extractSeries). Без
+  // закрепления — прежний путь через applyFactLimitsToOptions
+  const axisRowLimit =
+    totalsRank && !factRowLimit && (!factLimitBy || factLimitBy === 'axis')
+      ? getFactLimit(rawFormData)
+      : null;
   // В ветке с явной осью limitByAxis выставлял axis.data = axisLabels.slice(0, limit)
   // отдельно от фильтра серий по вхождению — при дублях меток на оси остаётся
   // меньше, чем точек в сериях.
   const factLimitedAxisLabels =
     factLimitedIndices && substituteColumn && factRowLimit
       ? applyFactSortLimitAndMirror(factLimitAxisValues, {
-          keptIndices: factLimitAxisValues
-            .slice(0, factRowLimit)
-            .map((_value, index) => index),
+          keptIndices: limitIndicesKeepingTotals(
+            factLimitAxisValues.length,
+            factRowLimit,
+            totalsRankAt,
+          ),
           xAxisSortAsc: effectiveXAxisSortAsc,
         })
       : null;
 
-  const [rawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
+  const extractedSeries = extractSeries(
     rebasedData,
     {
       fillNeighborValue: stack && !forecastEnabled ? 0 : undefined,
@@ -381,27 +406,32 @@ export default function transformProps(
         ? xAxisSortSeriesAscending
         : undefined,
       enableCustomSort: true,
-      useSortByFact: formData.use_sort_by_fact,
+      // formData здесь в camelCase, snake_case-флаг есть только в rawFormData
+      useSortByFact: rawFormData?.use_sort_by_fact,
       factLimitedIndices,
+      totalsRank,
+      totalsKey: xAxisLabel,
+      axisRowLimit,
     },
     selectedSelectors,
   );
+  const [rawSeries, sortedTotalValues, minPositiveValue, rowOrder] =
+    extractedSeries;
 
-  const xAxisPointCount = rawSeries[0]?.data?.length ?? 0;
-  const labelsHidden =
-    labelHideThreshold != null &&
-    labelHideThreshold !== '' &&
-    xAxisPointCount > Number(labelHideThreshold);
+  const xAxisPointCount = Math.max(
+    0,
+    ...rawSeries.map(s => s.data?.length ?? 0),
+  );
 
   // thresholdValues выровнен по строкам rebasedData и читается форматтером как
-  // thresholdValues[dataIndex], но через extractSeries не проходит — применяем
-  // к нему то же преобразование, что и к строкам, иначе пороги скрытия подписей
-  // уедут на чужие категории. (showValueIndexes считается ниже уже по
-  // переупорядоченным rawSeries, ему правка не нужна.)
-  const alignedThresholdValues = applyFactSortLimitAndMirror(thresholdValues, {
-    keptIndices: factLimitedIndices,
-    xAxisSortAsc: effectiveXAxisSortAsc,
-  });
+  // thresholdValues[dataIndex], но через extractSeries не проходит — переносим
+  // на него итоговый порядок строк (сортировка, закрепление 100%, факт-лимит,
+  // зеркало), иначе пороги скрытия подписей уедут на чужие категории.
+  // (showValueIndexes считается ниже уже по переупорядоченным rawSeries, ему
+  // правка не нужна.)
+  const alignedThresholdValues = thresholdValues.length
+    ? rowOrder.map(index => thresholdValues[index])
+    : thresholdValues;
 
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
@@ -439,6 +469,60 @@ export default function transformProps(
     yAxisFormat,
     currencyFormat,
   );
+
+  const maxAbs = Math.max(0, ...sortedTotalValues.map(Math.abs));
+  const maxLabelChars = String(defaultFormatter(maxAbs)).length;
+
+  type LabelStep = 1 | 2 | 3 | 4 | 'edges';
+
+  const MANUAL_STEPS: Record<string, LabelStep> = {
+    all: 1,
+    skip_1: 2,
+    skip_2: 3,
+    skip_3: 4,
+    edges: 'edges',
+  };
+
+  const Y_AXIS_LABEL_PX = 45;
+
+  let cachedStep: LabelStep | undefined;
+  const resolveStep = (): LabelStep => {
+    if (cachedStep === undefined) {
+      cachedStep = computeLabelStep();
+    }
+    return cachedStep;
+  };
+
+  const computeLabelStep = (): LabelStep => {
+    if (labelCountHideThreshold && labelCountHideThreshold !== 'auto') {
+      return MANUAL_STEPS[labelCountHideThreshold];
+    }
+    if (!xAxisPointCount) return 1;
+
+    const size = isHorizontal
+      ? height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0)
+      : width -
+        Number(padding.left ?? 0) -
+        Number(padding.right ?? 0) -
+        Y_AXIS_LABEL_PX;
+
+    const slot = Math.max(size, 0) / xAxisPointCount;
+    const labelSize = isHorizontal
+      ? valueFontSize + 6
+      : maxLabelChars * valueFontSize + 9;
+
+    const step = Math.ceil(labelSize / slot);
+    return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
+  };
+
+  const lastIndex = xAxisPointCount - 1;
+
+  const isLabelVisible = (i: number) => {
+    const step = resolveStep();
+    return step === 'edges'
+      ? i === 0 || i === lastIndex
+      : (lastIndex - i) % step === 0;
+  };
 
   const array = ensureIsArray(chartProps.rawFormData?.time_compare);
   const inverted = invert(verboseMap);
@@ -486,9 +570,12 @@ export default function transformProps(
               metrics,
               labelMap?.[seriesName]?.[0],
             ) ?? defaultFormatter,
-        showValue: labelsHidden ? false : showValue,
+        showValue,
+        isLabelVisible,
         onlyTotal,
         stackedValueLabelsMode: resolvedStackedValueLabelsMode,
+        dynamicTotalHide,
+        percentScaledTotals: forcePercentFormatter,
         totalStackedValues: sortedTotalValues,
         positiveStackedValues,
         negativeStackedValues,
@@ -621,9 +708,7 @@ export default function transformProps(
           applyMin: applyDynamicMin,
           applyMax: applyDynamicMax,
           labelHeadroom:
-            Boolean(showValue) &&
-            !labelsHidden &&
-            resolvedStackedValueLabelsMode !== 'segments',
+            Boolean(showValue) && resolvedStackedValueLabelsMode !== 'segments',
           tickStep: valueAxisTickStep,
           seriesPredicate: (s: any) =>
             // annotation layers are drawn on the same axis but must not scale it
@@ -794,6 +879,16 @@ export default function transformProps(
     __dynamicAxisBounds: dynamicAxisBounds,
     // Факт-лимит уже применён к строкам выше
     __factLimitApplied: factLimitedIndices !== null,
+    // при подменённой оси: исходные значения оси по позициям категорий и
+    // признак, что точки адресуют категорию индексом (для limitByAxis)
+    ...(substituteColumn
+      ? {
+          [AXIS_ORIGINAL_VALUES]: rowOrder.map(
+            index => rebasedData[index]?.[xAxisLabel],
+          ),
+          [AXIS_POINTS_BY_INDEX]: true,
+        }
+      : {}),
     tooltip: {
       ...getDefaultTooltip(refs),
       show: !inContextMenu,

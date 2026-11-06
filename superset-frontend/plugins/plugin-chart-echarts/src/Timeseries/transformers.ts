@@ -26,6 +26,7 @@ import {
   IntervalAnnotationLayer,
   IsolatedColorScale,
   isTimeseriesAnnotationResult,
+  isTotalWithinHideRange,
   LegendState,
   SupersetTheme,
   TimeseriesAnnotationLayer,
@@ -155,8 +156,11 @@ export function transformSeries(
     stackIdSuffix?: string;
     yAxisIndex?: number;
     showValue?: boolean;
+    isLabelVisible?: (dataIndex: number) => boolean;
     onlyTotal?: boolean;
     stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';
+    dynamicTotalHide?: boolean;
+    percentScaledTotals?: boolean;
     legendState?: LegendState;
     formatter?: ValueFormatter;
     totalStackedValues?: number[];
@@ -188,8 +192,11 @@ export function transformSeries(
     stackIdSuffix,
     yAxisIndex = 0,
     showValue,
+    isLabelVisible = () => true,
     onlyTotal,
     stackedValueLabelsMode,
+    dynamicTotalHide,
+    percentScaledTotals,
     formatter,
     legendState,
     totalStackedValues = [],
@@ -293,6 +300,10 @@ export function transformSeries(
     plotType === 'bar' &&
     !!showValue;
   const isAreaExpand = stack === StackControlsValue.Expand;
+
+  const isTotalHidden = (totalValue: unknown) =>
+    Boolean(dynamicTotalHide) &&
+    isTotalWithinHideRange(totalValue, isAreaExpand || !!percentScaledTotals);
   const getTotalLabelPosition = (isNegativeTotal: boolean) =>
     isHorizontal
       ? isNegativeTotal
@@ -335,6 +346,7 @@ export function transformSeries(
         const axisValue = isHorizontal ? point[1] : point[0];
         acc.push({
           name: '',
+          xIndex: dataIndex,
           coord: isHorizontal
             ? [anchorValue, axisValue]
             : [axisValue, anchorValue],
@@ -391,6 +403,7 @@ export function transformSeries(
       fontSize: valueFontSize,
       formatter: (params: any) => {
         const { value, dataIndex, seriesIndex, seriesName } = params;
+        if (!isLabelVisible(dataIndex)) return '';
         const numericValue = isHorizontal ? value[0] : value[1];
         const isSelectedLegend = !legendState || legendState[seriesName];
         const isAreaExpand = stack === StackControlsValue.Expand;
@@ -418,7 +431,8 @@ export function transformSeries(
           return '';
         }
         if (seriesIndex === showValueIndexes[dataIndex]) {
-          return formatter(isAreaExpand ? 1 : totalStackedValues[dataIndex]);
+          const totalValue = isAreaExpand ? 1 : totalStackedValues[dataIndex];
+          return isTotalHidden(totalValue) ? '' : formatter(totalValue);
         }
         return '';
       },
@@ -440,7 +454,11 @@ export function transformSeries(
               distance: 6,
               color: 'black',
               fontSize: valueFontSize,
-              formatter: params => formatter(params.value as number),
+              formatter: params =>
+                !isLabelVisible((params.data as any)?.xIndex ?? -1) ||
+                isTotalHidden(params.value)
+                  ? ''
+                  : formatter(params.value as number),
             },
           }
         : undefined,
