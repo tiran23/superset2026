@@ -32,6 +32,7 @@ import {
   splitTextByMatches,
 } from 'src/utils/advancedSearch';
 import { Input as Search } from '../Input';
+import { Tooltip } from '../Tooltip';
 import {
   computeNodesForAction,
   NodeMenuAction,
@@ -389,9 +390,21 @@ export const Tree: React.FC<TreeProps> = ({
           );
 
           const showMenu = withNodeMenu && !searchValue;
+          const { tooltip } = item as DataNode & { tooltip?: string };
           const title = (
             <StyledNodeRow>
-              {highlightedTitle}
+              {tooltip ? (
+                <Tooltip
+                  title={
+                    <span style={{ whiteSpace: 'pre-line' }}>{tooltip}</span>
+                  }
+                  mouseEnterDelay={0.5}
+                >
+                  {highlightedTitle}
+                </Tooltip>
+              ) : (
+                highlightedTitle
+              )}
               {showMenu && renderNodeMenu(item)}
             </StyledNodeRow>
           );
