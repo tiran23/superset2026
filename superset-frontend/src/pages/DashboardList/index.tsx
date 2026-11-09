@@ -76,7 +76,11 @@ import { findPermission } from 'src/utils/findPermission';
 // import { ModifiedInfo } from 'src/components/AuditInfo';
 import { useGetOrdersInfo } from '../../hooks/orders/useGetOrdersInfo';
 import DashboardTreeView from './DashboardTreeView';
-import { useBooksTree, useDashboardsOutsideBooks } from './useBooksTree';
+import {
+  useBooksTree,
+  useDashboardFacts,
+  useDashboardsOutsideBooks,
+} from './useBooksTree';
 import ReleaseModal from '../../features/releaseNotes/ReleaseModal';
 
 const PAGE_SIZE = 25;
@@ -180,6 +184,7 @@ function DashboardList(props: DashboardListProps) {
     useState<CRUDDashboard | null>(null);
 
   const { data: treeData, loading: treeLoading } = useBooksTree(ordersInfo);
+  const dashboardFacts = useDashboardFacts(ordersInfo);
   const [showAllDashboards, setShowAllDashboards] = useState(false);
   const { data: outsideDashboards } = useDashboardsOutsideBooks(
     showAllDashboards,
@@ -1092,6 +1097,7 @@ function DashboardList(props: DashboardListProps) {
                 showAllDashboards={showAllDashboards}
                 onShowAllDashboardsChange={setShowAllDashboards}
                 stickyHeaderTop={listHeaderStickyTop}
+                dashboardFacts={dashboardFacts}
               />
             </>
           );

@@ -116,4 +116,65 @@ export function useDashboardsOutsideBooks(enabled: boolean = true, ordersInfo?: 
   };
 }
 
+export interface DashboardFactsIndex {
+  facts: Array<{
+    ext_code: string;
+    sdesc_ru: string;
+  }>;
+  dashboards: Array<{
+    id: number;
+    facts: string[];
+  }>;
+}
+
+export function useDashboardFacts(
+  ordersInfo?: OrdersInfo,
+): DashboardFactsIndex | null {
+  const [data, setData] = useState<DashboardFactsIndex | null>(null);
+
+  useEffect(() => {
+    setData(null);
+
+    if (ordersInfo && !ordersInfo.isOrdersLoaded) {
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    const fetchData = async () => {
+      try {
+        const queryParams: Record<string, any> = {};
+
+        if (ordersInfo?.selectedOrderId) {
+          queryParams.order_id = ordersInfo.selectedOrderId;
+        }
+
+        const url = `/api/v1/books/dashboard_facts/${
+          Object.keys(queryParams).length > 0
+            ? `?q=${rison.encode(queryParams)}`
+            : ''
+        }`;
+
+        const response = await SupersetClient.get({
+          endpoint: url,
+        });
+        if (!cancelled) {
+          setData(response.json.result ?? null);
+        }
+      } catch {
+        if (!cancelled) {
+          setData(null);
+        }
+      }
+    };
+
+    fetchData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ordersInfo]);
+
+  return data;
+}
 

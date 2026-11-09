@@ -1708,6 +1708,215 @@ class BooksRestApi(BaseSupersetApi):
             logger.exception("Error fetching dashboards outside books")
             return self.response_500(message=str(ex))
 
+    @expose("/dashboard_facts/", methods=("GET",))
+    @safe
+    @rison(books_tree_query_schema)
+    def get_dashboard_facts(self, **kwargs) -> Response:
+        """Получить индекс фактов по доступным дашбордам.
+        ---
+        get:
+          summary: Get dashboard facts index
+          description: >-
+            Возвращает справочник используемых фактов и список фактов для каждого
+            доступного дашборда с учетом прав доступа и выбранного заказа.
+            В индекс попадают только факты из папок или с "EFF" в коде,
+            кроме фактов с кодом на _TM, _TP или _COMP (без учета регистра);
+            без заказа индекс пустой. Факты идут в порядке дерева папок
+            (display_order папок и связей), факты без папки в конце по названию.
+          responses:
+            200:
+              description: Dashboard facts index
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: object
+                        properties:
+                          facts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                ext_code:
+                                  type: string
+                                sdesc_ru:
+                                  type: string
+                          dashboards:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                facts:
+                                  type: array
+                                  items:
+                                    type: string
+            401:
+              $ref: '#/components/responses/401'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            if g.user is None or g.user.is_anonymous:
+                return self.response_401()
+        except NoAuthorizationError:
+            return self.response_401()
+
+        from flask_appbuilder.models.sqla.interface import SQLAInterface
+        from sqlalchemy.orm import joinedload, load_only
+
+        from superset.bi_facts.helpers import BiFactHelpers
+        from superset.dashboards.filters import DashboardAccessFilter
+        import superset.korus_plugin.korus_custom_filters as kf
+        from superset.korus_plugin.dashboard_facts import build_dashboard_facts_index
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
+
+        query_params = kwargs.get('rison', {})
+        title_filter = query_params.get('title_or_slug')
+        favorite_filter = query_params.get('dashboard_is_favorite')
+        order_id = query_params.get('order_id')
+
+        sess: Session = appbuilder.get_session
+        try:
+            is_admin = security_manager.is_admin()
+
+            if not is_admin:
+                has_dashboard_read_permission = security_manager.can_access("can_read", "Dashboard")
+                if not has_dashboard_read_permission:
+                    result = build_dashboard_facts_index([], [], None)
+                    sess.commit()
+                    return self.response(200, result=result)
+
+            if not order_id:
+                result = build_dashboard_facts_index([], [], None)
+                sess.commit()
+                return self.response(200, result=result)
+
+            dashboard_datamodel = SQLAInterface(Dashboard, sess)
+            # only what the facts index reads; Slice.table is loaded eagerly by default
+            slices_option = joinedload(Dashboard.slices)
+            base_dashboard_query = sess.query(Dashboard).options(
+                load_only(Dashboard.id, Dashboard.json_metadata),
+                slices_option.load_only(Slice.id, Slice.uuid, Slice.params),
+                slices_option.lazyload(Slice.table),
+            )
+
+            dashboard_access_filter = DashboardAccessFilter("id", dashboard_datamodel)
+            base_dashboard_query = dashboard_access_filter.apply(base_dashboard_query, [])
+
+            korus_access_filter = kf.DashboardKorusAccessFilter("korus", dashboard_datamodel)
+            base_dashboard_query = korus_access_filter.apply(base_dashboard_query, kf.test_lambda())
+
+            if title_filter:
+                title_filter_obj = DashboardTitleOrSlugFilter("dashboard_title", dashboard_datamodel)
+                base_dashboard_query = title_filter_obj.apply(base_dashboard_query, title_filter)
+
+            if favorite_filter is not None:
+                fav_filter_obj = DashboardFavoriteFilter("id", dashboard_datamodel)
+                base_dashboard_query = fav_filter_obj.apply(base_dashboard_query, favorite_filter)
+
+            dashboards_data = []
+            for dash_obj in base_dashboard_query.all():
+                slices_data = []
+                chart_uuids = {}
+                for slc in dash_obj.slices or []:
+                    chart_uuids[str(slc.uuid)] = slc.id
+                    if not slc.params:
+                        continue
+                    try:
+                        form_data = json.loads(slc.params)
+                    except (ValueError, TypeError):
+                        logger.warning(
+                            "Failed to parse slice params JSON for slice_id=%s",
+                            slc.id,
+                        )
+                        continue
+                    if isinstance(form_data, dict):
+                        form_data['slice_id'] = slc.id
+                    slices_data.append(form_data)
+                dashboards_data.append({
+                    'id': dash_obj.id,
+                    'json_metadata': dash_obj.json_metadata,
+                    'slices': slices_data,
+                    'chart_uuids': chart_uuids,
+                })
+
+            facts_data = [
+                {
+                    'ext_code': fact.ext_code,
+                    'sdesc_ru': fact.sdesc_ru,
+                    'calc_rule_ecode': fact.calc_rule_ecode,
+                    'calc_rule_sql_parsed': fact.calc_rule_sql_parsed,
+                    'fact_type': fact.fact_type,
+                }
+                for fact in sess.query(ka.BiFactList).all()
+            ]
+
+            order_facts_data = None
+            folder_codes = None
+            folders_data = None
+            folder_links_data = None
+            # without dashboards the index is empty anyway: skip the order query
+            if order_id and dashboards_data:
+                order_facts_raw = BiFactHelpers()._get_bi_facts_by_order_id(order_id)
+                order_facts_data = [
+                    {
+                        'ext_code': fact.ext_code,
+                        'sdesc_ru': fact.sdesc_ru,
+                        'calc_rule_ecode': fact.calc_rule_ecode,
+                        'calc_rule_sql_parsed': fact.calc_rule_sql_parsed,
+                        'fact_type': fact.fact_type,
+                    }
+                    for fact in order_facts_raw
+                ]
+                folder_links_data = [
+                    {
+                        'ext_code': link.ext_code,
+                        'id_folder': link.id_folder,
+                        'display_order': link.display_order,
+                    }
+                    for link in sess.query(
+                        ka.FactFolderLink.ext_code,
+                        ka.FactFolderLink.id_folder,
+                        ka.FactFolderLink.display_order,
+                    ).all()
+                ]
+                folder_codes = {link['ext_code'] for link in folder_links_data}
+                folders_data = [
+                    {
+                        'id': folder.id,
+                        'parent_id': folder.parent_id,
+                        'name': folder.name,
+                        'display_order': folder.display_order,
+                    }
+                    for folder in sess.query(
+                        ka.FactFolder.id,
+                        ka.FactFolder.parent_id,
+                        ka.FactFolder.name,
+                        ka.FactFolder.display_order,
+                    ).all()
+                ]
+
+            result = build_dashboard_facts_index(
+                dashboards_data,
+                facts_data,
+                order_facts_data,
+                folder_codes=folder_codes,
+                folders=folders_data,
+                folder_links=folder_links_data,
+            )
+            sess.commit()
+            return self.response(200, result=result)
+
+        except Exception:
+            sess.rollback()
+            logger.error("Error getting dashboard facts", exc_info=True)
+            return self.response_500(message="Error getting dashboard facts")
+
 
 class KorusDashboardStateRestApi(BaseSupersetApi):
     """Приём действий пользователя на дашборде.
