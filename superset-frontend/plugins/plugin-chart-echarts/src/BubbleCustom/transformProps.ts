@@ -45,6 +45,7 @@ import { Refs } from '../types';
 import { parseAxisBound } from '../utils/controls';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPadding } from '../Timeseries/transformers';
+import { getTooltipNumberFormatter } from '../utils/formatters';
 import { convertInteger } from '../utils/convertInteger';
 import { NULL_STRING } from '../constants';
 import { resolveAxisTitleFromFactDict } from './utils';
@@ -153,6 +154,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     xAxisLabelRotation,
     yAxisLabelRotation,
     tooltipSizeFormat,
+    tooltipNumberFormat,
     opacity,
     showLegend,
     legendOrientation,
@@ -346,6 +348,7 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
   const xAxisFormatter = getNumberFormatter(xAxisFormat);
   const yAxisFormatter = getNumberFormatter(yAxisFormat);
   const tooltipSizeFormatter = getNumberFormatter(tooltipSizeFormat);
+  const tooltipNumberFormatter = getTooltipNumberFormatter(tooltipNumberFormat);
 
   const [xAxisMin, xAxisMax] = (xAxisBounds || []).map(parseAxisBound);
   const [yAxisMin, yAxisMax] = (yAxisBounds || []).map(parseAxisBound);
@@ -609,8 +612,8 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
           xAxisLabel,
           yAxisLabel,
           sizeLabel,
-          xAxisFormatter,
-          yAxisFormatter,
+          tooltipNumberFormatter ?? xAxisFormatter,
+          tooltipNumberFormatter ?? yAxisFormatter,
           tooltipSizeFormatter,
         ),
     },

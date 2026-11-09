@@ -59,6 +59,7 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   legendAdvancedSection,
+  tooltipNumberFormatControl,
 } from '../controls';
 
 const {
@@ -309,6 +310,12 @@ function createCustomizeSection(
           renderTrigger: true,
           description: t('Primary or secondary y-axis'),
         },
+      },
+    ],
+    [
+      {
+        ...tooltipNumberFormatControl,
+        name: `tooltipNumberFormat${controlSuffix}`,
       },
     ],
   ];

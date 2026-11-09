@@ -49,6 +49,7 @@ import {
   sanitizeHtml,
 } from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
+import { getTooltipNumberFormatter } from '../utils/formatters';
 import {
   DEFAULT_FORM_DATA as DEFAULT_PIE_FORM_DATA,
   EchartsPieChartProps,
@@ -194,6 +195,7 @@ export default function transformProps(
     metric = '',
     numberFormat,
     currencyFormat,
+    tooltipNumberFormat,
     dateFormat,
     outerRadius,
     showLabels,
@@ -362,7 +364,8 @@ export default function transformProps(
       formatter: (params: any) =>
         formatPieLabel({
           params: { ...params, name: formatFulldesc(params.name) },
-          numberFormatter,
+          numberFormatter:
+            getTooltipNumberFormatter(tooltipNumberFormat) ?? numberFormatter,
           nameFormatter,
           labelType: EchartsPieLabelType.KeyValuePercent,
           sanitizeName: true,

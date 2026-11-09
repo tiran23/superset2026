@@ -45,6 +45,7 @@ import {
   showHeaderComparisonPeriod,
   headerPeriodSource,
   headerPeriodMappingMode,
+  tooltipNumberFormatControl,
 } from '../controls';
 import { DEFAULT_FORM_DATA } from './types';
 
@@ -162,6 +163,7 @@ const config: ControlPanelConfig = {
           },
         ],
         ['currency_format'],
+        [tooltipNumberFormatControl],
         [
           {
             name: 'date_format',
