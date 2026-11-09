@@ -270,17 +270,7 @@ const FactHeader = styled.div<{ isExpanded: boolean }>`
   `}
 `;
 
-const FactMoreDashboards = styled.div`
-  ${({ theme }) => `
-    padding: ${theme.gridUnit}px ${theme.gridUnit * 3}px;
-    padding-bottom: ${theme.gridUnit * 2}px;
-    color: ${theme.colors.grayscale.base};
-    font-size: ${theme.typography.sizes.s}px;
-  `}
-`;
-
 const MAX_RESULTS_PER_GROUP = 30;
-const MAX_DASHBOARDS_PER_FACT = 10;
 
 interface SearchResult {
   type: 'dashboard' | 'book' | 'chapter';
@@ -470,9 +460,14 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
       if (!ids || ids.size === 0) {
         return;
       }
-      const matchingDashboards = dashboardResults.filter(r =>
-        ids.has((r.item as DashboardInTree).id),
-      );
+      // дашборд из нескольких глав показываем под фактом один раз
+      const seenIds = new Set<number>();
+      const matchingDashboards = dashboardResults.filter(r => {
+        const { id } = r.item as DashboardInTree;
+        if (!ids.has(id) || seenIds.has(id)) return false;
+        seenIds.add(id);
+        return true;
+      });
       if (matchingDashboards.length > 0) {
         items.push({
           ext_code: fact.ext_code,
@@ -502,8 +497,14 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
   const factSearchResults = useMemo(() => {
     if (!searchQuery || searchQuery.length < 2) return [];
 
+    // нечёткие ниже точных; внутри части порядок ответа (дерево папок), а не схожесть
+    const query = searchQuery.trim().toLowerCase();
+    const containsQuery = (fact: FactSearchResult) =>
+      (fact.name || '').toLowerCase().includes(query) ||
+      fact.ext_code.toLowerCase().includes(query);
+
     return factsFuse
-      .search(searchQuery)
+      .search(searchQuery.trim())
       .filter(fuseResult => {
         const matches = fuseResult.matches || [];
         return matches.some(match => {
@@ -513,7 +514,13 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
           return key === 'name' || key === 'ext_code';
         });
       })
-      .map(fuseResult => fuseResult.item);
+      .map(fuseResult => ({
+        item: fuseResult.item,
+        tier: containsQuery(fuseResult.item) ? 0 : 1,
+        index: fuseResult.refIndex,
+      }))
+      .sort((a, b) => a.tier - b.tier || a.index - b.index)
+      .map(({ item }) => item);
   }, [searchQuery, factsFuse]);
 
   const groupedResults = useMemo(() => {
@@ -819,7 +826,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     </div>
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
-                  {/* дашборды под фактом ограничены, поэтому группа раскрывается без потолка высоты */}
+                  {/* фактов и дашбордов под фактом может быть много, поэтому группа раскрывается без потолка высоты */}
                   <GroupContent isExpanded={isFactsGroupExpanded} isUnbounded>
                     {showOrderHint && (
                       <EmptyResults>
@@ -857,24 +864,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                           </FactHeader>
                           {/* свёрнутый факт не рендерит дашборды: у каждого картинка превью */}
                           {expandedFacts.has(fact.ext_code) &&
-                            fact.dashboards
-                              .slice(0, MAX_DASHBOARDS_PER_FACT)
-                              .map((result, idx) =>
-                                renderDashboardItem(
-                                  result,
-                                  `fact-${fact.ext_code}-dashboard-${idx}`,
-                                ),
-                              )}
-                          {expandedFacts.has(fact.ext_code) &&
-                            fact.dashboards.length >
-                              MAX_DASHBOARDS_PER_FACT && (
-                              <FactMoreDashboards>
-                                {t(
-                                  'Ещё дашбордов: %s',
-                                  fact.dashboards.length -
-                                    MAX_DASHBOARDS_PER_FACT,
-                                )}
-                              </FactMoreDashboards>
+                            fact.dashboards.map((result, idx) =>
+                              renderDashboardItem(
+                                result,
+                                `fact-${fact.ext_code}-dashboard-${idx}`,
+                              ),
                             )}
                         </FactItem>
                       ))}

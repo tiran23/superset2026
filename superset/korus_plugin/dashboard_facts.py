@@ -91,6 +91,12 @@ COLUMN_ARRAY_FIELDS = (
 )
 
 BASE_FACT_TYPE = "Базовый"
+# 100% market, 100% product, comparison period, combined too: not listed by the search
+SEARCH_EXCLUDED_SUFFIX_PATTERN = re.compile(r"_(TM|TP|COMP)\Z", re.IGNORECASE)
+NUMBER_RUN_PATTERN = re.compile(r"(\d+)")
+# ASCII punctuation in the primary order of the ICU root collation
+ICU_PUNCTUATION_ORDER = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$"
+CYRILLIC_ORDER = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
 
 
 class _FactsCatalog(NamedTuple):
@@ -724,6 +730,9 @@ def _dashboard_fact_codes_with_catalog(
 
     if folder_codes is not None:
         result = {code for code in result if code in folder_codes or "EFF" in code}
+        result = {
+            code for code in result if not SEARCH_EXCLUDED_SUFFIX_PATTERN.search(code)
+        }
 
     return sorted(result)
 
@@ -740,7 +749,8 @@ def dashboard_fact_codes(
 
     form_datas carry `slice_id`; chart_uuids maps chart uuid to slice id, as the
     selector config refers to charts by uuid. With folder_codes only facts linked
-    to a folder or with "EFF" in the code are kept; None keeps every fact.
+    to a folder or with "EFF" in the code are kept, and never facts whose code ends
+    with _TM, _TP or _COMP (any case); None keeps every fact.
     """
     catalog = _build_facts_catalog(facts)
     available_base_facts, order_codes = _prepare_order_sets(order_facts)
@@ -755,12 +765,97 @@ def dashboard_fact_codes(
     )
 
 
+def _char_weight(char: str) -> tuple[int, int]:
+    if char in CYRILLIC_ORDER:
+        return (2, CYRILLIC_ORDER.index(char))
+    if "a" <= char <= "z":
+        return (3, ord(char))
+    if char in ICU_PUNCTUATION_ORDER:
+        return (0, ICU_PUNCTUATION_ORDER.index(char))
+    return (0 if not char.isalnum() else 4, 1000 + ord(char))
+
+
+def _natural_name_key(name: str) -> tuple:
+    # same order as Intl.Collator("ru", numeric, base) on Russian and printable ASCII
+    key: list[tuple[int, int]] = []
+    parts = NUMBER_RUN_PATTERN.split(name.casefold().replace("ё", "е"))
+    for index, part in enumerate(parts):
+        if index % 2:
+            key.append((1, int(part)))
+        else:
+            key.extend(_char_weight(char) for char in part)
+    return tuple(key)
+
+
+def _display_order_key(display_order: Optional[int], name: str) -> tuple:
+    return (display_order is None, display_order or 0, _natural_name_key(name))
+
+
+def _folder_tree_fact_key(
+    folders: list[dict], folder_links: list[dict], facts_by_code: dict[str, dict]
+):
+    """Sort key for fact codes in the order of the fact folders tree.
+
+    Sibling folders and the facts of a folder go by display_order, empty ones
+    last, then by name; a folder lists its facts before its subfolders. Facts
+    outside the tree (no link, a link to a missing folder, a folder cut off from
+    the root) go last, by name.
+    """
+
+    def fact_name(code: str) -> str:
+        return (facts_by_code.get(code) or {}).get("sdesc_ru") or code
+
+    subfolders: dict[Optional[int], list[dict]] = {}
+    for folder in folders:
+        subfolders.setdefault(folder.get("parent_id"), []).append(folder)
+    links_by_folder: dict[int, list[dict]] = {}
+    for link in folder_links:
+        links_by_folder.setdefault(link["id_folder"], []).append(link)
+
+    positions: dict[str, int] = {}
+
+    def walk(parent_id: Optional[int]) -> None:
+        for folder in sorted(
+            subfolders.get(parent_id, []),
+            key=lambda f: (
+                _display_order_key(f.get("display_order"), f.get("name") or ""),
+                f["id"],
+            ),
+        ):
+            for link in sorted(
+                links_by_folder.get(folder["id"], []),
+                key=lambda link: (
+                    _display_order_key(
+                        link.get("display_order"), fact_name(link["ext_code"])
+                    ),
+                    link["ext_code"],
+                ),
+            ):
+                positions.setdefault(link["ext_code"], len(positions))
+            walk(folder["id"])
+
+    walk(None)
+    return lambda code: (
+        code not in positions,
+        positions.get(code, 0),
+        _natural_name_key(fact_name(code)),
+        code,
+    )
+
+
 def build_dashboard_facts_index(
     dashboards: Iterable[dict],
     facts: list[dict],
     order_facts: Optional[list[dict]],
     folder_codes: Optional[set[str]] = None,
+    folders: Optional[list[dict]] = None,
+    folder_links: Optional[list[dict]] = None,
 ) -> dict:
+    """Facts of the available dashboards for the dashboards search.
+
+    With folders and folder_links `facts` go in the folder tree order (see
+    _folder_tree_fact_key); without them, by code.
+    """
     catalog = _build_facts_catalog(facts)
     available_base_facts, order_codes = _prepare_order_sets(order_facts)
     facts_by_code = catalog.facts_by_code
@@ -789,7 +884,14 @@ def build_dashboard_facts_index(
             "ext_code": code,
             "sdesc_ru": facts_by_code[code].get("sdesc_ru"),
         }
-        for code in sorted(used_codes)
+        for code in (
+            sorted(used_codes)
+            if folders is None or folder_links is None
+            else sorted(
+                used_codes,
+                key=_folder_tree_fact_key(folders, folder_links, facts_by_code),
+            )
+        )
         if code in facts_by_code
     ]
 

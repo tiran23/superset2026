@@ -1719,8 +1719,10 @@ class BooksRestApi(BaseSupersetApi):
           description: >-
             Возвращает справочник используемых фактов и список фактов для каждого
             доступного дашборда с учетом прав доступа и выбранного заказа.
-            В индекс попадают только факты из папок или с "EFF" в коде;
-            без заказа индекс пустой.
+            В индекс попадают только факты из папок или с "EFF" в коде,
+            кроме фактов с кодом на _TM, _TP или _COMP (без учета регистра);
+            без заказа индекс пустой. Факты идут в порядке дерева папок
+            (display_order папок и связей), факты без папки в конце по названию.
           responses:
             200:
               description: Dashboard facts index
@@ -1856,6 +1858,8 @@ class BooksRestApi(BaseSupersetApi):
 
             order_facts_data = None
             folder_codes = None
+            folders_data = None
+            folder_links_data = None
             # without dashboards the index is empty anyway: skip the order query
             if order_id and dashboards_data:
                 order_facts_raw = BiFactHelpers()._get_bi_facts_by_order_id(order_id)
@@ -1869,15 +1873,41 @@ class BooksRestApi(BaseSupersetApi):
                     }
                     for fact in order_facts_raw
                 ]
-                folder_codes = {
-                    link.ext_code for link in sess.query(ka.FactFolderLink.ext_code).all()
-                }
+                folder_links_data = [
+                    {
+                        'ext_code': link.ext_code,
+                        'id_folder': link.id_folder,
+                        'display_order': link.display_order,
+                    }
+                    for link in sess.query(
+                        ka.FactFolderLink.ext_code,
+                        ka.FactFolderLink.id_folder,
+                        ka.FactFolderLink.display_order,
+                    ).all()
+                ]
+                folder_codes = {link['ext_code'] for link in folder_links_data}
+                folders_data = [
+                    {
+                        'id': folder.id,
+                        'parent_id': folder.parent_id,
+                        'name': folder.name,
+                        'display_order': folder.display_order,
+                    }
+                    for folder in sess.query(
+                        ka.FactFolder.id,
+                        ka.FactFolder.parent_id,
+                        ka.FactFolder.name,
+                        ka.FactFolder.display_order,
+                    ).all()
+                ]
 
             result = build_dashboard_facts_index(
                 dashboards_data,
                 facts_data,
                 order_facts_data,
                 folder_codes=folder_codes,
+                folders=folders_data,
+                folder_links=folder_links_data,
             )
             sess.commit()
             return self.response(200, result=result)
