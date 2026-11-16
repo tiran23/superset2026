@@ -17,10 +17,13 @@
  * under the License.
  */
 import { styled, t, useTheme } from '@superset-ui/core';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import { InputNumber } from 'src/components/Input';
-import { AntdCheckbox } from 'src/components';
+import { AntdCheckbox, AntdSelect } from 'src/components';
 import Button from 'src/components/Button';
+import { setAxisAlignGroups } from 'src/dashboard/reducers/customizeSlice';
+import { RootState } from 'src/dashboard/types';
 import {
   Action,
   ModalConfig,
@@ -32,6 +35,7 @@ import SwapsConfigurationLink from '../../SelectorsBar/SwapsModal/SwapsConfigura
 import { RecommendationInfo } from './RecommendationInfo';
 import { theme } from '../../../../../preamble';
 import { FactFilterConfigurationLink } from '../../SelectorsBar/FactFiltersModal';
+import { AxisAlignConfigurationLink } from '../../SelectorsBar/AxisAlignModal';
 
 const StyledLabel = styled.span`
   color: ${({ theme }) => theme.colors.grayscale.base};
@@ -243,6 +247,19 @@ const SelectorsConfigForm = ({
   showRecommendations,
 }: SelectorsConfigFormProps) => {
   const theme = useTheme();
+  const reduxDispatch = useDispatch();
+  const axisAlignGroups = useSelector(
+    (state: RootState) => state.customizeOptions.axisAlignGroups || [],
+  );
+  const [axisAlignChecked, setAxisAlignChecked] = useState(
+    () => axisAlignGroups.length > 0,
+  );
+
+  useEffect(() => {
+    if (axisAlignGroups.length > 0) {
+      setAxisAlignChecked(true);
+    }
+  }, [axisAlignGroups.length]);
 
   return (
     <StyledContainer>
@@ -421,22 +438,6 @@ const SelectorsConfigForm = ({
         </CollapsibleControl>
 
         <CollapsibleControl
-          checked={config.factsFiltersEnabled}
-          title={t('Filters')}
-          onChange={value =>
-            dispatch({
-              type: 'SET_FACTS_FILTERS_ENABLED',
-              value,
-            })
-          }
-        >
-          <FactFilterConfigurationLink>
-            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
-              {t('facts filters edit')}
-            </Button>
-          </FactFilterConfigurationLink>
-        </CollapsibleControl>
-        <CollapsibleControl
           checked={config.facts.isActive}
           title={t('Facts')}
           onChange={value =>
@@ -472,6 +473,33 @@ const SelectorsConfigForm = ({
         </CollapsibleControl>
 
         <CollapsibleControl
+          checked={config.factsFiltersEnabled}
+          title={t('Filters by facts')}
+          onChange={value =>
+            dispatch({
+              type: 'SET_FACTS_FILTERS_ENABLED',
+              value,
+            })
+          }
+        >
+          <FactFilterConfigurationLink>
+            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
+              {t('facts filters edit')}
+            </Button>
+          </FactFilterConfigurationLink>
+        </CollapsibleControl>
+        <CollapsibleControl
+          checked={config.byodEnabled}
+          title={t('Build Your Own Dashboard')}
+          onChange={value =>
+            dispatch({
+              type: 'SET_BYOD_ENABLED',
+              value,
+            })
+          }
+        />
+
+        <CollapsibleControl
           checked={config.defaultDashboardTab === 'filters'}
           title={t('Default Filters')}
           onChange={value =>
@@ -490,6 +518,47 @@ const SelectorsConfigForm = ({
             dispatch({ type: 'SET_ACTIVE', key: 'groupsEnabled', value })
           }
         />
+
+        <CollapsibleControl
+          checked={axisAlignChecked}
+          title={t('Axis align')}
+          onChange={value => {
+            setAxisAlignChecked(value);
+            if (!value) {
+              reduxDispatch(setAxisAlignGroups([]));
+            }
+          }}
+        >
+          <AxisAlignConfigurationLink>
+            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
+              {t('Axis align groups edit')}
+            </Button>
+          </AxisAlignConfigurationLink>
+        </CollapsibleControl>
+
+        <CollapsibleControl
+          checked={config.colorBindingEnabled}
+          title={t('Enable color binding')}
+          onChange={value =>
+            dispatch({ type: 'SET_COLOR_BINDING_ENABLED', value })
+          }
+        >
+          <AntdSelect
+            aria-label={t('Color binding source')}
+            value={config.colorBindingSource}
+            onChange={(value: 'market' | 'product') =>
+              dispatch({ type: 'SET_COLOR_BINDING_SOURCE', value })
+            }
+            style={{ width: 220 }}
+          >
+            <AntdSelect.Option value="market">
+              {t('Market selector')}
+            </AntdSelect.Option>
+            <AntdSelect.Option value="product">
+              {t('Product selector')}
+            </AntdSelect.Option>
+          </AntdSelect>
+        </CollapsibleControl>
       </Container>
     </StyledContainer>
   );

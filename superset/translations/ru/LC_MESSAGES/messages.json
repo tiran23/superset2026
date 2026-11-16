@@ -2425,6 +2425,7 @@
       "Filter your charts": ["Поиск"],
       "Filterable": ["Фильтруемый"],
       "Filters": ["Фильтры"],
+      "Filters by facts": ["Фильтры по фактам"],
       "Filters by columns": ["Фильтры по столбцам"],
       "Filters by metrics": ["Фильтры по мерам"],
       "Filters for comparison must have a value": [""],
