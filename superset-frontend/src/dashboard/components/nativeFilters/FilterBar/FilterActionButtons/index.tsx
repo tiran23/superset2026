@@ -71,6 +71,7 @@ const verticalStyle = (theme: SupersetTheme, width: number) => css`
 
   padding: ${theme.gridUnit * 4}px;
   padding-top: ${theme.gridUnit * 6}px;
+  padding-right: calc(${theme.gridUnit * 4}px + var(--sbw, 0px));
 
   background: linear-gradient(
     ${rgba(theme.colors.grayscale.light5, 0)},

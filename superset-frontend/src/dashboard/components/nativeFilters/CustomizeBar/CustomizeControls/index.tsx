@@ -1,5 +1,6 @@
 import { styled, t } from '@superset-ui/core';
-import React, { memo } from 'react';
+import React, { memo, useMemo, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Select } from 'src/components';
 import Checkbox from 'src/components/Checkbox';
@@ -8,14 +9,18 @@ import {
   CustomChartSetting,
   setChartSetting,
   setFactFilterDisabled,
+  setTempOthersEnabled,
   setShowLastNLevel,
   setTempAdditionalProductLevels,
   toggleOnltChartFlag,
+  setTempAdditionalSoftChars,
 } from 'src/dashboard/reducers/customizeSlice';
 import { RootState } from 'src/dashboard/types';
 import Button from 'src/components/Button';
 import { setChangesFlag } from 'src/dashboard/features/facts/factsSlice';
 import { PanelWithTooltip } from '../../components/PanelWithTooltip';
+import { SupersetClient } from '@superset-ui/core';
+import { useScrollbarWidth } from '../../FilterBar/useScrollBarWidth';
 
 interface CustomizeControlsBodyProps {
   className?: string;
@@ -60,6 +65,8 @@ export const CustomizeControlsBody = memo(
   ({ className, toggleFactFilterBar }: CustomizeControlsBodyProps) => {
     const dispatch = useDispatch();
 
+    const scrollRef = useScrollbarWidth();
+
     const customizeOptions = useSelector(
       (state: RootState) => state.customizeOptions.tempLastNOptions,
     );
@@ -93,7 +100,7 @@ export const CustomizeControlsBody = memo(
         arr.forEach((opt: any) => {
           const items =
             opt?.productMode === 'dynamic'
-              ? (opt.dynamicData?.items ?? [])
+              ? opt.dynamicData?.items ?? []
               : [opt];
           items.forEach((item: any) => {
             if (
@@ -118,6 +125,74 @@ export const CustomizeControlsBody = memo(
         }))
         .filter(h => h.items.length > 0);
     });
+    // выбранные пользователем плавающие характеристики
+    const tempAdditionalSoftChars = useSelector(
+      (state: RootState) => state.customizeOptions.tempAdditionalSoftChars ?? [],
+    );
+
+    // берем текущий order
+    const {
+      orders: { selectedValue: selectedOrder },
+    } = useSelector((state: RootState) => state.orders);
+
+    // значения селекторов, чтобы получить prod_tags из них
+    const selectors = useSelector(
+      (state: RootState) => state.selectors?.selectors ?? {},
+    );
+
+    // prod_tag выбранных продуктов — /chars/ фильтрует характеристики по ним
+    const prodTags = useMemo(() => {
+      const allSelected = [
+        ...(Array.isArray(selectors.product?.selectedOptions)
+          ? selectors.product.selectedOptions
+          : selectors.product?.selectedOptions
+            ? [selectors.product.selectedOptions]
+            : []),
+        ...(Array.isArray(selectors.productAll?.selectedOptions)
+          ? selectors.productAll.selectedOptions
+          : selectors.productAll?.selectedOptions
+            ? [selectors.productAll.selectedOptions]
+            : []),
+      ];
+      return allSelected
+        .flatMap((opt: any) =>
+          opt?.productMode === 'dynamic' && Array.isArray(opt.dynamicData?.items)
+            ? opt.dynamicData.items
+            : [opt],
+        )
+        .filter(
+          (opt: any) =>
+            opt?.value &&
+            opt?.hierarchyId != null &&
+            (opt?.productMode === 'advanced' || opt?.productMode === 'dynamic'),
+        )
+        .map((opt: any) => String(opt.value));
+    }, [selectors.product, selectors.productAll]);
+
+    // список доступных характеристик с бэка
+    const [availableSoftChars, setAvailableSoftChars] = useState<string[]>([]);
+
+    // конвертируем массив прод тегов в строку
+    const prodTagsKey = JSON.stringify(prodTags);
+
+    // делаем запрос на /chars/ api
+    useEffect(() => {
+      if (!selectedOrder || prodTags.length === 0) {
+        setAvailableSoftChars([]);
+        return;
+      }
+      SupersetClient.post({
+        endpoint: '/api/v1/chart/chars/',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rls_restriction: { column: 'order_id', value: selectedOrder.value },
+          prod_tags: prodTags,
+        }),
+      })
+        .then(({ json }) => setAvailableSoftChars(Object.keys(json ?? {})))
+        .catch(() => setAvailableSoftChars([]));
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedOrder, prodTagsKey]);
 
     const hasChartWithProductAttributeColumns = useSelector(
       (state: RootState) =>
@@ -125,6 +200,18 @@ export const CustomizeControlsBody = memo(
           (chart: any) =>
             chart?.form_data?.show_product_attribute_columns === true,
         ),
+    );
+
+    const charts = useSelector((state: RootState) => state.charts);
+    const tempOthersEnabled = useSelector(
+      (state: RootState) => state.customizeOptions.tempOthersEnabled !== false,
+    );
+    const hasChartWithOthers = useMemo(
+      () =>
+        Object.values(charts || {}).some(
+          (chart: any) => chart?.form_data?.addOthersInResult,
+        ),
+      [charts],
     );
 
     const typeOptions: Array<{
@@ -197,7 +284,7 @@ export const CustomizeControlsBody = memo(
     );
 
     return (
-      <div>
+      <div ref={scrollRef}>
         <StyledDiv>
           <PanelWithTooltip
             tooltip={{
@@ -233,6 +320,30 @@ export const CustomizeControlsBody = memo(
               'Constructor',
             )}
           </>
+        )}
+        {hasChartWithOthers && (
+          <StyledDivBlock>
+            <StyledDiv>
+              <PanelWithTooltip
+                tooltip={{
+                  title: t(
+                    'Turn Others on or off at once for every chart on this dashboard where it is configured',
+                  ),
+                }}
+              >
+                <StyledTitleBoldSpan>{t('Others')}</StyledTitleBoldSpan>
+              </PanelWithTooltip>
+            </StyledDiv>
+            <CheckboxDiv>
+              <Checkbox
+                checked={tempOthersEnabled}
+                onChange={() =>
+                  dispatch(setTempOthersEnabled(!tempOthersEnabled))
+                }
+              />
+              {t('Show Others')}
+            </CheckboxDiv>
+          </StyledDivBlock>
         )}
         {useFilters && (
           <>
@@ -279,32 +390,35 @@ export const CustomizeControlsBody = memo(
           </>
         )}
 
-        {hasChartWithProductAttributeColumns &&
-          availableHierarchies.length > 0 && (
-            <StyledDivBlock>
-              <StyledDiv>
-                <StyledTitleBoldSpan>
-                  {t('Product attribute columns')}
-                </StyledTitleBoldSpan>
-              </StyledDiv>
-              <StyledDiv>
-                <Select
-                  mode="multiple"
-                  header={
-                    <SelectorTip>{t('Select characteristics')}</SelectorTip>
-                  }
-                  value={tempAdditionalProductLevels}
-                  onChange={(newValues: string[]) =>
-                    dispatch(setTempAdditionalProductLevels(newValues))
-                  }
-                  options={Array.from(
-                    new Set(availableHierarchies.flatMap(h => h.items)),
-                  ).map(l => ({ value: l, label: l }))}
-                  placeholder={t('Select characteristics')}
-                />
-              </StyledDiv>
-            </StyledDivBlock>
-          )}
+        {hasChartWithProductAttributeColumns && availableHierarchies.length > 0 && (
+          <StyledDivBlock>
+            <StyledDiv>
+              <StyledTitleBoldSpan>
+                {t('Product attribute columns')}
+              </StyledTitleBoldSpan>
+            </StyledDiv>
+            <StyledDiv>
+              <Select
+                mode="multiple"
+                header={<SelectorTip>{t('Select characteristics')}</SelectorTip>}
+                value={[...tempAdditionalProductLevels, ...tempAdditionalSoftChars]}
+                onChange={(newValues: string[]) => {
+                  dispatch(setTempAdditionalProductLevels(
+                    newValues.filter(v => !availableSoftChars.includes(v)),
+                  )); // оставляем prod levels
+                  dispatch(setTempAdditionalSoftChars(
+                    newValues.filter(v => availableSoftChars.includes(v)),
+                  )); // оставляем soft_char
+                }}
+                options={[
+                  ...Array.from(new Set(availableHierarchies.flatMap(h => h.items))),
+                  ...availableSoftChars,
+                ].map(l => ({ value: l, label: l }))}
+                placeholder={t('Select characteristics')}
+              />
+            </StyledDiv>
+          </StyledDivBlock>
+        )}
 
         <StyledDivBlock>
           {bubbleCharts.map((chart: CustomChartSetting) => (
@@ -315,7 +429,6 @@ export const CustomizeControlsBody = memo(
                     t('Bubble chart settings')}
                 </StyledTitleBoldSpan>
               </StyledDivBlockSmall>
-
               <StyledDivBlockSmall>
                 <SelectorTip>{t('Max bubble size')}</SelectorTip>
                 <Select

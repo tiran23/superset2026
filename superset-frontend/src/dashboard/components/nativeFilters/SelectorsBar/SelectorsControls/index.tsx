@@ -1,20 +1,69 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
+import { Collapse } from 'antd';
+import { RightOutlined } from '@ant-design/icons';
 import Icons from 'src/components/Icons';
+import Button from 'src/components/Button';
 import { useSelector } from 'react-redux';
+import {
+  getSelectorQuantityForDimension,
+  canBuildYourOwnDashboard,
+} from 'src/dashboard/features/byod';
+import { RootState } from 'src/dashboard/types';
 import { formatFulldesc } from '../../FilterBar/utils';
+import { ByodLayoutConstructor } from '../ByodLayoutBar';
 import { SwapsSelector } from '../SwapsModal/SwapsSelector';
 import { GroupsSelector } from '../SwapsModal/GroupsSelector';
 import { SelectWithCustomDropdown } from '../../components/SelectWithCustomDropdown';
 import { theme } from '../../../../../preamble';
 import { Tooltip } from '../../../../../components/Tooltip';
 import SpinLoader from '../../components/SpinLoader';
+import { useFindScrollbarWidth } from '../hooks/useFindScrollBarWidth';
 
 const Wrapper = styled.div`
   display: flex;
   flex-direction: column;
   justify-content: start;
   gap: ${({ theme }) => theme.gridUnit * 3}px;
+`;
+
+const LayoutCollapse = styled(Collapse)`
+  ${({ theme }) => `
+    background: transparent;
+
+    .ant-collapse-item,
+    .ant-collapse-item > .ant-collapse-header {
+      border: none;
+      background: transparent;
+    }
+
+    .ant-collapse-header {
+      padding: 0 !important;
+      line-height: normal;
+    }
+
+    .layout-header-button.superset-button {
+      width: 100%;
+      position: relative;
+      pointer-events: none;
+    }
+
+    .ant-collapse-content-box {
+      padding: ${theme.gridUnit * 3}px 0 0 !important;
+    }
+  `}
+`;
+
+const HeaderArrow = styled.span`
+  position: absolute;
+  right: ${({ theme }) => theme.gridUnit * 3}px;
+  display: inline-flex;
+  color: inherit;
+  transition: transform 0.2s;
+
+  .layout-open & {
+    transform: rotate(90deg);
+  }
 `;
 
 const SelectorHeader = styled.div`
@@ -28,6 +77,12 @@ const SelectorTip = styled.div`
   color: ${({ theme }) => theme.colors.grayscale.light1};
   font-weight: 500;
   margin-bottom: 3px;
+`;
+
+const StyledTitleBoldSpan = styled.div`
+  font-size: ${({ theme }) => theme.typography.sizes.l}px;
+  font-weight: bold;
+  color: ${({ theme }) => theme.colors.primary.dark2};
 `;
 
 const StyledSelectorIcon = styled(Icons.Selector)`
@@ -82,6 +137,8 @@ const SelectorQuantityTip = ({ quantity }) => {
 };
 
 const SelectorsControls = ({ selectors, updateSelected }) => {
+  const scrollRef = useFindScrollbarWidth();
+  const [layoutOpen, setLayoutOpen] = useState(false);
   const lastNOptions = useSelector(
     state => state.customizeOptions.lastNOptions,
   );
@@ -89,6 +146,13 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
   const { isActive: isFactsActive } = useSelector(
     state => state.selectors.selectors.facts ?? {},
   );
+  const byodLayout = useSelector(
+    (state: RootState) => state.customizeOptions?.byodLayout,
+  );
+  const canByod = useSelector((state: RootState) =>
+    canBuildYourOwnDashboard(state.user?.roles),
+  );
+  const byodEnabled = Boolean(byodLayout?.enabled) && canByod;
   const dashboardId = useSelector<any, number>(
     ({ dashboardInfo }) => dashboardInfo?.id,
   );
@@ -109,6 +173,20 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
       Object.entries(selectors)
         .filter(([k, s]) => k.trim() !== 'facts')
         .map(([key, selector]) => {
+          const quantityKey =
+            key === 'market' || key === 'marketAll'
+              ? 'market'
+              : key === 'product' || key === 'productAll'
+                ? 'product'
+                : null;
+          const dashboardQuantity =
+            quantityKey && byodEnabled
+              ? getSelectorQuantityForDimension(
+                  byodLayout,
+                  quantityKey,
+                  selector.dashboardQuantity,
+                )
+              : selector.dashboardQuantity;
           const selectedOptionsArray = Array.isArray(selector.selectedOptions)
             ? selector.selectedOptions
             : selector.selectedOptions
@@ -118,8 +196,8 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
             selectedOptionsArray?.map(opt => opt.value),
           );
           const isOverLimit =
-            selector.dashboardQuantity > 1 &&
-            selectedOptionsArray.length >= selector.dashboardQuantity;
+            dashboardQuantity > 1 &&
+            selectedOptionsArray.length >= dashboardQuantity;
           const isProductKey = ['product', 'productAll'].includes(key);
 
           const hasDynamicWarning =
@@ -167,9 +245,11 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
           });
 
           const uniqueValue = Array.isArray(selector.selectedOptions)
-            ? Array.from(
-                new Set(selector.selectedOptions?.map(opt => opt.value)),
-              )
+            ? dashboardQuantity > 1
+              ? Array.from(
+                  new Set(selector.selectedOptions?.map(opt => opt.value)),
+                )
+              : selector.selectedOptions[0]?.value
             : selector.selectedOptions?.value;
 
           const ModalLink = selector.settingsModal;
@@ -182,7 +262,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
           return selector.isActive ? (
             <SelectWithCustomDropdown
               key={key}
-              mode={selector.dashboardQuantity > 1 ? 'multiple' : undefined}
+              mode={dashboardQuantity > 1 ? 'multiple' : undefined}
               value={uniqueValue}
               header={
                 ModalLink ? (
@@ -208,7 +288,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
                           />
                         </Tooltip>
                       )}
-                      {selector.dashboardQuantity > 1 && hasDynamicWarning && (
+                      {dashboardQuantity > 1 && hasDynamicWarning && (
                         <Tooltip placement="right" title={dynamicWarningTitle}>
                           <Icons.AlertSolid
                             iconSize="l"
@@ -218,16 +298,12 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
                       )}
                       {selector.isLoading && <SpinLoader size="s" />}
                     </div>
-                    <SelectorQuantityTip
-                      quantity={selector.dashboardQuantity}
-                    />
+                    <SelectorQuantityTip quantity={dashboardQuantity} />
                   </>
                 ) : (
                   <>
                     <SelectorHeader>{t(selector.name)}</SelectorHeader>
-                    <SelectorQuantityTip
-                      quantity={selector.dashboardQuantity}
-                    />
+                    <SelectorQuantityTip quantity={dashboardQuantity} />
                   </>
                 )
               }
@@ -237,16 +313,42 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
               options={limitedOptions}
               allowSelectAll
               showSelectionCounter
-              selectLimit={selector.dashboardQuantity || undefined}
+              selectLimit={dashboardQuantity || undefined}
               placeholder={t('Select a field')}
             />
           ) : null;
         }),
-    [selectors, formatTitle, updateSelected],
+    [selectors, formatTitle, updateSelected, byodLayout, byodEnabled],
   );
 
   return (
-    <Wrapper>
+    <Wrapper ref={scrollRef}>
+      {byodEnabled && (
+        <LayoutCollapse
+          ghost
+          className={layoutOpen ? 'layout-open' : undefined}
+          activeKey={layoutOpen ? ['byod-layout'] : []}
+          onChange={keys => {
+            const nextKeys = Array.isArray(keys) ? keys : [keys];
+            setLayoutOpen(nextKeys.includes('byod-layout'));
+          }}
+        >
+          <Collapse.Panel
+            key="byod-layout"
+            showArrow={false}
+            header={
+              <Button className="layout-header-button" showMarginRight={false}>
+                {t('Dashboard layout')}
+                <HeaderArrow>
+                  <RightOutlined />
+                </HeaderArrow>
+              </Button>
+            }
+          >
+            <ByodLayoutConstructor />
+          </Collapse.Panel>
+        </LayoutCollapse>
+      )}
       {mappedSelectors}
       {isFactsActive && <SwapsSelector />}
       {groupsEnabled && (
