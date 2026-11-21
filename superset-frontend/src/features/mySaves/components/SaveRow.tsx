@@ -18,7 +18,7 @@ const Row = styled.div<{ isLarge: boolean; hasThumbnail: boolean }>`
       `${CHECKBOX_SIZE - theme.gridUnit * 2}px`,
       hasThumbnail ? `${theme.gridUnit * 22}px` : null,
       'minmax(0, 1fr)',
-      `minmax(0, ${theme.gridUnit * 60}px)`,
+      `minmax(0, ${theme.gridUnit * 45}px)`,
       `minmax(0, ${theme.gridUnit * 40}px)`,
       `${ACTION_SIZE * 3 + 16}px`,
     ]
@@ -38,10 +38,12 @@ const Row = styled.div<{ isLarge: boolean; hasThumbnail: boolean }>`
   }
 `;
 
-const Column = styled.div`
+const Column = styled.div<{ alignEnd?: boolean }>`
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: ${({ alignEnd }) => (alignEnd ? 'flex-end' : 'stretch')};
+  text-align: ${({ alignEnd }) => (alignEnd ? 'right' : 'left')};
   gap: ${({ theme }) => theme.gridUnit * 1.5}px;
   min-width: 0;
 `;
@@ -146,7 +148,7 @@ export function SaveRow<T extends SaveItem>({
         />
         <Secondary>{details}</Secondary>
       </Column>
-      <Column>
+      <Column alignEnd>
         <MetaField
           label={t('Order')}
           value={item.order.name}
