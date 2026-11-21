@@ -203,7 +203,9 @@ def _table_position(
     if source_df is None:
         return None
 
-    additional_levels = set(form_data.get("additional_product_levels") or [])
+    additional_levels = set(form_data.get("additional_product_levels") or []) | set(
+        form_data.get("additional_soft_chars") or []
+    )
     logical_columns = [
         column for column in source_df.columns if column not in additional_levels
     ]

@@ -6,7 +6,7 @@ import Button from 'src/components/Button';
 import {styled, t} from '@superset-ui/core';
 import {Theme} from '@emotion/react';
 import Icons from 'src/components/Icons';
-import { getNearestAvailableYear, getYearBounds } from './yearUtils';
+import {getNearestAvailableYear, getYearBounds} from './yearUtils';
 
 const CalendarContainer = styled.div`
   width: ${({ theme }) => theme.gridUnit * 123}px;
@@ -218,7 +218,7 @@ function WeekDateInput({
 
   const [showYearSelector, setShowYearSelector] = useState(false);
   const { minYear, maxYear } = getYearBounds(availableYears, year);
-
+  
   const canGoLower = showYearSelector ? minYear < year - 5 : year > minYear;
   const canGoHigher = showYearSelector ? maxYear > year + 6 : year < maxYear;
 
@@ -250,7 +250,7 @@ function WeekDateInput({
     }
   };
 
-  const selectYear = newYear => {
+  const selectYear = (newYear) => {
     if (!availableYears.has(newYear)) {
       return;
     }

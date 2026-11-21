@@ -15,7 +15,10 @@ import {
   restoreSelectionsFromStorage,
   setSelectedSelection,
 } from '../../dashboard/reducers/selectionSetsSlice';
-import { saveSelectionToStorage } from '../../dashboard/reducers/utils/utils';
+import {
+  getSelectionsRestoreKey,
+  saveSelectionToStorage,
+} from '../../dashboard/reducers/utils/utils';
 import { theme } from '../../preamble';
 
 const Wrapper = styled.div`
@@ -71,7 +74,7 @@ export const SelectionSetsSelection = () => {
     ) {
       return;
     }
-    const currentKey = `${userId}:${companyId}:${orderId}`;
+    const currentKey = getSelectionsRestoreKey({ userId, companyId, orderId });
     if (lastRestoredKey.current !== currentKey) {
       lastRestoredKey.current = currentKey;
       dispatch(

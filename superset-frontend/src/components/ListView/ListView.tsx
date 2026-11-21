@@ -329,7 +329,15 @@ export interface ListViewProps<T extends object = any> {
   disableBulkSelect?: () => void;
   renderBulkSelectCopy?: (selects: any[]) => React.ReactNode;
   renderCard?: (row: T & { loading: boolean }) => React.ReactNode;
-  renderTree?: (filters?: any[], treeFilters?: any[], showAllDashboards?: boolean, expandAllRef?: React.MutableRefObject<(() => void) | null>, collapseAllRef?: React.MutableRefObject<(() => void) | null>, clearSelectionRef?: React.MutableRefObject<(() => void) | null>, clearBookFilterFn?: () => void) => React.ReactNode;
+  renderTree?: (
+    filters?: any[],
+    treeFilters?: any[],
+    showAllDashboards?: boolean,
+    expandAllRef?: React.MutableRefObject<(() => void) | null>,
+    collapseAllRef?: React.MutableRefObject<(() => void) | null>,
+    clearSelectionRef?: React.MutableRefObject<(() => void) | null>,
+    clearBookFilterFn?: () => void,
+  ) => React.ReactNode;
   cardSortSelectOptions?: Array<CardSortSelectOption>;
   defaultViewMode?: ViewModeType;
   highlightRowId?: number;
@@ -431,6 +439,7 @@ function ListView<T extends object = any>({
     if (viewMode === 'tree') {
       toggleAllRowsSelected(false);
     }
+
     const searchFilterIndex = filters.findIndex(f => f.input === 'search');
     if (searchFilterIndex >= 0) {
       applyFilterValue(searchFilterIndex, '');
@@ -438,9 +447,10 @@ function ListView<T extends object = any>({
   }, [viewMode, onViewModeChange, toggleAllRowsSelected]);
 
   // Для древовидного режима используем treeSelectedDashboards вместо selectedFlatRows
-  const effectiveSelectedRows = viewMode === 'tree' && treeSelectedDashboards.length > 0
-    ? treeSelectedDashboards.map(dashboard => ({ original: dashboard }))
-    : selectedFlatRows;
+  const effectiveSelectedRows =
+    viewMode === 'tree' && treeSelectedDashboards.length > 0
+      ? treeSelectedDashboards.map(dashboard => ({ original: dashboard }))
+      : selectedFlatRows;
   if (filterable) {
     const columnAccessors = columns.reduce(
       (acc, col) => ({ ...acc, [col.id || col.accessor]: true }),
@@ -481,7 +491,10 @@ function ListView<T extends object = any>({
     if (bookFilterIndex >= 0) {
       setTreeInternalFilters(prevFilters => {
         const newFilters = [...prevFilters];
-        newFilters[bookFilterIndex] = { ...newFilters[bookFilterIndex], value: undefined };
+        newFilters[bookFilterIndex] = {
+          ...newFilters[bookFilterIndex],
+          value: undefined,
+        };
         return newFilters;
       });
       treeFilterControlsRef.current?.clearFilters();
@@ -489,8 +502,10 @@ function ListView<T extends object = any>({
   }, [treeFilters]);
 
   const cardViewEnabled = Boolean(renderCard);
-  
-  const [treeInternalFilters, setTreeInternalFilters] = useState<InternalFilter[]>(
+
+  const [treeInternalFilters, setTreeInternalFilters] = useState<
+    InternalFilter[]
+  >(
     treeFilters.map(filter => ({
       id: filter.id,
       operator: filter.operator || FilterOperator.Equals,
@@ -547,27 +562,45 @@ function ListView<T extends object = any>({
             {filterable && (
               <FilterControls
                 ref={filterControlsRef}
-                filters={viewMode === 'tree' ? filters.map(f => f.input === 'search' ? { ...f, input: undefined } : f) : filters}
+                filters={
+                  viewMode === 'tree'
+                    ? filters.map(f =>
+                        f.input === 'search' ? { ...f, input: undefined } : f,
+                      )
+                    : filters
+                }
                 internalFilters={internalFilters}
                 updateFilterValue={applyFilterValue}
               />
             )}
-            {viewMode === 'tree' && treeData?.books && treeSearchSelectRef?.current && (
-              <div className="tree-search-control">
-                <TreeSearch
-                  books={treeData.books}
-                  onSelect={treeSearchSelectRef.current}
-                  filters={internalFilters}
-                  treeFilters={treeInternalFilters}
-                  showAllDashboards={showAllDashboards}
-                  favoriteStatus={treeFavoriteStatus}
-                  outsideDashboards={outsideDashboards}
-                />
-              </div>
-            )}
+            {viewMode === 'tree' &&
+              treeData?.books &&
+              treeSearchSelectRef?.current && (
+                <div className="tree-search-control">
+                  <TreeSearch
+                    books={treeData.books}
+                    onSelect={treeSearchSelectRef.current}
+                    filters={internalFilters}
+                    treeFilters={treeInternalFilters}
+                    showAllDashboards={showAllDashboards}
+                    favoriteStatus={treeFavoriteStatus}
+                    outsideDashboards={outsideDashboards}
+                  />
+                </div>
+              )}
             {viewMode === 'tree' && treeFilters.length > 0 && (
               <>
-                <div style={{ display: 'inline-flex', flexDirection: 'column' as const, alignItems: 'flex-start', opacity: showAllDashboards ? 0.5 : 1, pointerEvents: showAllDashboards ? 'none' : 'auto', width: SELECT_WIDTH * 1.5 }} className="tree-book-filter-wide">
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    flexDirection: 'column' as const,
+                    alignItems: 'flex-start',
+                    opacity: showAllDashboards ? 0.5 : 1,
+                    pointerEvents: showAllDashboards ? 'none' : 'auto',
+                    width: SELECT_WIDTH * 1.5,
+                  }}
+                  className="tree-book-filter-wide"
+                >
                   <FilterControls
                     ref={treeFilterControlsRef}
                     filters={treeFilters}
@@ -708,15 +741,17 @@ function ListView<T extends object = any>({
               columnsForWrapText={columnsForWrapText}
             />
           )}
-          {viewMode === 'tree' && renderTree && renderTree(
-            internalFilters, 
-            treeInternalFilters, 
-            showAllDashboards,
-            treeExpandAllRef,
-            treeCollapseAllRef,
-            treeClearSelectionRef,
-            clearBookFilter
-          )}
+          {viewMode === 'tree' &&
+            renderTree &&
+            renderTree(
+              internalFilters,
+              treeInternalFilters,
+              showAllDashboards,
+              treeExpandAllRef,
+              treeCollapseAllRef,
+              treeClearSelectionRef,
+              clearBookFilter,
+            )}
           {!loading && rows.length === 0 && (
             <EmptyWrapper className={viewMode}>
               {query.filters ? (

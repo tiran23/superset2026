@@ -1,22 +1,13 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { SupersetClient } from '@superset-ui/core';
-import rison from 'rison';
+import {
+  fetchUserCompanyOptions,
+  fetchUserOrderOptions,
+} from 'src/features/user/api';
+import { OptionType } from 'src/features/user/types';
 import { getFromStorage } from './utils/utils';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 
-export type OptionType = {
-  id: number;
-  label: string;
-  value: number;
-  isOnHold?: boolean;
-  isFavorite?: boolean;
-};
-type ILookupItem = {
-  id: number;
-  name: string;
-  on_hold?: boolean;
-  is_favorite?: boolean;
-};
 export type SliceKey = 'orders' | 'companies';
 
 type CommonEntityState = {
@@ -46,23 +37,12 @@ const initialState: OrdersStateType = {
   },
 };
 
-const mapToOptionType = (option: ILookupItem): OptionType => ({
-  id: option.id,
-  label: option.name,
-  value: option.id,
-  isOnHold: option.on_hold,
-  isFavorite: option.is_favorite,
-});
-
 export const getUserCompanies = createAsyncThunk<{
   options: OptionType[];
   selected: OptionType | null;
 }>('companies/getUserCompanies', async () => {
   try {
-    const res = await SupersetClient.get({
-      endpoint: `/api/v1/me/companies/`,
-    });
-    const options = res.json.result.companies.map(mapToOptionType);
+    const options = await fetchUserCompanyOptions();
     const stored = getFromStorage<OptionType | null>(
       ORDERS_STORAGE_KEYS.companies,
       null,
@@ -83,14 +63,7 @@ export const getUserOrders = createAsyncThunk<
   { companyId: number; dashboardId?: number }
 >('orders/getUserOrders', async ({ companyId, dashboardId }) => {
   try {
-    const params: Record<string, any> = { company_id: companyId };
-    if (dashboardId) {
-      params.dashboard_id = dashboardId;
-    }
-    const res = await SupersetClient.get({
-      endpoint: `/api/v1/me/orders/?q=${rison.encode(params)}`,
-    });
-    const options: OptionType[] = res.json.result.orders.map(mapToOptionType);
+    const options = await fetchUserOrderOptions({ companyId, dashboardId });
     const storedOrder = getFromStorage<OptionType>(
       ORDERS_STORAGE_KEYS.orders,
       null,
@@ -111,10 +84,7 @@ export const getFilteredCompanies = createAsyncThunk<
   string
 >('companies/getFilteredCompanies', async (query = '') => {
   try {
-    const res = await SupersetClient.get({
-      endpoint: `/api/v1/me/companies/?s=${query}`,
-    });
-    const options = res.json.result.companies.map(mapToOptionType);
+    const options = await fetchUserCompanyOptions(query);
     return { options };
   } catch {
     return { options: [] };
@@ -128,14 +98,11 @@ export const getFilteredOrders = createAsyncThunk<
   'orders/getFilteredOrders',
   async ({ companyId, query = '', dashboardId }) => {
     try {
-      const params: Record<string, any> = { company_id: companyId, s: query };
-      if (dashboardId) {
-        params.dashboard_id = dashboardId;
-      }
-      const res = await SupersetClient.get({
-        endpoint: `/api/v1/me/orders/?q=${rison.encode(params)}`,
+      const options = await fetchUserOrderOptions({
+        companyId,
+        dashboardId,
+        query,
       });
-      const options = res.json.result.orders.map(mapToOptionType);
       return { options };
     } catch {
       return { options: [], selected: null };
@@ -167,6 +134,12 @@ const setFavoriteInLists = (
     }),
   );
 };
+
+// Ответ по компании, которую уже сменили, устарел: иначе он перетрёт ордер,
+// выбранный позже (переключение в шапке, набор из ссылки), ордером чужой
+// компании
+const isStaleOrdersRequest = (state: OrdersStateType, companyId: number) =>
+  companyId !== state.companies.selectedValue?.id;
 
 export const ordersSlice = createSlice({
   name: 'ordersSlice',
@@ -207,6 +180,7 @@ export const ordersSlice = createSlice({
     });
 
     builder.addCase(getUserOrders.fulfilled, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
       // сбрасываем фильтр избранного, если среди ордеров компании нет избранных
       if (
         state.orders.favoritesOnly &&
@@ -238,7 +212,8 @@ export const ordersSlice = createSlice({
     builder.addCase(getFilteredOrders.rejected, state => {
       state.orders.loaded = true;
     });
-    builder.addCase(getUserOrders.rejected, state => {
+    builder.addCase(getUserOrders.rejected, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
       state.orders.loaded = true;
     });
 

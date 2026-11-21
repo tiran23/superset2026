@@ -984,6 +984,8 @@ export const findPeriodMappingOption = (
       option.period_variant.split(PERIOD_MAP_JOIN_SYMBOL).includes(variant),
   );
 
+type PeriodRole = 'period' | 'comparison' | 'comparison_prev';
+
 export const addPeriodNameMapping = (
   formData = {
     group_by_period: false,
@@ -1022,7 +1024,7 @@ export const addPeriodNameMapping = (
   } = formData;
 
   if (!group_by_period || data.length === 0) {
-    return { data, periodValues: undefined };
+    return { data, periodValues: undefined, periodRoleByLabel: {} };
   }
 
   const { period, comparisonPeriod } = selectors;
@@ -1201,5 +1203,21 @@ export const addPeriodNameMapping = (
       item[periodKey] = resultValue.join(' - ');
     }
   });
-  return { data, periodValues: finalPeriodValues };
+
+  const periodRoleByLabel: Record<string, PeriodRole> = {};
+  const assignPeriodRole = (label: unknown, role: PeriodRole) => {
+    if (typeof label !== 'string') return;
+    const key = label.trim().toLowerCase();
+    if (key) periodRoleByLabel[key] = role;
+  };
+  if (useComparisonPeriodPrev) {
+    assignPeriodRole(finalPeriodValues[0], 'comparison_prev');
+    assignPeriodRole(finalPeriodValues[1], 'comparison');
+    assignPeriodRole(finalPeriodValues[2], 'period');
+  } else {
+    assignPeriodRole(finalPeriodValues[0], 'comparison');
+    assignPeriodRole(finalPeriodValues[1], 'period');
+  }
+
+  return { data, periodValues: finalPeriodValues, periodRoleByLabel };
 };

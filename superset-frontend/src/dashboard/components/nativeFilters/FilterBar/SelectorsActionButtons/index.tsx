@@ -16,9 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+
 import { css, SupersetTheme, t } from '@superset-ui/core';
 import { rgba } from 'emotion-rgba';
-import React from 'react';
+import React, { useRef } from 'react';
 import Button from 'src/components/Button';
 import { OPEN_FILTER_BAR_WIDTH } from 'src/dashboard/constants';
 import { FilterBarOrientation } from 'src/dashboard/types';

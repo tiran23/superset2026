@@ -83,14 +83,24 @@ import { getUserCompanies } from '../reducers/ordersSlice';
 import {
   getExternalCodes,
   getPeriodMappings,
+  setByodLayout,
   setFactFilterDatasource,
   setFactFilterEnabled,
   setFactFilterSettings,
+  setAxisAlignGroups,
+  setColorBinding,
+  COLOR_BINDING_SELECTOR_TYPE,
+  DEFAULT_COLOR_BINDING,
 } from '../reducers/customizeSlice';
+import {
+  BYOD_SELECTOR_TYPE,
+  buildEnabledByodLayout,
+  createEmptyByodLayout,
+} from '../features/byod';
+import { formatByodWarning } from '../features/byod/warningMessages';
 import { resolveFactSwapsForOrder } from '../features/facts/utils';
 
 export const DashboardPageIdContext = React.createContext('');
-// реакт контекст для готовности показать факты
 export const DashboardBiFactsReadinessContext = React.createContext(false);
 
 const DashboardBuilder = React.lazy(
@@ -117,7 +127,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
     ({ dashboardInfo }) =>
       dashboardInfo && Object.keys(dashboardInfo).length > 0,
   );
-  const { addDangerToast } = useToasts();
+  const { addDangerToast, addWarningToast } = useToasts();
   const { result: dashboard, error: dashboardApiError } =
     useDashboard(idOrSlug);
   const { result: charts, error: chartsApiError } =
@@ -230,6 +240,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           );
           const factIds = [];
           const selectorsToGet = [];
+          let byodEnabledFromConfig = false;
 
           if (factsSelector) {
             // Доступность фактов зависит от ордера, поэтому тот же пересчёт
@@ -264,6 +275,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           //     factsSelector.column_name,
           //   );
           // }
+          // Reset axis-align groups unless metadata provides a fresh config
+          dispatch(setAxisAlignGroups([]));
+          dispatch(setColorBinding({ ...DEFAULT_COLOR_BINDING }));
           selector_configuration.forEach(el => {
             if (el.type_selector === 'customize_options') {
               dispatch(setDefaultDashboardTab(el.defaultTab || 'selectors'));
@@ -277,6 +291,40 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               dispatch(setFactFilterSettings(el.filter_settings || []));
               dispatch(setFactFilterEnabled(el.selected || false));
               dispatch(setFactFilterDatasource(el.datasource || undefined));
+            }
+            if (el.type_selector === BYOD_SELECTOR_TYPE) {
+              byodEnabledFromConfig = Boolean(el.selected);
+            }
+
+            if (el.type_selector === COLOR_BINDING_SELECTOR_TYPE) {
+              dispatch(
+                setColorBinding({
+                  enabled: Boolean(el.selected),
+                  source: el.source === 'market' ? 'market' : 'product',
+                }),
+              );
+            }
+
+            if (el.type_selector === 'axis_align') {
+              const resolvedGroups = (el.groups || []).map((group: any) => {
+                const chartIds =
+                  Array.isArray(group.chartUuids) && group.chartUuids.length
+                    ? group.chartUuids
+                        .map((uuid: string) =>
+                          charts?.find((chart: any) => chart.uuid === uuid),
+                        )
+                        .filter(Boolean)
+                        .map((chart: any) => Number(chart.id))
+                    : (group.chartIds || []).map(Number);
+                return {
+                  id: group.id,
+                  name: group.name,
+                  chartIds,
+                  chartUuids: group.chartUuids,
+                  syncYAxis: Boolean(group.syncYAxis),
+                };
+              });
+              dispatch(setAxisAlignGroups(resolvedGroups));
             }
             if (el.type_selector === selectorType.period) {
               if (el.selected) {
@@ -397,6 +445,17 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           });
           dispatch(updateInitialSelectorsToGet(selectorsToGet));
           dispatch(updateSelectorsToGet(selectorsToGet));
+          if (byodEnabledFromConfig) {
+            const { layout, warnings } = buildEnabledByodLayout(charts);
+            dispatch(setByodLayout(layout));
+            warnings.forEach(warning =>
+              addWarningToast(formatByodWarning(warning)),
+            );
+          } else {
+            dispatch(setByodLayout(createEmptyByodLayout()));
+          }
+        } else {
+          dispatch(setByodLayout(createEmptyByodLayout()));
         }
         dispatch(setSelectorsInfoLoaded(true));
         setBiFactsReady(true);

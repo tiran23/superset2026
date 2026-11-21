@@ -16,9 +16,10 @@
 # under the License.
 import json
 import re
+from datetime import datetime
 from typing import Any, Union
 
-from marshmallow import Schema, fields, post_dump, post_load, pre_load
+from marshmallow import fields, post_dump, post_load, pre_load, Schema
 from marshmallow.validate import Length, ValidationError
 
 from superset import security_manager
@@ -62,7 +63,8 @@ json_metadata_description = (
     " specific parameters."
 )
 published_description = (
-    "Determines whether or not this dashboard is visible in the list of all dashboards."
+    "Determines whether or not this dashboard is visible in "
+    "the list of all dashboards."
 )
 charts_description = (
     "The names of the dashboard's charts. Names are used for legacy reasons."
@@ -212,10 +214,10 @@ class DashboardGetResponseSchema(Schema):
             del serialized["owners"]
             del serialized["changed_by_name"]
             del serialized["changed_by"]
-
+        
         # Загружаем описание и URL картинки дашборда из extra_meta.dashboard_description
         dashboard_id = serialized.get("id")
-
+        
         if dashboard_id:
             desc_record = (
                 db.session.query(km.DashboardDescription)
@@ -226,15 +228,19 @@ class DashboardGetResponseSchema(Schema):
                 serialized["dashboard_description"] = desc_record.description
                 # URL картинки (если она есть)
                 if desc_record.image:
-                    serialized["dashboard_image_url"] = (
-                        f"/api/v1/dashboard/{dashboard_id}/custom_image/"
+                    from superset.models.dashboard import Dashboard
+
+                    changed_on = serialized.get("changed_on")
+                    serialized["dashboard_image_url"] = Dashboard.custom_image_url(
+                        dashboard_id,
+                        datetime.fromisoformat(changed_on) if changed_on else None,
                     )
                 else:
                     serialized["dashboard_image_url"] = None
             else:
                 serialized["dashboard_description"] = None
                 serialized["dashboard_image_url"] = None
-
+        
         return serialized
 
 

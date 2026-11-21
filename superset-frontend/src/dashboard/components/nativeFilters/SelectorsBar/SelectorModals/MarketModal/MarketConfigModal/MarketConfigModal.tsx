@@ -16,22 +16,25 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, {useEffect, useMemo, useState} from 'react';
-import {isEqual} from 'lodash';
-import {css, styled, t, useTheme} from '@superset-ui/core';
-import {useSelector} from 'react-redux';
+import React, { useEffect, useMemo, useState } from 'react';
+import { isEqual } from 'lodash';
+import { css, styled, t, useTheme } from '@superset-ui/core';
+import { useSelector } from 'react-redux';
 import Icons from 'src/components/Icons';
 import ErrorBoundary from 'src/components/ErrorBoundary';
-import {StyledModal} from 'src/components/Modal';
+import { StyledModal } from 'src/components/Modal';
 import useEffectEvent from 'src/hooks/useEffectEvent';
-import type {DataNode, TreeProps} from 'antd/es/tree';
+import type { DataNode, TreeProps } from 'antd/es/tree';
 import Footer from 'src/dashboard/components/nativeFilters/components/Footer/Footer';
 import { matchesSearch, parseSearchQuery } from 'src/utils/advancedSearch';
-import {selectorModalType, selectorName,} from 'src/dashboard/components/nativeFilters/constants';
+import {
+  selectorModalType,
+  selectorName,
+} from 'src/dashboard/components/nativeFilters/constants';
 import MarketConfigurePane from './MarketConfigurePane';
-import {getTextFromElement} from '../../utils';
-import {SelectionInfoType} from '../../types';
-import {Tree} from "../../../../../../../components/Tree";
+import { getTextFromElement } from '../../utils';
+import { SelectionInfoType } from '../../types';
+import { Tree } from '../../../../../../../components/Tree';
 
 const MODAL_MARGIN = 16;
 const MIN_WIDTH = 880;
@@ -92,7 +95,7 @@ function MarketConfigModal({
   onCancel,
 }: MarketConfigModalProps) {
   const { options, dictOptions: treeData } = useSelector(
-    (state) => state.selectors.selectors[modalType],
+    state => state.selectors.selectors[modalType],
   );
   const { constructorQuantity } = useSelector(
     state => state.selectors.selectors.market,
@@ -322,6 +325,7 @@ function MarketConfigModal({
         >
           <Footer
             applyTitle="Apply"
+            dimBackground
             onDismiss={() => setSaveAlertVisible(false)}
             onCancel={handleCancel}
             handleSave={handleSave}

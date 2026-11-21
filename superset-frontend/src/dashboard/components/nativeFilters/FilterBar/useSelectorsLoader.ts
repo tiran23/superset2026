@@ -1,6 +1,6 @@
 import { SupersetClient, t, useTheme } from '@superset-ui/core';
 import { useEffect, useRef } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { message } from 'antd';
 import {
   setRequiresChartUpdate,
@@ -11,7 +11,9 @@ import {
   applyConfig,
   LastNOptionsType,
   ProductGroupOption,
+  restoreByodLayout,
   restoreFactFilters,
+  restoreOthersEnabled,
   setProductGroupOptions,
 } from 'src/dashboard/reducers/customizeSlice';
 import {
@@ -24,6 +26,7 @@ import {
   resolveFactSwapsForOrder,
 } from 'src/dashboard/features/facts/utils';
 import { ChartSwap, GroupSwap } from 'src/dashboard/features/facts/types';
+import { mergeStoredByodLayout, canBuildYourOwnDashboard } from 'src/dashboard/features/byod';
 import { RootState } from 'src/dashboard/types';
 import {
   shouldLogDashboardOpen,
@@ -31,6 +34,7 @@ import {
 } from 'src/dashboard/util/businessLogging';
 import { InitialState } from 'src/dashboard/features/selectors/types';
 import { SelectionSetsState } from '../../../reducers/selectionSetsSlice';
+import { getSelectionsRestoreKey } from '../../../reducers/utils/utils';
 import { selectorName, selectorType } from '../constants';
 import {
   getChartSwapsUpdateData,
@@ -45,10 +49,14 @@ import {
   handleProductSelector,
 } from './utils';
 import { ProductHierarchiesApiType, StorageSelectorData } from './types';
+import { useApplySetFromUrl } from './useApplySetFromUrl';
+
+const NO_SELECTIONS = {} as SelectionSetsState;
 
 export function useSelectorsLoader() {
   const theme = useTheme();
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
 
   const {
     selectors,
@@ -68,8 +76,23 @@ export function useSelectorsLoader() {
     ({ dashboardInfo }) => dashboardInfo?.id,
   );
   const userId = useSelector<any, number>(({ user }) => user?.userId);
+  const userRoles = useSelector((state: RootState) => state.user?.roles);
 
-  const selectionSets = useSelector((state: RootState) => state.selectionSets);
+  const selectionsRestoreKey =
+    userId && selectedCompany?.id && selectedOrder?.id
+      ? getSelectionsRestoreKey({
+          userId,
+          companyId: selectedCompany.id,
+          orderId: selectedOrder.id,
+        })
+      : null;
+  const isSelectionsRestored = useSelector(
+    ({ selectionSets: { restore } }: RootState) =>
+      !selectionsRestoreKey ||
+      (restore.key === selectionsRestoreKey && restore.status === 'done'),
+  );
+  const { isPending: isSetApplyPending, consumeSetLoad } = useApplySetFromUrl();
+
   const charts = useSelector(state => state.charts);
   const chartsIds = Object.keys(charts);
 
@@ -89,6 +112,9 @@ export function useSelectorsLoader() {
 
   const factFiltersEnabled = useSelector(
     (state: RootState) => state.customizeOptions.factFilters.useFilters,
+  );
+  const byodLayout = useSelector(
+    (state: RootState) => state.customizeOptions.byodLayout,
   );
 
   const prevOrderIdRef = useRef(selectedOrder?.id);
@@ -362,12 +388,12 @@ export function useSelectorsLoader() {
     dispatch(updateAllChartSwaps({ swaps: updatedChartSwaps }));
   };
 
-  const flashUnavailableSelectionsWarning = () => {
+  const flashUnavailableSelectionsWarning = (sets: SelectionSetsState) => {
     if (defaultDashboardTab !== 'selectors') return;
     const activeSelectors = Object.entries(selectors)
       .map(([key, val]) => val.isActive && key)
       .filter(Boolean);
-    const unavailableSelections = Object.entries(selectionSets)
+    const unavailableSelections = Object.entries(sets)
       .map(([key, val]) => val.selectedValue && key)
       .filter(el => Boolean(el) && !activeSelectors.includes(el as string));
     unavailableSelections.forEach(selector => {
@@ -398,12 +424,17 @@ export function useSelectorsLoader() {
       updateFactFiltersFromStorage(
         storedSelectors?.customizeOptions?.factFilters,
       );
+      // Выборки берём из стора на момент применения, а не из замыкания рендера.
+      // Набор из ссылки применяем поверх выборок шапки — как в панели наборов
+      const selectionSets = consumeSetLoad()
+        ? NO_SELECTIONS
+        : store.getState().selectionSets;
       await updateSelectorsFromResponse(
         res.selectors,
         storedSelectors,
         selectionSets,
       );
-      flashUnavailableSelectionsWarning();
+      flashUnavailableSelectionsWarning(selectionSets);
       updateAvailableHierarchiesFromResponse(res.hierarchies);
       updateLastNOptionsFromStorage(storedSelectors?.customizeOptions?.lastN);
       updateProductGroupOptionsFromStorage(
@@ -427,6 +458,20 @@ export function useSelectorsLoader() {
         storedSelectors?.factsGroupSwaps,
         availableSwaps,
       );
+      const restoredByodLayout = canBuildYourOwnDashboard(userRoles)
+        ? mergeStoredByodLayout(
+            byodLayout,
+            storedSelectors?.customizeOptions?.byodLayout,
+          )
+        : null;
+      if (restoredByodLayout) {
+        dispatch(restoreByodLayout(restoredByodLayout));
+      }
+      if (storedSelectors) {
+        dispatch(
+          restoreOthersEnabled(storedSelectors.customizeOptions?.othersEnabled),
+        );
+      }
       logDashboardOpen(!storedSelectors);
       chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
     } catch (error) {
@@ -434,19 +479,37 @@ export function useSelectorsLoader() {
     }
   };
 
-  useEffect(() => {
+  // Выборки из шапки в свежей вкладке восстанавливаются асинхронно
+  // (restoreSelectionsFromStorage). Загрузку селекторов откладываем до конца
+  // восстановления, иначе пришедшую позже выборку уже никто не применит
+  const isLoadPendingRef = useRef(false);
+  const startPendingLoad = () => {
+    if (
+      !isLoadPendingRef.current ||
+      !isSelectionsRestored ||
+      isSetApplyPending
+    ) {
+      return;
+    }
+    isLoadPendingRef.current = false;
+    // Смену ордера считаем от последней загрузки: пока ждали выборок,
+    // ордер мог смениться
     const orderChanged =
       prevOrderIdRef.current !== undefined &&
       prevOrderIdRef.current !== selectedOrder?.id;
     prevOrderIdRef.current = selectedOrder?.id;
+    loadAndSetSelectors(selectorsToGet, orderChanged);
+  };
 
+  useEffect(() => {
     const requiresSelectorsUpdate =
       charts?.[chartsIds[0]] &&
       selectorsInfoLoaded &&
       selectorsToGet?.length > 0;
 
     if (requiresSelectorsUpdate && isOrderLoaded) {
-      loadAndSetSelectors(selectorsToGet, orderChanged);
+      isLoadPendingRef.current = true;
+      startPendingLoad();
     }
     if (!requiresSelectorsUpdate && requiresChartUpdate) {
       chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
@@ -464,4 +527,9 @@ export function useSelectorsLoader() {
     isOrderLoaded,
     selectedOrder?.id,
   ]);
+
+  useEffect(() => {
+    startPendingLoad();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSelectionsRestored, isSetApplyPending]);
 }

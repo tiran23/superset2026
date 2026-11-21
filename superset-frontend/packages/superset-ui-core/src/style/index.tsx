@@ -162,7 +162,7 @@ const defaultTheme = {
   },
   transitionTiming: 0.3,
   gridUnit: 4,
-  brandIconMaxWidth: 37,
+  brandIconMaxWidth: 63,
 };
 
 export type SupersetTheme = typeof defaultTheme;

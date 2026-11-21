@@ -35,3 +35,4 @@ export * from './html';
 export * from './formatters';
 export * from './factStar';
 export * from './sortHelpers';
+export * from './totalsPinning';

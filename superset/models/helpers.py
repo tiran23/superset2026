@@ -105,6 +105,7 @@ from superset.constants import (
     MARKET_ORDER_TABLE_NAME,
     PERIOD_ORDER_TABLE_NAME,
     PERIOD_ORDER_SELECTOR_COLUMNS,
+    SOFT_CHARS_ORDER_TABLE,
 )
 from superset.korus_plugin.korus_helper import KorusHelper
 from superset.utils.core import apply_max_row_limit, DatasourceType
@@ -1688,7 +1689,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         df = df.replace({np.nan: None})
         return df
-
+        
     def data_for_columns_upper(
         self,
         column_names: list[str],
@@ -1936,7 +1937,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     year_periods = df[
                         df[PERIOD_COLUMN_NAME.upper()].str.startswith(f'W {year}')
                     ][PERIOD_COLUMN_NAME.upper()].tolist()
-
+                    
                     if year_periods:
                         try:
                             # Находим период с минимальным номером недели
@@ -1953,7 +1954,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     else:
                         # Если нет периодов текущего года, используем 1 января
                         ytd_start = datetime(year, 1, 1)
-
+                    
                     time_passed = (latest_period - ytd_start).days // 7 # сколько недель прошло в текущем году
                     kwargs_previous = {"weeks": time_passed + 1} # начало предыдущего периода
                     kwargs_analogous = {"weeks": ANALOGOUS_PERIOD} # начало аналогичного периода
@@ -1980,7 +1981,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 dates = date_checks[offset]
             else:
                 dates = date_checks["YTD"]
-
+                
                 if period_type == "W":
                     key = f'{key}_week'
                 else:
@@ -2189,7 +2190,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         # Объединяем запросы через UNION ALL
         combined_qry = sa.union_all(qry1, qry2)
-
+        
         result = []
         with self.database.get_sqla_engine_with_context() as engine:
             #logger.info("combined_qry: %s", combined_qry.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
@@ -2420,7 +2421,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         levels:   ["BRAND", "MANUFACTURER"]
         returns:  [{"fulldesc": "...", "BRAND": "...", "MANUFACTURER": None}, ...]
         """
-        if not products or not levels:
+        if not products:
             return []
 
         # имена уровней в SQL не попадают (сравниваются в памяти с hier_level_name),
@@ -2515,6 +2516,70 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         return result
 
+    def get_product_soft_chars(
+        self,
+        products: list[dict],
+        soft_chars: list[str],
+        rls_restriction: dict = None,
+    ) -> dict[str, dict[str, str]]:
+        """
+        Значения плавающих характеристик для выбранных продуктов.
+
+        Parameters
+        ----------
+        products : list[dict]
+            Список вида [{"prod_tag": "P000...", "hier_num": 1}, ...].
+        soft_chars : list[str]
+            Имена характеристик (char_name), выбранные пользователем.
+        rls_restriction : dict, optional
+            Ограничение по заказу, {"column": "order_id", "value": 10}.
+
+        Returns
+        -------
+        dict[str, dict[str, str]]
+            {prod_tag: {char_name: char_val_name}}
+        """
+        if not products or not soft_chars:
+            return {}
+
+        from superset.korus_plugin.korus_utils import KorusUtils
+
+        prod_tags = list({str(p["prod_tag"]) for p in products if p.get("prod_tag")})
+        if not prod_tags:
+            return {}
+
+        prod_db, schema = KorusUtils.get_product_order_db()
+        soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
+        soft_tbl.schema = schema
+
+        qry = (
+            sa.select(
+                sa.column("prod_tag"),
+                sa.column("char_name"),
+                sa.column("char_val_name"),
+            )
+            .select_from(soft_tbl)
+            .where(sa.column("prod_tag").in_(prod_tags))
+            .where(sa.column("char_name").in_(soft_chars))
+        )
+
+        rls_value = (rls_restriction or {}).get("value")
+        if rls_value is not None:
+            qry = qry.where(sa.column("order_id") == rls_value)
+
+        result: dict[str, dict[str, str]] = {}
+
+        with prod_db.get_sqla_engine_with_context() as engine:
+            with engine.connect() as conn:
+                for row in conn.execute(qry):
+                    r = dict(row)
+                    tag = str(r["prod_tag"])
+                    if tag not in result:
+                        result[tag] = {}
+                    result[tag][r["char_name"]] = r["char_val_name"]
+
+        return result
+    
     def generate_raiting_product_debug(
         self,
         column_names: list[str],
@@ -3409,7 +3474,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not group_by_period:
             prev_periods_list: list[str] = []
             prev_periods_df_list: list[pd.DataFrame] = []
-
+            
             # Получаем уникальные периоды (данные уже отсортированы в SQL)
             all_periods_df = df.drop_duplicates(subset=period_column_name)
             period_to_idx = {
@@ -3417,7 +3482,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 for idx, period_value in enumerate(all_periods_df[period_column_name].tolist())
             }
             all_periods_list = all_periods_df[period_column_name].tolist()
-
+            
             for period in selected_periods:
                 current_idx = period_to_idx.get(period)
                 if current_idx is None or current_idx == 0:
@@ -3425,17 +3490,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 prev_idx = current_idx - 1
                 previous_period = all_periods_list[prev_idx]
                 prev_periods_list.append(previous_period)
-
+                
                 if column_to_return:
                     prev_periods_df_list.append(all_periods_df.iloc[[prev_idx]])
-
+            
             if column_to_return:
                 if prev_periods_df_list:
                     prev_periods_df = pd.concat(prev_periods_df_list, ignore_index=True)
                     # Данные уже отсортированы в SQL, дополнительная сортировка не нужна
                     return prev_periods_df[[period_column_name, column_to_return]]
                 return pd.DataFrame(columns=[period_column_name, column_to_return])
-
+            
             return prev_periods_list
 
         # Старая логика для group_by_period = True (вычисляет диапазон предыдущих периодов)
@@ -3680,18 +3745,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         (df["parsed_date"] >= start_of_year) &
                         (df["parsed_date"] <= last_date)
                     ]
-
+            
             # Определяем гранулярность по первому символу периода
             # Если период начинается с 'W' - это недели, иначе месяцы
             first_period = df[actual_period_column].iloc[0] if not df.empty else None
             is_week_granularity = first_period and str(first_period).startswith('W')
-
+            
             if is_week_granularity:
                 # Для недель находим первую неделю года из доступных периодов
                 year = last_date.year
                 # Фильтруем периоды текущего года
                 year_periods = df[df[actual_period_column].str.startswith(f'W {year}')]
-
+                
                 if not year_periods.empty:
                     # Находим период с минимальным номером недели
                     # Формат: "W YYYY NN", где NN - номер недели
@@ -3708,7 +3773,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 # Для месяцев используем 1 января как обычно
                 start_of_year = pd.Timestamp(year=last_date.year, month=1, day=1)
-
+            
             # Данные уже отсортированы в SQL, дополнительная сортировка не нужна
             return df[
                 (df["parsed_date"] >= start_of_year) &

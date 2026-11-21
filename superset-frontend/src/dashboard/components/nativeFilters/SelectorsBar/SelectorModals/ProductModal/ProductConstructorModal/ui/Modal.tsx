@@ -38,6 +38,7 @@ import {
   withBasicProductKey,
 } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import { useDebounceValue } from 'src/hooks/useDebounceValue';
+import { checkIsExternalUser } from 'src/features/user/api';
 import { message } from 'antd';
 import {
   RatingPopover,
@@ -47,7 +48,11 @@ import { Constructor } from './Constructor';
 import DynamicSelectionLink from './DynamicSelectionModal/DynamicSelectionLink';
 import { StartProduct } from '../../../../../FilterBar/types';
 import { SLOW_DEBOUNCE } from '../../../../../../../../constants';
-import { transformProductSetResponse, buildBasicProductKey } from '../utils';
+import {
+  transformProductSetResponse,
+  buildBasicProductKey,
+  getConstructorMaxQuantity,
+} from '../utils';
 import {
   fromListItem,
   fromResponse,
@@ -72,13 +77,11 @@ import {
 } from '../../../../RatingPopover/ratingStorage';
 import { ShareType } from '../../../../SelectorsSet/constants';
 import { ShareTypeValue } from '../../../../SelectorsSet/types';
-import { checkIsExternalUser } from '../../../../SelectorsSet/api/selectorsSetApi';
 import { RatingData } from '../../../../RatingPopover/types';
 import { COPY_TYPE, CopyType } from '../types';
 import { buildFactItems, sortSelection } from './SortPopover/sortSelection';
 import { fetchProductFactValues } from '../api/productFactValuesApi';
-import { SortPopoverHandle } from './SortPopover';
-import { SortData } from './SortPopover/types';
+import { SortPopoverHandle, SortData } from './SortPopover';
 
 interface ModalProps {
   className?: string;
@@ -359,6 +362,15 @@ export const Modal = memo(
 
     const ratingRef = useRef<RatingPopoverHandle>(null);
     const sortRef = useRef<SortPopoverHandle>(null);
+
+    // Открытие рейтинга закрывает окно сортировки в выборке
+    const handleRatingOpenChange = useCallback((open: boolean) => {
+      setIsRatingOpen(open);
+      if (open) {
+        sortRef.current?.close();
+      }
+    }, []);
+
     const wasOpenRef = useRef(isOpen);
     const lastInitialCheckedDataRef = useRef(initialCheckedData);
 
@@ -721,7 +733,7 @@ export const Modal = memo(
           (acc, item) =>
             acc +
             (item.productMode === 'dynamic'
-              ? (item.dynamicData?.items?.length ?? 0)
+              ? item.dynamicData?.items?.length ?? 0
               : 1),
           0,
         ),
@@ -747,6 +759,11 @@ export const Modal = memo(
     const addedProductKeys = useMemo(
       () => effectiveCheckedData.map(p => p.key),
       [effectiveCheckedData],
+    );
+
+    const maxQuantity = useMemo(
+      () => getConstructorMaxQuantity(modalType, constructorQuantity as number),
+      [modalType, constructorQuantity],
     );
 
     useEffect(() => {
@@ -1655,9 +1672,8 @@ export const Modal = memo(
             }),
           });
           const data = response.json.result;
-          const type = selectionItems?.hierarhy?.find(
-            (s: any) => s.selected,
-          )?.name;
+          const type = selectionItems?.hierarhy?.find((s: any) => s.selected)
+            ?.name;
           const typeIndex =
             selectionItems?.hierarhy?.map((s: any) => s.name)?.indexOf(type) ||
             0;
@@ -2000,10 +2016,11 @@ export const Modal = memo(
                 mode={mode}
                 chosenProductsCount={selectedDataCount}
                 addedProductKeys={addedProductKeys}
+                maxQuantity={maxQuantity}
                 handleAddDynamicRating={handleAddDynamicRating}
                 initialData={ratingState?.data}
                 onDataChange={handleRatingDataChange}
-                onOpenChange={setIsRatingOpen}
+                onOpenChange={handleRatingOpenChange}
                 isEditMode={isEditingDynamicRating}
                 onSaveRatingEdit={handleSaveRatingEdit}
                 disabled={
@@ -2041,6 +2058,7 @@ export const Modal = memo(
             >
               <Footer
                 applyTitle={isCustomMode ? t('Save') : 'Apply'}
+                dimBackground
                 onDismiss={() => setSaveAlertVisible(false)}
                 onCancel={isCustomMode ? handleCancelCustomMode : handleCancel}
                 handleSave={

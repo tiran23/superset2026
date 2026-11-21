@@ -31,6 +31,9 @@ import { addWarningToast } from 'src/components/MessageToasts/actions';
 const generateFileStem = (description: string, date = new Date()) =>
   `${kebabCase(description)}-${date.toISOString().replace(/[: ]/g, '-')}`;
 
+// Render at least at 2x so the image stays sharp
+const SCALE = 2;
+
 /**
  * Create an event handler for turning an element into an image
  *
@@ -69,13 +72,14 @@ export default function downloadAsImage(
     };
 
     return domToImage
-      .toJpeg(elementToPrint, {
+      .toPng(elementToPrint, {
         bgcolor: '#ffffff',
         filter,
+        scale: SCALE,
       })
       .then((dataUrl: string) => {
         const link = document.createElement('a');
-        link.download = `${generateFileStem(description)}.jpg`;
+        link.download = `${generateFileStem(description)}.png`;
         link.href = dataUrl;
         link.click();
       })

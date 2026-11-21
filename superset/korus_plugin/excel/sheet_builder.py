@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
     from superset.connectors.sqla.models import BaseDatasource
 
+FACT_FILTER_LABEL = "К списку продуктов применён фильтр"
+
 
 @dataclass
 class ExportSheet:
@@ -100,6 +102,14 @@ def build_export_sheet(
             if option.get("Type") == ExcelExportHeaderKey.SEPARATOR
         }
         put_fact_star_note(headers, separator_sorts, note_text)
+        # текст собирает фронт (factFilterText.ts), строка идёт последней в блоке
+        fact_filter_text = (form_data or {}).get("excelFactFilterText")
+        if fact_filter_text:
+            headers.append({
+                'Name': FACT_FILTER_LABEL,
+                'Value': fact_filter_text,
+                'Sort': max(header['Sort'] for header in headers) + 1,
+            })
         header_df = pd.DataFrame(headers)
         if header_df['Sort'].isna().any():
             # строка шапки без Sort - битая структура, уходим в аварийный режим,

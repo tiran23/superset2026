@@ -37,7 +37,20 @@ import { Switch } from 'src/components/Switch';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import Popover from 'src/components/Popover';
 import { theme } from 'src/preamble';
-import { setFactFilterEnabled } from 'src/dashboard/reducers/customizeSlice';
+import {
+  setFactFilterEnabled,
+  setByodEnabled,
+  setByodLayout,
+  setColorBinding,
+  COLOR_BINDING_SELECTOR_TYPE,
+} from 'src/dashboard/reducers/customizeSlice';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
+import {
+  BYOD_SELECTOR_TYPE,
+  buildEnabledByodLayout,
+} from 'src/dashboard/features/byod';
+import { formatByodWarning } from 'src/dashboard/features/byod/warningMessages';
+import { AXIS_ALIGN_SELECTOR_TYPE } from 'src/dashboard/features/axisAlign';
 import { selectorLabel, selectorType } from '../constants';
 import Footer from '../components/Footer/Footer';
 import SelectorsConfigForm from './SelectorsConfigForm/SelectorsConfigForm';
@@ -92,14 +105,21 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     (state: RootState) => state.facts,
   );
   const charts = useSelector((state: RootState) => state.charts);
+  const axisAlignGroups = useSelector(
+    (state: RootState) => state.customizeOptions.axisAlignGroups || [],
+  );
   const { selectedDict } = selectors.facts;
   const {
     useFilters: factsFiltersEnabled,
     filtersSettings,
     filterDatasource,
   } = useSelector((state: RootState) => state.customizeOptions.factFilters);
+  const { byodLayout, colorBinding } = useSelector(
+    (state: RootState) => state.customizeOptions,
+  );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
   const [showRecommendations, setShowRecommendations] = useState(false);
+  const { addWarningToast } = useToasts();
 
   const reduxDispatch = useDispatch();
 
@@ -110,6 +130,8 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
       groupsEnabled,
       showSliceTitle,
       factsFiltersEnabled,
+      byodLayout.enabled,
+      colorBinding,
     );
 
   const [config, localDispatch] = useReducer(
@@ -127,6 +149,8 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
         groupsEnabled,
         showSliceTitle,
         factsFiltersEnabled,
+        byodLayout.enabled,
+        colorBinding,
       );
       localDispatch({ type: 'RESET', config: fresh });
       initialConfigRef.current = fresh;
@@ -163,6 +187,27 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     selectorsConfig.push({
       type_selector: 'groups',
       selected: config.groupsEnabled,
+    });
+
+    selectorsConfig.push({
+      type_selector: BYOD_SELECTOR_TYPE,
+      selected: config.byodEnabled,
+    });
+
+    selectorsConfig.push({
+      type_selector: AXIS_ALIGN_SELECTOR_TYPE,
+      groups: axisAlignGroups.map(group => ({
+        ...group,
+        chartUuids: group.chartIds
+          .map(id => charts[id]?.uuid)
+          .filter(Boolean),
+      })),
+    });
+
+    selectorsConfig.push({
+      type_selector: COLOR_BINDING_SELECTOR_TYPE,
+      selected: config.colorBindingEnabled,
+      source: config.colorBindingSource,
     });
 
     const SELECTOR_KEYS = [
@@ -263,6 +308,19 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     });
     reduxDispatch(setFactFilterEnabled(config.factsFiltersEnabled || false));
     reduxDispatch(setGroupsEnabled(config.groupsEnabled));
+    if (config.byodEnabled && !byodLayout.enabled) {
+      const { layout, warnings } = buildEnabledByodLayout(charts);
+      reduxDispatch(setByodLayout(layout));
+      warnings.forEach(warning => addWarningToast(formatByodWarning(warning)));
+    } else {
+      reduxDispatch(setByodEnabled(config.byodEnabled));
+    }
+    reduxDispatch(
+      setColorBinding({
+        enabled: config.colorBindingEnabled,
+        source: config.colorBindingSource,
+      }),
+    );
     reduxDispatch(setDefaultDashboardTab(config.defaultDashboardTab));
     reduxDispatch(updateSelectorsToGet(selectorsToGet));
     reduxDispatch(setRequiresChartUpdate(requiresChartUpdate));

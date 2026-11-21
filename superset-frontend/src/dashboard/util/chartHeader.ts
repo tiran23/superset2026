@@ -105,9 +105,8 @@ export function getMetricNames(
     );
     return metrics
       .map(name => {
-        const label = externalCodes.find(
-          (code: any) => code.ext_code === name,
-        )?.sdesc_ru;
+        const label = externalCodes.find((code: any) => code.ext_code === name)
+          ?.sdesc_ru;
         if (!label) return label;
         return name && estimatedFacts.has(name)
           ? `${label}${FACT_STAR}`

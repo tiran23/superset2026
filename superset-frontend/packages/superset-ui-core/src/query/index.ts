@@ -23,6 +23,16 @@ export * from './constants';
 export { default as buildQueryContext } from './buildQueryContext';
 export { default as buildQueryObject } from './buildQueryObject';
 export {
+  encodeSortByFactPlaceholder,
+  parseSortByFactValue,
+  unwrapSortByFactColumn,
+} from './sortByFactPlaceholder';
+export type {
+  SortByFactPlaceholderRef,
+  SortByFactPosition,
+  ParsedSortByFact,
+} from './sortByFactPlaceholder';
+export {
   applyHundredPercentSelectorFallback,
   areRegularProductsEmpty,
   isEmptyBasicProducts,
@@ -59,6 +69,8 @@ export { externalCodesApplier } from 'src/dashboard/components/nativeFilters/Sel
 
 export { applyCustomSettings } from './applyCustomSettings';
 export {
+  AXIS_ORIGINAL_VALUES,
+  AXIS_POINTS_BY_INDEX,
   applyDynamicAxisBounds,
   applyFactLimitsToOptions,
   applyFactLimitsToPivotRows,
@@ -67,7 +79,14 @@ export {
   computeDynamicYAxisMax,
   getFactLimit,
   getFormatTickStep,
+  getScaleType,
   getValueAxisTickStep,
+  isTotalWithinHideRange,
+  getXAxisScaleTypeOptions,
   OTHERS_SERIES_NAME,
+  VALUE_LABEL_HEADROOM_RATIO,
+  resolveXAxisWrapLineCount,
+  TOTAL_HIDE_MAX,
+  TOTAL_HIDE_MIN,
 } from './customSettingsHelpers';
 export type { DynamicAxisBoundsSpec } from './customSettingsHelpers';

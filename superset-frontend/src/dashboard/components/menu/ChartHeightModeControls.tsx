@@ -31,7 +31,8 @@ import {
 } from 'src/dashboard/util/constants';
 
 type HeightMode =
-  typeof CHART_HEIGHT_MODE_GRID | typeof CHART_HEIGHT_MODE_PERCENT;
+  | typeof CHART_HEIGHT_MODE_GRID
+  | typeof CHART_HEIGHT_MODE_PERCENT;
 
 export type ChartHeightMetaUpdate = {
   heightMode: HeightMode;
@@ -85,9 +86,9 @@ const ModeBadge = styled.span<{ $isPercent: boolean }>`
     line-height: 1.2;
     white-space: nowrap;
     color: ${theme.colors.grayscale.light5};
-    background: ${
-      $isPercent ? theme.colors.success.base : theme.colors.grayscale.base
-    };
+    background: ${$isPercent
+      ? theme.colors.success.base
+      : theme.colors.grayscale.base};
   `}
 `;
 

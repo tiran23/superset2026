@@ -1,6 +1,7 @@
 from marshmallow import fields, Schema
 
 from superset.user_custom_selectors.constants import UserCustomSelectorsValueType
+from superset.user_saves.schemas import UserSavesItemSchema, UserSavesPageSchema
 
 
 class UserCustomSelectorsResponseSchema(Schema):
@@ -73,3 +74,11 @@ class UserCustomSelectorsShareResponseSchema(Schema):
 
     class Meta:
         ordered = True
+
+class UserCustomSelectorsListItemSchema(UserSavesItemSchema):
+    """Card of a user custom selector on "My saves" page"""
+    value_type = fields.String()
+
+class UserCustomSelectorsListPageSchema(UserSavesPageSchema):
+    """Page of user custom selectors on "My saves" page"""
+    result = fields.List(fields.Nested(UserCustomSelectorsListItemSchema))

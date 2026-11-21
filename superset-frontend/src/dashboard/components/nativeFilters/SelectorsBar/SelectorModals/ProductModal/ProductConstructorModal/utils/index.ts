@@ -7,8 +7,20 @@ import {
 } from '../../../../../FilterBar/types';
 import { ProductDictOption } from '../../../../../../../features/selectors/types';
 import { buildBasicProductKey } from './basicProductKey';
+import { selectorModalType } from '../../../../../constants';
 
 export { buildBasicProductKey };
+
+// У «100 % продукта» лимит фиксированный, настройка конструктора не действует
+export const PRODUCT_ALL_MAX_QUANTITY = 30;
+
+export const getConstructorMaxQuantity = (
+  modalType: 'product' | 'productAll',
+  constructorQuantity: number,
+) =>
+  modalType === selectorModalType.product
+    ? constructorQuantity
+    : PRODUCT_ALL_MAX_QUANTITY;
 
 export const calcSecondColWidth = (firstColWidth: number) => {
   const thirdColMinWidth = 25;

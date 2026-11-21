@@ -20,9 +20,11 @@
 import { invert } from 'lodash';
 import {
   AnnotationLayer,
+  AXIS_ORIGINAL_VALUES,
+  AXIS_POINTS_BY_INDEX,
   AxisType,
   buildCustomFormatters,
-  CategoricalColorNamespace,
+  createTotalsMatcher,
   CurrencyFormatter,
   ensureIsArray,
   GenericDataType,
@@ -394,8 +396,13 @@ export default function transformProps(
     xAxisLabel = verboseMap[xAxisLabel];
   }
 
+  // 100%-серии первыми: порядок серий здесь всегда «по убыванию», и он
+  // разворачивает только обычные серии
+  const totalsRank =
+    createTotalsMatcher({ formData: chartProps.rawFormData })?.rank ?? null;
+
   const rebasedDataA = rebaseForecastDatum(data1, verboseMap);
-  const [rawSeriesA] = extractSeries(
+  const [rawSeriesA, , , rowOrderA] = extractSeries(
     rebasedDataA,
     {
       fillNeighborValue: stack ? 0 : undefined,
@@ -403,6 +410,7 @@ export default function transformProps(
       sortSeriesType: SortSeriesType.Name,
       sortSeriesAscending: false,
       useSortByFact: (chartProps.rawFormData as any)?.use_sort_by_fact,
+      totalsRank,
     },
     selectedSelectors,
   );
@@ -414,7 +422,7 @@ export default function transformProps(
     xAxisPointCount > Number(labelHideThreshold);
 
   const rebasedDataB = rebaseForecastDatum(data2, verboseMap);
-  const [rawSeriesB] = extractSeries(
+  const [rawSeriesB, , , rowOrderB] = extractSeries(
     rebasedDataB,
     {
       fillNeighborValue: stackB ? 0 : undefined,
@@ -422,6 +430,7 @@ export default function transformProps(
       sortSeriesType: SortSeriesType.Name,
       sortSeriesAscending: false,
       useSortByFact: (chartProps.rawFormData as any)?.use_sort_by_fact,
+      totalsRank,
     },
     selectedSelectors,
   );
@@ -800,10 +809,23 @@ export default function transformProps(
   const xAxisData = substituteColumn
     ? series[0]?.data?.map(r => r[0])
     : undefined;
+  // исходные значения подменённой оси по позициям категорий — по ним
+  // факт-лимит узнаёт 100% (ось строится из первой серии: запрос A, если есть)
+  const xAxisOriginalValues = substituteColumn
+    ? rawSeriesA.length
+      ? rowOrderA.map(index => rebasedDataA[index]?.[xAxisLabel])
+      : rowOrderB.map(index => rebasedDataB[index]?.[xAxisLabel])
+    : undefined;
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     __dynamicAxisBounds: dynamicAxisBounds,
+    ...(substituteColumn
+      ? {
+          [AXIS_ORIGINAL_VALUES]: xAxisOriginalValues,
+          [AXIS_POINTS_BY_INDEX]: true,
+        }
+      : {}),
     grid: {
       ...defaultGrid,
       ...chartPadding,

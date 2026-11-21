@@ -86,6 +86,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   showValue: false,
   onlyTotal: false,
   stackedValueLabelsMode: 'segments',
+  dynamicTotalHide: false,
   percentageThreshold: 0,
   orientation: OrientationType.Vertical,
   sort_series_type: 'name',

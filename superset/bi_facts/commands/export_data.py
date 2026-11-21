@@ -60,7 +60,7 @@ class ExportBiFactsCommand(BaseCommand):
             content = self._export_facts(facts)
             zip_file.writestr(self.facts_file_name, content)
             logger.debug("Facts data written to ZIP: %s", self.facts_file_name)
-            
+
             logger.debug("Exporting metadata to YAML")
             content = self._export_metadata(facts, content)
             zip_file.writestr(self.yaml_file_name, content)
@@ -117,7 +117,7 @@ class ExportBiFactsCommand(BaseCommand):
                 "total_records": len(facts),
                 "source_system": "superset",
                 "description": "Export of BI Facts for migration",
-                "hash_sum": hashlib.md5(facts_content.encode()).hexdigest()
+                "hash_sum": hashlib.md5(facts_content.encode()).hexdigest(),
             }
         }
         

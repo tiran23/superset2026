@@ -20,6 +20,7 @@ import json
 import logging
 import uuid
 from collections import defaultdict
+from datetime import datetime
 from typing import Any, Callable
 
 import sqlalchemy as sqla
@@ -218,8 +219,14 @@ class Dashboard(AuditMixinNullable, ImportExportMixin, Model):
             .first()
         )
         if desc_record:
-            return f"/api/v1/dashboard/{self.id}/custom_image/"
+            return Dashboard.custom_image_url(self.id, self.changed_on)
         return None
+
+    @staticmethod
+    def custom_image_url(dashboard_id: int, changed_on: datetime | None) -> str:
+        # ?v= сбрасывает браузерный кэш картинки при изменении дашборда
+        version = int(changed_on.timestamp()) if changed_on else 0
+        return f"/api/v1/dashboard/{dashboard_id}/custom_image/?v={version}"
 
     @property
     def datasources(self) -> set[BaseDatasource]:

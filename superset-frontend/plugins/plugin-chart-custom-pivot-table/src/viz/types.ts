@@ -29,6 +29,7 @@ import {
   TimeGranularity,
   ContextMenuFilters,
   Currency,
+  TotalsRank,
 } from '@superset-ui/core';
 import { ColorFormatters } from '@superset-ui/chart-controls';
 
@@ -126,6 +127,13 @@ export type PivotTableProps = PivotTableStylesProps &
     factRowLimit?: number | null;
     /** Подписи фактов из estimatedFacts, которым нужна звёздочка */
     starredFactLabels?: string[];
+    /**
+     * Закрепление 100% рынка/продукта (createTotalsMatcher): место значения
+     * среди 100% или -1; null — закреплять нечего
+     */
+    totalsRank?: TotalsRank | null;
+    /** То же для записи данных — по колонкам рынка/продукта в строках */
+    rowTotalsRank?: ((record: DataRecord) => number) | null;
   };
 
-  export const MIN_COLUMNS_FOR_FUTURE = 3;
+export const MIN_COLUMNS_FOR_FUTURE = 3;

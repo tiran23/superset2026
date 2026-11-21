@@ -224,9 +224,7 @@ const DynamicComponent: FC<FilterSummaryType> = ({
       onDrop={handleComponentDrop}
       editMode={editMode}
       className={
-        isContentSized
-          ? 'dragdroppable-native-filter-view--content-sized'
-          : undefined
+        isContentSized ? 'dragdroppable-native-filter-view--content-sized' : undefined
       }
     >
       {({ dragSourceRef }) => (
@@ -289,11 +287,7 @@ const DynamicComponent: FC<FilterSummaryType> = ({
                 style={{
                   position: 'relative',
                   // %-mode fills fixed box; px-mode grows with text (min 48px).
-                  height: isPercentMode
-                    ? '100%'
-                    : isContentSized
-                      ? 'auto'
-                      : undefined,
+                  height: isPercentMode ? '100%' : isContentSized ? 'auto' : undefined,
                   minHeight: isContentSized
                     ? NATIVE_FILTER_VIEW_MIN_HEIGHT_PX
                     : undefined,
@@ -337,7 +331,9 @@ const DynamicComponent: FC<FilterSummaryType> = ({
                   <Suspense fallback={<div>{t('Loading...')}</div>}>
                     <Component
                       dashboardData={dashboardData}
-                      heightPx={isPercentMode ? containerHeight : undefined}
+                      heightPx={
+                        isPercentMode ? containerHeight : undefined
+                      }
                       isPercentHeight={isPercentMode}
                     />
                   </Suspense>

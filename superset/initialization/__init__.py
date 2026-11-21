@@ -191,6 +191,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
         from superset.views.sqllab import SqllabView
         from superset.views.release_notes import ReleaseNotesView
+        from superset.views.my_saves import MySavesView
         from superset.views.tags import TagModelView, TagView
         from superset.views.users.api import CurrentUserRestApi
         from superset.korus_plugin.api import (
@@ -207,7 +208,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.korus_period_mapping.api import PeriodMapRestApi
         from superset.custom_products.api import CustomProductsRestApi
         from superset.bi_fact_folders.api import FactFoldersRestApi
-
+        
         #
         # Setup API views
         #
@@ -437,6 +438,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         )
 
         appbuilder.add_view_no_menu(ReleaseNotesView)
+        appbuilder.add_view_no_menu(MySavesView)
 
     def init_app_in_ctx(self) -> None:
         """

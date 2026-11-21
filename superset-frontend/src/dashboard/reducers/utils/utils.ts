@@ -24,6 +24,19 @@ type SelectionsStorageData = {
   }[];
 }[];
 
+export type SelectionsKeyArgs = {
+  userId: number;
+  companyId: number;
+  orderId: number;
+};
+
+/** Ключ набора выборок: они хранятся отдельно для пользователя, компании и ордера */
+export const getSelectionsRestoreKey = ({
+  userId,
+  companyId,
+  orderId,
+}: SelectionsKeyArgs) => `${userId}:${companyId}:${orderId}`;
+
 export function getSelectionsFromStorage(
   userId: number,
   companyId: number,

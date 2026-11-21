@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { t, useTheme } from '@superset-ui/core';
 import Icons from '../../../../../../../components/Icons';
 import Popover from '../../../../../../../components/Popover';
@@ -137,6 +137,38 @@ const toProductValue = (
   isCustom: item?.productMode === 'custom',
 });
 
+// Всего опций в секции (values.length) — для счётчика «+N (из M)».
+// Для продуктов с динамическими записями values содержит не плоский список
+// опций, поэтому там оставляем прежний счётчик.
+const getOptionsTotal = (section: any, key: string): number | undefined => {
+  const values: any[] = Array.isArray(section?.values) ? section.values : [];
+  if (values.length === 0) return undefined;
+  if (
+    key === 'product' &&
+    values.some((item: any) => item?.productMode === 'dynamic')
+  ) {
+    return undefined;
+  }
+  return values.length;
+};
+
+// «... +N (из M)», если часть значений скрыта, и «(из M)», если показаны все.
+// Если выбраны все опции (показанные + N = M) — просто «... +N»,
+// а если при этом скрытых нет (показанные = M) — счётчик не выводим.
+// Без M — прежний «... (+N)».
+const getCounterLabel = (
+  shownCount: number,
+  extraCount: number,
+  optionsTotal?: number,
+): string | null => {
+  if (!optionsTotal) return extraCount > 0 ? `... (+${extraCount})` : null;
+  if (shownCount + extraCount === optionsTotal)
+    return extraCount > 0 ? `... +${extraCount}` : null;
+  if (extraCount > 0)
+    return `... ${t('+%s (of %s)', extraCount, optionsTotal)}`;
+  return t('(of %s)', optionsTotal);
+};
+
 const buildSections = (
   data: any,
   activeSelectors: string[],
@@ -146,6 +178,7 @@ const buildSections = (
   name: string;
   values: PreviewValue[];
   extraCount: number;
+  optionsTotal?: number;
 }[] =>
   SELECTOR_DISPLAY_ORDER.filter(
     key => activeSelectors.includes(key) && data[key],
@@ -202,6 +235,7 @@ const buildSections = (
           .slice(0, PREVIEW_LIMIT)
           .map(item => toProductValue(item, customProductNames)),
         extraCount: Math.max(0, ordered.length - PREVIEW_LIMIT),
+        optionsTotal: getOptionsTotal(section, key),
       };
     }
 
@@ -217,6 +251,7 @@ const buildSections = (
         .slice(0, PREVIEW_LIMIT)
         .map((item: any) => ({ label: getLabel(item) })),
       extraCount: Math.max(0, selected.length - PREVIEW_LIMIT),
+      optionsTotal: getOptionsTotal(section, key),
     };
   });
 
@@ -225,6 +260,8 @@ interface SetPreviewProps {
   activeSelectors: string[];
   isSelectionMode?: boolean;
   onLoadingChange?: (loading: boolean) => void;
+  // Текст при ошибке onLoad; по умолчанию — про набор или выборку
+  errorMessage?: string;
 }
 
 const SetPreview = ({
@@ -232,14 +269,24 @@ const SetPreview = ({
   activeSelectors,
   isSelectionMode = false,
   onLoadingChange,
+  errorMessage,
 }: SetPreviewProps) => {
   const theme = useTheme();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [hasError, setHasError] = useState(false);
   const [visible, setVisible] = useState(false);
   const [customProductNames, setCustomProductNames] =
     useState<CustomProductNames>(new Map());
+  // Строка могла исчезнуть, пока шёл запрос (удалили, сменили вкладку)
+  const isMountedRef = useRef(true);
+  useEffect(
+    () => () => {
+      isMountedRef.current = false;
+    },
+    [],
+  );
 
   useEffect(() => {
     onLoadingChange?.(loading);
@@ -249,18 +296,25 @@ const SetPreview = ({
     setLoading(true);
     try {
       const loadedData = await onLoad();
-      setData(loadedData);
       // Resolve custom products so the preview shows their current name
       // and so any that no longer exist can be flagged as unavailable.
       const customItems = collectCustomProductItems(loadedData);
-      if (customItems.length > 0) {
-        setCustomProductNames(await resolveCustomProductNames(customItems));
-      }
-    } catch {
-      setData(null);
-    } finally {
-      setLoading(false);
+      const names =
+        customItems.length > 0
+          ? await resolveCustomProductNames(customItems)
+          : null;
+      if (!isMountedRef.current) return;
+      setData(loadedData);
+      if (names) setCustomProductNames(names);
+      setHasError(false);
       setLoaded(true);
+    } catch {
+      if (!isMountedRef.current) return;
+      // loaded не ставим: следующее открытие повторит запрос
+      setData(null);
+      setHasError(true);
+    } finally {
+      if (isMountedRef.current) setLoading(false);
     }
   }, [onLoad]);
 
@@ -274,14 +328,25 @@ const SetPreview = ({
       }
       if (loading) return;
       if (!loaded) await loadData();
-      setVisible(true);
+      if (isMountedRef.current) setVisible(true);
     },
     [loaded, loading, loadData],
   );
 
-  const sections = data
-    ? buildSections(data, activeSelectors, customProductNames)
-    : [];
+  const sections = (
+    data ? buildSections(data, activeSelectors, customProductNames) : []
+  ).map(section => ({
+    ...section,
+    counterLabel: getCounterLabel(
+      section.values.length,
+      section.extraCount,
+      section.optionsTotal,
+    ),
+  }));
+
+  const defaultErrorMessage = isSelectionMode
+    ? t('Failed to load saved selection value')
+    : t('Failed to load set selectors value');
 
   const content =
     sections.length > 0 ? (
@@ -357,9 +422,9 @@ const SetPreview = ({
               )}
             </span>
           ))}
-          {section.extraCount > 0 && (
+          {section.counterLabel && (
             <span style={{ color: theme.colors.grayscale.light1 }}>
-              {`... (+${section.extraCount})`}
+              {section.counterLabel}
             </span>
           )}
         </div>
@@ -382,7 +447,13 @@ const SetPreview = ({
             minWidth: 200,
           }}
         >
-          {content}
+          {hasError ? (
+            <span style={{ color: theme.colors.grayscale.light1 }}>
+              {errorMessage ?? defaultErrorMessage}
+            </span>
+          ) : (
+            content
+          )}
         </div>
       }
       trigger={['click']}

@@ -33,6 +33,7 @@ export const useRating = (
   unlimited = false,
   // Ключи продуктов, которые уже лежат в выборке конструктора
   addedProductKeys: string[] = [],
+  maxQuantity = 0,
 ): UseRatingReturn => {
   const addedKeysSet = useMemo(
     () => new Set(addedProductKeys),
@@ -60,9 +61,6 @@ export const useRating = (
     state => state.selectors?.selectors?.[MARKET_TYPE],
   );
 
-  const { constructorQuantity, options } = useSelector(
-    state => state.selectors?.selectors.product,
-  );
   const p = useSelector(state => state.selectors?.selectors.product);
 
   const [ratedProducts, setRatedProducts] = useState<
@@ -72,7 +70,7 @@ export const useRating = (
   const [loading, setLoading] = useState(false);
 
   const [avaliableCount, setAvaliableCount] = useState(
-    (constructorQuantity || 0) - (chosenItemsLength || 0) || 0,
+    (maxQuantity || 0) - (chosenItemsLength || 0) || 0,
   );
 
   const [periodDictOptions, setPeriodDictOptions] = useState<any[]>([]);
@@ -257,8 +255,8 @@ export const useRating = (
 
   useEffect(() => {
     if (unlimited) return;
-    setAvaliableCount((constructorQuantity || 0) - (chosenItemsLength || 0));
-  }, [constructorQuantity, options, chosenItemsLength, unlimited]);
+    setAvaliableCount((maxQuantity || 0) - (chosenItemsLength || 0));
+  }, [maxQuantity, chosenItemsLength, unlimited]);
 
   const clearRatedProducts = () => setRatedProducts([]);
 

@@ -46,9 +46,7 @@ viewportHeight = floor(window.innerHeight − top)
 (() => {
   const grid = document.querySelector('.grid-container');
   const content = document.querySelector('.dashboard-content');
-  const wrapper = document.querySelector(
-    '[data-test="dashboard-content-wrapper"]',
-  );
+  const wrapper = document.querySelector('[data-test="dashboard-content-wrapper"]');
   const top = (grid ?? content)?.getBoundingClientRect().top ?? 0;
   console.table({
     hasDataTestWrapper: !!wrapper,
@@ -92,11 +90,11 @@ heightPx  = floor(available × heightPercent / 100)
 
 ## Режимы высоты (meta)
 
-| Поле            | Значения                        | Смысл                                     |
-| --------------- | ------------------------------- | ----------------------------------------- |
-| `heightMode`    | `'grid'` (default), `'percent'` | Режим                                     |
-| `heightPercent` | number ≥ 1                      | Доля viewport при `percent`               |
-| `height`        | grid units                      | Px-режим: `height × GRID_BASE_UNIT` (8px) |
+| Поле | Значения | Смысл |
+| --- | --- | --- |
+| `heightMode` | `'grid'` (default), `'percent'` | Режим |
+| `heightPercent` | number ≥ 1 | Доля viewport при `percent` |
+| `height` | grid units | Px-режим: `height × GRID_BASE_UNIT` (8px) |
 
 Константы: `CHART_HEIGHT_MODE_*`, `CHART_HEIGHT_PERCENT_DEFAULT` (50), `CHART_VIEW_GAP_SIZE` в `util/constants.ts`.
 
@@ -121,41 +119,41 @@ heightPx  = floor(available × heightPercent / 100)
 
 ### Ядро расчёта
 
-| Файл                                 | Зачем                                                                        |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| `util/getChartPercentHeight.ts`      | `isPercentHeightMode`, flex-grow / slot px, partition стека, стили сегментов |
-| `util/getChartPercentHeight.test.ts` | Юнит-тесты (в т.ч. ряд с разными % / px)                                     |
-| `util/useDashboardViewportHeight.ts` | Измерение viewport; class-якоря; observers                                   |
-| `util/constants.ts`                  | Режимы, gap, лимиты шрифта NativeFilterView                                  |
-| `util/chartPercentHeight.README.md`  | Эта инструкция                                                               |
+| Файл | Зачем |
+| --- | --- |
+| `util/getChartPercentHeight.ts` | `isPercentHeightMode`, flex-grow / slot px, partition стека, стили сегментов |
+| `util/getChartPercentHeight.test.ts` | Юнит-тесты (в т.ч. ряд с разными % / px) |
+| `util/useDashboardViewportHeight.ts` | Измерение viewport; class-якоря; observers |
+| `util/constants.ts` | Режимы, gap, лимиты шрифта NativeFilterView |
+| `util/chartPercentHeight.README.md` | Эта инструкция |
 
 ### Раскладка / UI
 
-| Файл                                               | Зачем                                                  |
-| -------------------------------------------------- | ------------------------------------------------------ |
-| `components/gridComponents/PercentHeightStack.tsx` | Вертикальный стек слотов; CSS fill vs row flex-start   |
-| `components/DashboardGrid.jsx`                     | Grid → `PercentHeightStack` + droptargets              |
-| `components/gridComponents/Column.jsx`             | Column → тот же стек                                   |
-| `components/gridComponents/ChartHolder.tsx`        | Своя высота из %; `ChartHeightModeControls`; Resizable |
-| `components/gridComponents/DynamicComponent.tsx`   | NativeFilterView: % / content-sized px                 |
-| `components/menu/ChartHeightModeControls.tsx`      | Селектор режима + input %                              |
-| `components/resizable/ResizableContainer.jsx`      | `height: 'auto'` вне fixed size (переход % → px)       |
-| `components/dnd/DragDroppable.jsx`                 | Класс content-sized для NativeFilterView в px          |
+| Файл | Зачем |
+| --- | --- |
+| `components/gridComponents/PercentHeightStack.tsx` | Вертикальный стек слотов; CSS fill vs row flex-start |
+| `components/DashboardGrid.jsx` | Grid → `PercentHeightStack` + droptargets |
+| `components/gridComponents/Column.jsx` | Column → тот же стек |
+| `components/gridComponents/ChartHolder.tsx` | Своя высота из %; `ChartHeightModeControls`; Resizable |
+| `components/gridComponents/DynamicComponent.tsx` | NativeFilterView: % / content-sized px |
+| `components/menu/ChartHeightModeControls.tsx` | Селектор режима + input % |
+| `components/resizable/ResizableContainer.jsx` | `height: 'auto'` вне fixed size (переход % → px) |
+| `components/dnd/DragDroppable.jsx` | Класс content-sized для NativeFilterView в px |
 
 ### NativeFilterView
 
-| Файл                                                                 | Зачем                          |
-| -------------------------------------------------------------------- | ------------------------------ |
-| `visualizations/.../NativeFilterView/NativeFilterView.tsx`           | Рендер + пропсы fit            |
-| `visualizations/.../NativeFilterView/useFootnoteFontFit.ts`          | Шрифт + line-clamp + maxHeight |
-| `visualizations/.../NativeFilterView/NativeFilterViewHeight.test.ts` | Константы / % формула          |
+| Файл | Зачем |
+| --- | --- |
+| `visualizations/.../NativeFilterView/NativeFilterView.tsx` | Рендер + пропсы fit |
+| `visualizations/.../NativeFilterView/useFootnoteFontFit.ts` | Шрифт + line-clamp + maxHeight |
+| `visualizations/.../NativeFilterView/NativeFilterViewHeight.test.ts` | Константы / % формула |
 
 ### Типы
 
-| Файл                  | Зачем                                   |
-| --------------------- | --------------------------------------- |
-| `dashboard/types.ts`  | `meta.heightMode`, `meta.heightPercent` |
-| `util/propShapes.jsx` | PropTypes для layout items              |
+| Файл | Зачем |
+| --- | --- |
+| `dashboard/types.ts` | `meta.heightMode`, `meta.heightPercent` |
+| `util/propShapes.jsx` | PropTypes для layout items |
 
 ---
 

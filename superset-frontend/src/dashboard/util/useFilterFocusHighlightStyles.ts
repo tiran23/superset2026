@@ -49,9 +49,14 @@ const useFilterFocusHighlightStyles = (chartId: number) => {
     dashboardFilters,
   );
 
+  const hoveredSwapSliceIds = useSelector(
+    (state: RootState) => state.facts?.hoveredSliceIds,
+  );
+
   const highlightedFilterId =
     nativeFilters?.focusedFilterId || nativeFilters?.hoveredFilterId;
-  if (!(focusedFilterScope || highlightedFilterId)) {
+  const hasHoveredSwap = Boolean(hoveredSwapSliceIds?.length);
+  if (!(focusedFilterScope || highlightedFilterId || hasHoveredSwap)) {
     return {};
   }
 
@@ -74,6 +79,10 @@ const useFilterFocusHighlightStyles = (chartId: number) => {
         chartId,
       )
     ) {
+      return focusedChartStyles;
+    }
+  } else if (hasHoveredSwap) {
+    if (hoveredSwapSliceIds.includes(chartId)) {
       return focusedChartStyles;
     }
   } else if (

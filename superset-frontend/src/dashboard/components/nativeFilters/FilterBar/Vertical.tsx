@@ -286,29 +286,29 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
   );
 
   const selectorsControls = useMemo(
-    () =>
-      Object.keys(selectors).length === 0 ? (
-        <FilterBarEmptyStateContainer>
-          <EmptyStateSmall
-            title={t('No selectors are currently added')}
-            image="filter.svg"
-            description={
-              canEdit &&
-              t(
-                'Click on "+Add/Edit Selectors" button to create new dashboard selectors',
-              )
-            }
-          />
-        </FilterBarEmptyStateContainer>
-      ) : (
-        <SelectorsControlsWrapper>
-          <SelectorsControls
-            selectors={selectors}
-            updateSelected={updateSelected}
-          />
-        </SelectorsControlsWrapper>
-      ),
-    [canEdit, selectors],
+    () => (
+      <SelectorsControlsWrapper>
+        <SelectorsControls
+          selectors={selectors}
+          updateSelected={updateSelected}
+        />
+        {Object.keys(selectors).length === 0 && (
+          <FilterBarEmptyStateContainer>
+            <EmptyStateSmall
+              title={t('No selectors are currently added')}
+              image="filter.svg"
+              description={
+                canEdit &&
+                t(
+                  'Click on "+Add/Edit Selectors" button to create new dashboard selectors',
+                )
+              }
+            />
+          </FilterBarEmptyStateContainer>
+        )}
+      </SelectorsControlsWrapper>
+    ),
+    [canEdit, selectors, updateSelected],
   );
 
   const customizerControls = useMemo(

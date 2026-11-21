@@ -89,15 +89,19 @@ export const useFilterUpdates = (
   }, [dataMaskApplied, dataMaskSelected, filters, setDataMaskSelected]);
 };
 
-// Loading indicator for apply buttons: stays on from startApplyLoading()
-// until charts have entered and then left the loading state
+// Если за это время после применения не стартовал ни один запрос чарта,
+// индикатор выключается
+const APPLY_LOADING_START_TIMEOUT = 10000;
+
+// Индикатор загрузки горит с вызова startApplyLoading()
+// до завершения всех запросов чартов, стартовавших после него
 export const useApplyLoading = () => {
   const charts = useSelector<RootState, ChartsState>(state => state.charts);
   const [isApplyLoading, setIsApplyLoading] = useState(false);
-  const hasSeenLoadingRef = useRef(false);
+  const applyStartedAtRef = useRef(0);
 
   const startApplyLoading = useCallback(() => {
-    hasSeenLoadingRef.current = false;
+    applyStartedAtRef.current = Date.now();
     setIsApplyLoading(true);
   }, []);
   const stopApplyLoading = useCallback(() => setIsApplyLoading(false), []);
@@ -107,29 +111,31 @@ export const useApplyLoading = () => {
       return undefined;
     }
 
-    // Charts in never-opened tabs keep chartStatus 'loading' forever, so
-    // compare loaded charts against the mounted ones, as useInitialization does
-    const numberOfCharts = document.querySelectorAll(
-      '[data-ui-anchor="chart"]',
-    ).length;
-    const numberOfLoadedCharts = Object.values(charts).filter(
-      ({ chartStatus }) => chartStatus !== 'loading',
-    ).length;
+    // Учитываем только запросы, запущенные этим применением (chartUpdateStartTime
+    // ставится на CHART_UPDATE_STARTED): чарты в скрытых и ни разу не открытых
+    // вкладках не перезапрашиваются и не должны влиять на индикатор
+    const startedCharts = Object.values(charts).filter(
+      ({ chartUpdateStartTime }) =>
+        chartUpdateStartTime >= applyStartedAtRef.current,
+    );
 
-    if (numberOfLoadedCharts < numberOfCharts) {
-      hasSeenLoadingRef.current = true;
+    if (startedCharts.length > 0) {
+      if (startedCharts.every(({ chartStatus }) => chartStatus !== 'loading')) {
+        setIsApplyLoading(false);
+      }
       return undefined;
     }
-    if (hasSeenLoadingRef.current) {
+    if (Object.keys(charts).length === 0) {
       setIsApplyLoading(false);
       return undefined;
     }
-    if (numberOfCharts === 0) {
-      // No charts on dashboard — nothing will ever start loading
-      const timeout = setTimeout(() => setIsApplyLoading(false), 1000);
-      return () => clearTimeout(timeout);
-    }
-    return undefined;
+    // Пока ничего не стартовало — не держим индикатор вечно, если ни один
+    // чарт так и не будет запрошен
+    const timeout = setTimeout(
+      () => setIsApplyLoading(false),
+      APPLY_LOADING_START_TIMEOUT,
+    );
+    return () => clearTimeout(timeout);
   }, [charts, isApplyLoading]);
 
   return { isApplyLoading, startApplyLoading, stopApplyLoading };

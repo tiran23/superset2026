@@ -62,12 +62,32 @@ const parseLabel = value => {
   return String(value);
 };
 
-const getCustomWidthStyle = (config, disableLineWrap) => {
-  if (!config?.customWidth) {
-    return undefined;
+const DEFAULT_TEXT_COLUMN_MIN_WIDTH = 200;
+const DEFAULT_NUMERIC_COLUMN_MIN_WIDTH = 100;
+
+const textColumnMinWidth = attrName =>
+  attrName === METRIC_KEY ? undefined : DEFAULT_TEXT_COLUMN_MIN_WIDTH;
+
+const resolveColumnMinWidth = (config, defaultMinWidth) => {
+  const configuredMinWidth = Number(config?.minWidth);
+  if (
+    config?.customWidth &&
+    Number.isFinite(configuredMinWidth) &&
+    configuredMinWidth > 0
+  ) {
+    return configuredMinWidth;
   }
+  return defaultMinWidth;
+};
+
+const getCustomWidthStyle = (config, disableLineWrap, defaultMinWidth) => {
+  const minWidth = resolveColumnMinWidth(config, defaultMinWidth);
+  if (!config?.customWidth) {
+    return minWidth == null ? undefined : { minWidth };
+  }
+
   return {
-    minWidth: config.minWidth,
+    minWidth,
     maxWidth: config.maxWidth,
     whiteSpace: disableLineWrap ? 'nowrap' : 'normal',
     overflowWrap: 'break-word',
@@ -358,14 +378,18 @@ export class TableRenderer extends React.Component {
     const colSubtotalDisplay = {
       displayOnTop: false,
       enabled: tableOptions.colSubTotals,
-      hideOnExpand: false,
+      // Hide partial (subtotal) keys while children are expanded. When false,
+      // every parent key is rendered as its own column — empty market headers
+      // with no product row — and duplicate React keys make them multiply on
+      // each re-render (e.g. opening the context menu).
+      hideOnExpand: true,
       ...subtotalOptions.colSubtotalDisplay,
     };
 
     const rowSubtotalDisplay = {
       displayOnTop: false,
       enabled: tableOptions.rowSubTotals,
-      hideOnExpand: false,
+      hideOnExpand: true,
       ...subtotalOptions.rowSubtotalDisplay,
     };
 
@@ -577,9 +601,10 @@ export class TableRenderer extends React.Component {
     // -1's for repeated values and the span number otherwise.
 
     const spans = [];
-    // Index of the last new value
-    const li = Array(numAttrs).map(() => 0);
-    let lv = Array(numAttrs).map(() => null);
+    // Index of the last new value.
+    // Array(n).map(...) skips holes — use fill so li/lv are dense.
+    const li = Array(numAttrs).fill(0);
+    let lv = Array(numAttrs).fill(null);
     for (let i = 0; i < attrArr.length; i += 1) {
       // Keep increasing span values as long as the last keys are the same. For
       // the rest, record spans of 1. Update the indices too.
@@ -669,7 +694,7 @@ export class TableRenderer extends React.Component {
     const attrNameCell = (
       <th
         key="label"
-        className="pvtAxisLabel"
+        className="pvtAxisLabel pvtColAxisLabel"
         style={
           pinFirstCol
             ? {
@@ -679,13 +704,15 @@ export class TableRenderer extends React.Component {
             : undefined
         }
       >
-        {renderHeader({
-          value: attrName,
-          namesMapping,
-          onArrowClick: arrowClickHandle,
-          // arrowIcon: subArrow,
-          isLeaf: false,
-        })}
+        <div className="pvtColAxisLabelInner">
+          {renderHeader({
+            value: attrName,
+            namesMapping,
+            onArrowClick: arrowClickHandle,
+            // arrowIcon: subArrow,
+            isLeaf: false,
+          })}
+        </div>
       </th>
     );
 
@@ -697,7 +724,15 @@ export class TableRenderer extends React.Component {
       let handleContextMenu;
 
       const colKey = visibleColKeys[i];
-      const colSpan = attrIdx < colKey.length ? colAttrSpans[i][attrIdx] : 1;
+      const rawColSpan =
+        attrIdx < colKey.length ? colAttrSpans[i]?.[attrIdx] : 1;
+      // -1 marks a cell covered by a previous colspan — never start a header
+      // here or i += -1 will rewind and duplicate headers on every render.
+      if (rawColSpan < 0) {
+        i += 1;
+        continue;
+      }
+      const colSpan = Math.max(rawColSpan || 1, 1);
       let colLabelClass = 'pvtColLabel';
       if (attrIdx < colKey.length) {
         if (!omittedHighlightHeaderGroups.includes(colAttrs[attrIdx])) {
@@ -724,7 +759,11 @@ export class TableRenderer extends React.Component {
           colSpan === 1
             ? columnIndexConfig?.find(c => c.columnIndex === i)
             : undefined;
-        const customWidthStyle = getCustomWidthStyle(columnConfig);
+        const customWidthStyle = getCustomWidthStyle(
+          columnConfig,
+          undefined,
+          DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+        );
 
         const headerFilters = {};
         for (let idx = 0; idx <= attrIdx; idx += 1) {
@@ -769,7 +808,7 @@ export class TableRenderer extends React.Component {
         attrValueCells.push(
           <th
             className={colLabelClass}
-            key={`colKey-${flatColKey}`}
+            key={`colKey-${attrIdx}-${i}-${flatColKey}`}
             colSpan={colSpan}
             rowSpan={rowSpan}
             style={customWidthStyle}
@@ -803,7 +842,7 @@ export class TableRenderer extends React.Component {
         attrValueCells.push(
           <th
             className={`${colLabelClass} pvtSubtotalLabel`}
-            key={`colKeyBuffer-${flatKey(colKey)}`}
+            key={`colKeyBuffer-${attrIdx}-${i}-${flatKey(colKey)}`}
             colSpan={colSpan}
             rowSpan={rowSpan}
             onClick={this.clickHeaderHandler(
@@ -910,7 +949,11 @@ export class TableRenderer extends React.Component {
                       borderRight: textConfig?.borderRight
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
-                      ...getCustomWidthStyle(textConfig),
+                      ...getCustomWidthStyle(
+                        textConfig,
+                        undefined,
+                        textColumnMinWidth(r),
+                      ),
                     }
                   : {
                       textAlign: textConfig?.horizontalAlign,
@@ -921,7 +964,11 @@ export class TableRenderer extends React.Component {
                       borderRight: textConfig?.borderRight
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
-                      ...getCustomWidthStyle(textConfig),
+                      ...getCustomWidthStyle(
+                        textConfig,
+                        undefined,
+                        textColumnMinWidth(r),
+                      ),
                     }
               }
               ref={el => {
@@ -1001,6 +1048,7 @@ export class TableRenderer extends React.Component {
     textColumnConfigByIndex,
     visibleRowAttrIndexes,
     visibleRowAttrIndexMap,
+    pageEndRowIdx,
   ) {
     // Render a single row in the pivot table.
 
@@ -1011,6 +1059,7 @@ export class TableRenderer extends React.Component {
       visibleColKeys,
       pivotData,
       rowTotals,
+      colTotals,
       rowSubtotalDisplay,
       // arrowExpanded,
       // arrowCollapsed,
@@ -1065,6 +1114,15 @@ export class TableRenderer extends React.Component {
         const flatRowKey = flatKey(rowKey.slice(0, i + 1));
         const isLastVisibleAttr =
           visibleRowAttrIndexes[visibleRowAttrIndexes.length - 1] === i;
+        // Ячейка с rowspan живёт не в последнем tr, поэтому правило
+        // tr:last-of-type её нижнюю границу не рисует.
+        const spanReachesPageEnd =
+          !colTotals &&
+          pageEndRowIdx >= 0 &&
+          rowIdx + rowSpan - 1 >= pageEndRowIdx;
+        if (spanReachesPageEnd) {
+          valueCellClassName += ' pvtRowSpanEnd';
+        }
         const colSpan = 1 + (isLastVisibleAttr ? colIncrSpan : 0);
         const needRowToggle =
           rowSubtotalDisplay.enabled && i !== rowAttrs.length - 1;
@@ -1105,7 +1163,11 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(textConfig, disableLineWrap),
+                    ...getCustomWidthStyle(
+                      textConfig,
+                      disableLineWrap,
+                      textColumnMinWidth(rowAttrs[i]),
+                    ),
                   }
                 : {
                     textAlign: textConfig?.horizontalAlign,
@@ -1116,7 +1178,11 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(textConfig, disableLineWrap),
+                    ...getCustomWidthStyle(
+                      textConfig,
+                      disableLineWrap,
+                      textColumnMinWidth(rowAttrs[i]),
+                    ),
                   }
             }
             onClick={this.clickHeaderHandler(
@@ -1261,13 +1327,17 @@ export class TableRenderer extends React.Component {
         <td
           role="gridcell"
           className="pvtVal"
-          key={`pvtVal-${flatColKey}`}
+          key={`pvtVal-${index}-${flatColKey}`}
           title={formattedCellTitle}
           onClick={rowClickHandlers[flatColKey]}
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={{
             ...style,
-            ...getCustomWidthStyle(foundConfig, disableLineWrap),
+            ...getCustomWidthStyle(
+              foundConfig,
+              disableLineWrap,
+              DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+            ),
             position: 'relative',
             zIndex: 2,
             borderRight: foundConfig?.borderRight
@@ -1419,7 +1489,11 @@ export class TableRenderer extends React.Component {
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
           style={{
             padding: '5px',
-            ...getCustomWidthStyle(foundConfig, disableLineWrap),
+            ...getCustomWidthStyle(
+              foundConfig,
+              disableLineWrap,
+              DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+            ),
           }}
         >
           {formattedAggValue}
@@ -1655,6 +1729,10 @@ export class TableRenderer extends React.Component {
         .map((r, idx) => ({ rowKey: r, actualIdx: startIdx + idx }));
     }
 
+    const pageEndRowIdx = rowsToRender.length
+      ? rowsToRender[rowsToRender.length - 1].actualIdx
+      : -1;
+
     const { disableLineWrap } = this.props.tableOptions || {};
     return (
       <>
@@ -1681,7 +1759,7 @@ export class TableRenderer extends React.Component {
                 )}
             </thead>
             <tbody>
-              {rowsToRender.map((item, i) => {
+              {rowsToRender.map(item => {
                 const { rowKey, actualIdx } = item;
                 // For pinned first row, use actualIdx 0 for styling but actualIdx for rowAttrSpans
                 const rowIdx = actualIdx;
@@ -1693,6 +1771,7 @@ export class TableRenderer extends React.Component {
                   textColumnConfigByIndex,
                   visibleRowAttrIndexes,
                   visibleRowAttrIndexMap,
+                  pageEndRowIdx,
                 );
               })}
               {colTotals &&

@@ -1,10 +1,6 @@
 import { t } from '@superset-ui/core';
 import { message } from 'antd';
-import {
-  FactColumn,
-  FactGroup,
-  SwapData,
-} from 'src/dashboard/features/facts/types';
+import { FactColumn, FactGroup, SwapData } from 'src/dashboard/features/facts/types';
 
 export type DatasourceColumnOption = {
   label: string;
@@ -32,7 +28,9 @@ export type GroupItemPayload = {
 };
 
 export type SwapClipboardPayload =
-  SingleOptionPayload | GroupOptionPayload | GroupItemPayload;
+  | SingleOptionPayload
+  | GroupOptionPayload
+  | GroupItemPayload;
 
 export type PasteSuccess<T> = {
   ok: true;
@@ -91,8 +89,8 @@ export const serializeSwapClipboard = (payload: SwapClipboardPayload): string =>
 const isFactGroupShape = (value: unknown): value is FactGroup =>
   Boolean(
     value &&
-    typeof value === 'object' &&
-    Array.isArray((value as FactGroup).swapCols),
+      typeof value === 'object' &&
+      Array.isArray((value as FactGroup).swapCols),
   );
 
 const isGroupFlag = (value: unknown): boolean | undefined => {
@@ -134,9 +132,7 @@ export const isSwapClipboardPayload = (
   return false;
 };
 
-const coerceClipboardPayload = (
-  value: unknown,
-): SwapClipboardPayload | null => {
+const coerceClipboardPayload = (value: unknown): SwapClipboardPayload | null => {
   if (!isSwapClipboardPayload(value)) {
     return null;
   }
@@ -201,9 +197,7 @@ const parseJsonCandidate = (candidate: string): unknown => {
   }
 };
 
-const payloadFromParsedJson = (
-  parsed: unknown,
-): SwapClipboardPayload | null => {
+const payloadFromParsedJson = (parsed: unknown): SwapClipboardPayload | null => {
   if (!parsed || typeof parsed !== 'object') {
     return null;
   }
@@ -266,15 +260,16 @@ export const readSystemClipboardText = async (): Promise<{
   return { ok: false, text: null };
 };
 
-const uniqueSkipped = (skipped: string[]) => [
-  ...new Set(skipped.filter(Boolean)),
-];
+const uniqueSkipped = (skipped: string[]) => [...new Set(skipped.filter(Boolean))];
 
 export const getAllowedColumns = (
   datasourceColumns: DatasourceColumnOption[],
 ): Set<string> => new Set(datasourceColumns.map(column => column.value));
 
-const remapColumn = (column: FactColumn, sliceId: number): FactColumn => ({
+const remapColumn = (
+  column: FactColumn,
+  sliceId: number,
+): FactColumn => ({
   id: `${column.columnName}-${sliceId}`,
   columnName: column.columnName,
   columnType: column.columnType || 'column',
@@ -329,11 +324,7 @@ export const filterGroup = (
   sliceId: number,
   key = 'group',
 ): { group: FactGroup | null; skipped: string[] } => {
-  const { kept, skipped } = filterFactColumns(
-    group.swapCols || [],
-    allowed,
-    sliceId,
-  );
+  const { kept, skipped } = filterFactColumns(group.swapCols || [], allowed, sliceId);
   if (!kept.length) {
     return { group: null, skipped };
   }
@@ -473,12 +464,7 @@ export const pasteGroupItem = (
     };
   }
 
-  const { group, skipped } = filterGroup(
-    payload.group,
-    allowed,
-    sliceId,
-    'item',
-  );
+  const { group, skipped } = filterGroup(payload.group, allowed, sliceId, 'item');
   if (!group) {
     return {
       ok: false,

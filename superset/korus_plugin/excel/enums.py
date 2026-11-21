@@ -16,7 +16,7 @@ class ExcelExportHeaderKey(StrEnum):
 class ExcelExportDictKey(StrEnum):
     """
     Different option sets stored in EXCEL_EXPORT configuration variable
-    """
+    """     
     ENGINE = 'Engine'
     HEADER = 'Header'
 
@@ -30,3 +30,4 @@ class ExcelExportVizTypes(StrEnum):
     TABLE = 'table'
     MIXED_TIMESERIES = 'mixed_timeseries'
     ECHARTS_TIMESERIES_BAR = 'echarts_timeseries_bar'
+

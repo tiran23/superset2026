@@ -3,8 +3,13 @@ import {
   FeatureFlag,
   getStarredFactLabels,
 } from '@superset-ui/core';
-import { DASHBOARD_GRID_ID, DASHBOARD_ROOT_ID } from 'src/dashboard/util/constants';
+import {
+  DASHBOARD_GRID_ID,
+  DASHBOARD_ROOT_ID,
+} from 'src/dashboard/util/constants';
 import { CHART_TYPE } from 'src/dashboard/util/componentTypes';
+import { getAllActiveFilters } from 'src/dashboard/util/activeAllDashboardFilters';
+import { getExtraFormData } from 'src/dashboard/components/nativeFilters/utils';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { factsDataApplier } from 'src/components/Chart/factsUtils';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
@@ -14,11 +19,14 @@ import {
   factsApplier,
   externalCodesApplier,
 } from 'src/dashboard/components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
+import { applyByodLayoutToFormData, isByodLayoutActive } from 'src/dashboard/features/byod';
+import { resolveAddOthersInResult } from 'src/dashboard/reducers/customizeSlice';
 import {
   buildHeaderText,
   buildSubheaderRows,
   getMetricNames,
 } from 'src/dashboard/util/chartHeader';
+import { buildFactFilterText } from 'src/dashboard/util/factFilterText';
 import extractSelectorValues from './extractSelectorValues';
 
 interface ChartClientDataPayload {
@@ -66,6 +74,26 @@ function findAllCharts(
 
   recurse(layout[rootId]);
   return { chartIds, chartMeta };
+}
+
+// нативные фильтры дашборда для чарта: как в getFormDataWithExtraFilters, но без её кэша
+function getNativeFiltersExtraData(
+  chartId: number,
+  state: any,
+): { extra_form_data?: Record<string, any> } {
+  const { dashboardInfo, dashboardState, nativeFilters, dataMask } = state;
+  const activeFilters = getAllActiveFilters({
+    chartConfiguration: dashboardInfo?.metadata?.chart_configuration,
+    nativeFilters: nativeFilters?.filters,
+    dataMask,
+    allSliceIds: dashboardState?.sliceIds,
+  });
+  const filterIds = Object.entries(activeFilters)
+    .filter(([, { scope }]) => scope.includes(chartId))
+    .map(([filterId]) => filterId);
+  return filterIds.length
+    ? { extra_form_data: getExtraFormData(dataMask, filterIds) }
+    : {};
 }
 
 function getChartTitle(
@@ -223,6 +251,10 @@ async function buildSingleChartPayload(
         headerInput,
       ).join('; '),
       excelStarredFactLabels: starredFactLabels,
+      excelFactFilterText: buildFactFilterText({
+        ...stateForExcel.customizeOptions,
+        selectors: stateForExcel.selectors?.selectors,
+      }),
     },
   };
 }
@@ -239,10 +271,16 @@ export default async function buildDashboardExcelPayload(
     customizeOptions,
     orders,
     facts,
+    user,
   } = state;
 
   const layout = dashboardLayout?.present;
   if (!layout) return null;
+
+  const byodActive = isByodLayoutActive(customizeOptions?.byodLayout, user?.roles);
+  const effectiveCustomizeOptions = byodActive
+    ? customizeOptions
+    : { ...customizeOptions, byodLayout: undefined };
 
   const dashboardName =
     dashboardInfo?.dashboard_title || dashboardInfo?.slug || 'dashboard';
@@ -256,7 +294,10 @@ export default async function buildDashboardExcelPayload(
   const selectedOrder = orders?.orders?.selectedValue;
   const selectedCompany = orders?.companies?.selectedValue;
   const rlsRestrictions = { column: 'order_id', value: selectedOrder?.value };
-  const stateForExcel = { customizeOptions, selectors: selectorsState };
+  const stateForExcel = {
+    customizeOptions: effectiveCustomizeOptions,
+    selectors: selectorsState,
+  };
 
   const chartPromises = chartIds
     .filter(chartId => charts[chartId]?.form_data)
@@ -265,15 +306,15 @@ export default async function buildDashboardExcelPayload(
       const sv = extractSelectorValues(
         selectorsState,
         chart.form_data,
-        customizeOptions,
+        effectiveCustomizeOptions,
       );
 
       const sliceId = chart.form_data.slice_id;
       const chartCustomizeOptions = {
-        ...customizeOptions,
-        customChartSettings: (customizeOptions?.customChartSettings || []).filter(
-          (s: any) => s.sliceId === sliceId,
-        ),
+        ...effectiveCustomizeOptions,
+        customChartSettings: (
+          effectiveCustomizeOptions?.customChartSettings || []
+        ).filter((s: any) => s.sliceId === sliceId),
       };
 
       const showProductAttributeColumns = Boolean(
@@ -282,6 +323,7 @@ export default async function buildDashboardExcelPayload(
 
       let formData: Record<string, any> = {
         ...chart.form_data,
+        ...getNativeFiltersExtraData(chartId, state),
         company_id: selectedCompany?.value ?? null,
         is_export: true,
         export_format: 'xlsx',
@@ -305,10 +347,13 @@ export default async function buildDashboardExcelPayload(
         basicSelected100Products: sv.basicSelected100Products,
         rlsRestrictions,
         additional_product_levels: showProductAttributeColumns
-          ? (customizeOptions?.additionalProductLevels ?? [])
+          ? customizeOptions?.additionalProductLevels ?? []
           : [],
         additional_product_attributes: showProductAttributeColumns
-          ? (customizeOptions?.productAttributes ?? [])
+          ? customizeOptions?.productAttributes ?? []
+          : [],
+        additional_soft_chars: showProductAttributeColumns
+          ? customizeOptions?.additionalSoftChars ?? []
           : [],
         korusExportInfo: {
           chart: { title: getChartTitle(chartId, chartMeta, chart.form_data) },
@@ -318,18 +363,30 @@ export default async function buildDashboardExcelPayload(
       if (selectorsState?.selectors?.facts?.isActive && facts) {
         formData = factsApplier(formData, facts);
       }
+      if (byodActive) {
+        formData = applyByodLayoutToFormData(
+          formData,
+          customizeOptions.byodLayout,
+          chartId,
+        );
+      }
       formData = externalCodesApplier(
         formData,
         customizeOptions?.externalCodes || [],
       );
+      formData.addOthersInResult = resolveAddOthersInResult(
+        chart.form_data?.addOthersInResult,
+        customizeOptions?.othersEnabled,
+      );
 
       const ownState = dataMask?.[chartId]?.ownState || {};
 
-      return buildSingleChartPayload(formData, ownState, stateForExcel)
-        .catch(err => {
+      return buildSingleChartPayload(formData, ownState, stateForExcel).catch(
+        err => {
           console.error(`[Save to Excel] chart ${chartId} failed:`, err);
           return null;
-        });
+        },
+      );
     });
 
   const results = await Promise.all(chartPromises);
@@ -342,7 +399,7 @@ export default async function buildDashboardExcelPayload(
     ? extractSelectorValues(
         selectorsState,
         charts[firstChartId].form_data,
-        customizeOptions,
+        effectiveCustomizeOptions,
       ).selectedSelectors
     : {};
 

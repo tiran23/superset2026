@@ -415,7 +415,7 @@ def df_to_excel(
         column_formats: list[Any] | None = None,
         **kwargs: Any
 ) -> Any:
-
+    
     output = io.BytesIO()
 
     # make sure formulas are quoted, to prevent malicious injections
@@ -465,9 +465,9 @@ def df_to_excel(
 
 def multi_df_to_excel(
     excel_dict: dict[str, Any],
-    **kwargs: Any
+    **kwargs: Any      
 ) -> Any:
-
+    
     output = io.BytesIO()
 
     with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
@@ -476,7 +476,7 @@ def multi_df_to_excel(
         for sheet in excel_dict["sheets"]:
             base_name = clean_sheet_name(sheet["sheet_name"])
             sheet_name = base_name
-
+            
             # добавляем _номер к странице, если есть уже страница с таким же названием
             counter = 1
             while sheet_name in writer.sheets:
@@ -493,7 +493,7 @@ def multi_df_to_excel(
             subtitle = sheet.get("subtitle", "")
             dashboard_title = sheet.get("dashboard_title", "")
             column_formats = sheet.get("column_formats") or []
-
+            
 
             # make sure formulas are quoted, to prevent malicious injections
             # (copy - чтобы не мутировать переданные датафреймы)
@@ -524,3 +524,4 @@ def multi_df_to_excel(
             )
 
     return output.getvalue()
+

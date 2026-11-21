@@ -24,6 +24,53 @@ import { MIN_COLUMNS_FOR_FUTURE } from '../types';
 // const PROD_NAME = 'prod_full_name';
 const PROD_NAME = 'fulldesc';
 const MKT_NAME = 'mkt_name';
+const FULLDESC_JOINER = '|-|';
+
+const normalizeSortValue = value =>
+  String(formatFulldesc(value, undefined, FULLDESC_JOINER));
+
+const createSelectorOrderMap = order => {
+  const map = new Map();
+  (order || []).forEach(value => {
+    const key = normalizeSortValue(value);
+    if (key === '' || map.has(key)) {
+      return;
+    }
+    map.set(key, map.size);
+  });
+  return map;
+};
+
+const resolveAttrIndex = (attrs, primary, fallbacks) => {
+  const candidates = [primary, ...fallbacks].filter(
+    name => typeof name === 'string' && name.length > 0,
+  );
+  for (let i = 0; i < candidates.length; i += 1) {
+    const index = attrs.indexOf(candidates[i]);
+    if (index !== -1) {
+      return index;
+    }
+  }
+  return -1;
+};
+
+const compareByOrderMap = (orderMap, left, right, orderDesc) => {
+  const leftKey = normalizeSortValue(left);
+  const rightKey = normalizeSortValue(right);
+  const leftKnown = orderMap.has(leftKey);
+  const rightKnown = orderMap.has(rightKey);
+  if (!leftKnown && !rightKnown) {
+    return 0;
+  }
+  if (!leftKnown) {
+    return 1;
+  }
+  if (!rightKnown) {
+    return -1;
+  }
+  const diff = orderMap.get(leftKey) - orderMap.get(rightKey);
+  return orderDesc ? -diff : diff;
+};
 
 const addSeparators = function (nStr, thousandsSep, decimalSep) {
   const x = String(nStr).split('.');
@@ -700,41 +747,54 @@ class PivotData {
     };
   }
 
-  sortBySelectors(data, sortOrder, sortDesc = false) {
-    const separator = '|-|';
-    return data.sort((a, b) => {
-      const indexA =
-        sortOrder &&
-        sortOrder.indexOf(
-          String(formatFulldesc(a[a.length - 1], undefined, separator)),
-        );
-      const indexB =
-        sortOrder &&
-        sortOrder.indexOf(
-          String(formatFulldesc(b[b.length - 1], undefined, separator)),
-        );
-      if (indexA === -1 && indexB === -1) return 0;
-      if (indexA === -1) return 1;
-      if (indexB === -1) return -1;
+  // Рынок -> Продукт -> Период, независимо от того, в каком порядке
+  // измерения лежат в строках или столбцах.
+  sortAxisBySelectorPriority(keys, attrs, orderMaps, orderDesc) {
+    const marketKey = this.props?.sortKeys?.market || MKT_NAME;
+    const productKey = this.props?.sortKeys?.product || PROD_NAME;
+    const marketIndex = resolveAttrIndex(attrs, marketKey, ['Рынок', MKT_NAME]);
+    const productIndex = resolveAttrIndex(attrs, productKey, [
+      'Продукт',
+      PROD_NAME,
+    ]);
 
-      const comparison = indexA - indexB;
-      return sortDesc ? -comparison : comparison;
-    });
-  }
+    // Период — третий ключ: при равных рынке и продукте остаётся порядок
+    // входных данных (factsDataApplier уже отсортировал периоды).
+    const levels = [
+      { index: marketIndex, orderMap: orderMaps.market, reverse: orderDesc },
+      { index: productIndex, orderMap: orderMaps.product, reverse: orderDesc },
+    ].filter(level => level.index !== -1);
 
-  sortArrayByOrder(data, order) {
-    // Создаем карту для приоритета значений
-    const orderMap = new Map();
-    order.forEach((value, index) => {
-      orderMap.set(value, index);
-    });
+    if (!levels.length) {
+      return;
+    }
 
-    // Сортируем данные по порядку из второго массива
-    return data.sort((a, b) => {
-      const aPriority = orderMap.get(formatFulldesc(a[0])) ?? Infinity;
-      const bPriority = orderMap.get(formatFulldesc(b[0])) ?? Infinity;
+    // «Sort Descending» не зеркалит 100% рынок/продукт: они остаются первыми
+    const { totalsRank } = this.props;
+    const rankOf = value => (orderDesc && totalsRank ? totalsRank(value) : -1);
 
-      return aPriority - bPriority;
+    keys.sort((a, b) => {
+      for (let i = 0; i < levels.length; i += 1) {
+        const { index, orderMap, reverse } = levels[i];
+        if (a.length <= index || b.length <= index) {
+          continue;
+        }
+        const rankA = rankOf(a[index]);
+        const rankB = rankOf(b[index]);
+        if (rankA !== -1 || rankB !== -1) {
+          if (rankA === rankB) {
+            continue;
+          }
+          if (rankA === -1) return 1;
+          if (rankB === -1) return -1;
+          return rankA - rankB;
+        }
+        const diff = compareByOrderMap(orderMap, a[index], b[index], reverse);
+        if (diff !== 0) {
+          return diff;
+        }
+      }
+      return 0;
     });
   }
 
@@ -750,33 +810,31 @@ class PivotData {
           selectedSelectors = {},
         } = this.props;
 
-        const conditions = [
-          {
-            key: this.props?.sortKeys?.product || PROD_NAME,
-            order: [
-              ...(selectedSelectors.selectedProducts100 || []),
-              ...(selectedSelectors.selectedProducts || []),
-            ],
-          },
-          {
-            key: this.props?.sortKeys?.market || MKT_NAME,
-            order: [
-              ...(selectedSelectors.selectedMarkets100 || []),
-              ...(selectedSelectors.selectedMarkets || []),
-            ],
-          },
-        ];
-        conditions.forEach(({ key, order }) => {
-          if (!this.props.selectedSort && rows.includes(key)) {
-            this.sortBySelectors(this.rowKeys, order, orderDesc);
-          }
-          if (cols.includes(key)) {
-            this.sortBySelectors(this.colKeys, order, orderDesc);
-          }
-          if (order?.length) {
-            this.sortArrayByOrder(this.colKeys, order);
-          }
-        });
+        const orderMaps = {
+          market: createSelectorOrderMap([
+            ...(selectedSelectors.selectedMarkets100 || []),
+            ...(selectedSelectors.selectedMarkets || []),
+          ]),
+          product: createSelectorOrderMap([
+            ...(selectedSelectors.selectedProducts100 || []),
+            ...(selectedSelectors.selectedProducts || []),
+          ]),
+        };
+
+        if (!this.props.selectedSort) {
+          this.sortAxisBySelectorPriority(
+            this.rowKeys,
+            rows,
+            orderMaps,
+            orderDesc,
+          );
+        }
+        this.sortAxisBySelectorPriority(
+          this.colKeys,
+          cols,
+          orderMaps,
+          orderDesc,
+        );
 
         return;
       }

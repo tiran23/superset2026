@@ -5,7 +5,6 @@ from pandas import MultiIndex, concat as pandas_concat
 from typing import TYPE_CHECKING
 
 from superset.constants import (
-    EXCEL_EXPORT_FRONTAGG_TO_BACKAGG,
     MKT_NAME_COLUMN,
     PERIOD_COLUMN_NAME,
 )
@@ -13,15 +12,18 @@ from superset.korus_plugin.excel.excel_typing import FormData, VizParams
 from superset.korus_plugin.excel.export_context import ExportContext
 from superset.korus_plugin.excel.processors.pre_processing import pre_process_data_df as korus_excel_export_pre_process_data_df
 from superset.korus_plugin.excel.helpers import (
-    copy_sorting_from_selector_to_label,
+    copy_sorting_from_selector_to_label, 
     check_for_selectors_in_string,
     extract_custom_table_show_items,
     extract_custom_table_sorting,
     extract_fulldesc_format_options,
+    metric_aggregate,
+    metric_label,
 )
 from superset.korus_plugin.excel.processors.fact_limits import (
     extract_fact_limit,
     limit_df_rows_by_keys,
+    total_values,
 )
 from superset.korus_plugin.excel.enums import ExcelExportVizTypes
 from superset.korus_plugin.excel.exceptions import ExportDataError
@@ -45,10 +47,14 @@ def _process_viz_params_custom_pivot_table(form_data: FormData, context: ExportC
 
     additional_levels = []
     if form_data.get("show_product_attribute_columns"):
-        raw_levels = form_data.get("additional_product_levels", [])
-        if isinstance(raw_levels, list):
-            additional_levels = [lvl for lvl in raw_levels if lvl]
-            group_by_rows_labels.extend(additional_levels)
+        # плавающие характеристики приходят отдельным списком, но ведут себя так же
+        raw_levels = []
+        for source in ("additional_product_levels", "additional_soft_chars"):
+            value = form_data.get(source)
+            if isinstance(value, list):
+                raw_levels.extend(value)
+        additional_levels = [lvl for lvl in raw_levels if lvl]
+        group_by_rows_labels.extend(additional_levels)
 
     group_by_columns = form_data["groupbyColumns"]
     group_by_columns_labels = [
@@ -68,9 +74,9 @@ def _process_viz_params_custom_pivot_table(form_data: FormData, context: ExportC
     metric_sort = {}
     metric_agg = {}
     for i, v in enumerate(metrics):
-        metric_labels.append(v["label"])
-        metric_sort[v["label"]] = i
-        metric_agg[v["label"]] = EXCEL_EXPORT_FRONTAGG_TO_BACKAGG.get(v["aggregate"])
+        metric_labels.append(metric_label(v))
+        metric_sort[metric_label(v)] = i
+        metric_agg[metric_label(v)] = metric_aggregate(v)
 
     # добавляем сортировку по label аналогичную сортировке по sqlExpression
     columns_to_copy = group_by_columns + group_by_rows
@@ -152,6 +158,7 @@ def _process_viz_params_custom_pivot_table(form_data: FormData, context: ExportC
         "additionalProductLevels" : additional_levels,
         "factLimit" : extract_fact_limit(form_data),
         "factLimitRowKeys" : fact_limit_row_keys,
+        "factLimitTotals" : total_values(context.export_info),
     }
 
     return result
@@ -260,8 +267,10 @@ def _process_viz_type_custom_pivot_table(df: DataFrame, viz_params: VizParams) -
             | (~on_market_100 & (zero_metric_values == 0))
         ].copy()
 
-    # Fact limits до сортировки: топ-N по исходному порядку данных
-    df = limit_df_rows_by_keys(df, viz_params["factLimitRowKeys"], viz_params["factLimit"])
+    # Fact limits до сортировки: топ-N по исходному порядку данных, 100% строки всегда
+    df = limit_df_rows_by_keys(
+        df, viz_params["factLimitRowKeys"], viz_params["factLimit"], viz_params["factLimitTotals"]
+    )
 
     # сформируем колонки по которым производится сортировка
     rows_sorting, columns_sorting, general_sorting  = [], [], []
@@ -303,14 +312,14 @@ def _process_viz_type_custom_pivot_table(df: DataFrame, viz_params: VizParams) -
     # получаем позицию столбца фактов.
     metrics_level_index = df.columns.names.index(metrics_name)
     # получаем значения для столбца сортировки
-    sorting_values = df.columns.get_level_values(metrics_name).map(metrics_sorting).fillna(9999999)
+    sorting_values = df.columns.get_level_values(metrics_name).map(metrics_sorting).fillna(9999999) 
     # создаём новый колоночный мультииндекс из текущего
     current_index = df.columns.to_frame()
     current_index.insert(metrics_level_index, metrics_sorting_name, sorting_values)
     new_index = MultiIndex.from_frame(current_index)
     # заменим индекс в датафрейме
     df.columns = new_index
-
+    
     # флаг combineMetric если True, то факты идут последним уровнем, если False, то факты идут первым уровнем
     if combine_metric:
         df.columns = df.columns.reorder_levels(order=column_columns + [metrics_sorting_name, metrics_name])
@@ -338,7 +347,7 @@ def _process_viz_type_custom_pivot_table(df: DataFrame, viz_params: VizParams) -
         if valid_sorts:
             # Распаковываем список кортежей в два отдельных списка: [названия колонок] и [флаг ascending]
             prio_sort_by, prio_sort_ascending = map(list, zip(*valid_sorts))
-            # сортируем при наличии опции pin_first_row первая строка считается закрепленной
+            # сортируем при наличии опции pin_first_row первая строка считается закрепленной 
             # и должна идти первой, независимо от сортировки
             # kind=stable: ничьи сохраняют исходный порядок, как в UI
             if pin_first_row and not (show_hidden_items or show_new_items):

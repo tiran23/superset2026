@@ -55,9 +55,15 @@ import {
   SelectorOption,
 } from 'src/dashboard/features/selectors/types';
 import {
+  updateInitialSelectedOptions,
   updateSelectedOptions,
   updateSelectorByKey,
 } from 'src/dashboard/features/selectors/selectorsSlice';
+import {
+  canApplyByodLayout,
+  canBuildYourOwnDashboard,
+  getByodSelectorSelectionUpdates,
+} from 'src/dashboard/features/byod';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import {
   applyTempConfig,
@@ -83,7 +89,11 @@ import {
   useNativeFiltersDataMask,
 } from './state';
 import { FiltersBarProps } from './types';
-import { checkIsApplyDisabled } from './utils';
+import {
+  checkIsApplyDisabled,
+  saveByodLayoutToStorage,
+  saveOthersEnabledToStorage,
+} from './utils';
 import Vertical from './Vertical';
 import SelectorsActionButtons from './SelectorsActionButtons';
 import SetsEmptyFooter from './SetsEmptyFooter';
@@ -100,6 +110,9 @@ const HiddenFilterBar = styled.div`
 const EXCLUDED_URL_PARAMS: string[] = [
   URL_PARAMS.nativeFilters.name,
   URL_PARAMS.permalinkKey.name,
+  // Одноразовый: useApplySetFromUrl читает его при монтировании и убирает.
+  // Без исключения ответ filter_state вернул бы его в адрес
+  URL_PARAMS.applySet.name,
 ];
 
 const publishDataMask = debounce(
@@ -194,6 +207,12 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     },
     additionalProductLevels,
     tempAdditionalProductLevels,
+    byodLayout,
+    tempByodLayout,
+    additionalSoftChars,
+    tempAdditionalSoftChars,
+    othersEnabled,
+    tempOthersEnabled,
   } = useSelector((state: RootState) => state.customizeOptions);
   const state = useSelector((state: RootState) => state);
   const { hasChanges, tempChartSwaps } = useSelector(
@@ -208,6 +227,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
 
   const {
     orders: { selectedValue: selectedOrder },
+    companies: { selectedValue: selectedCompany },
   } = useSelector((state: RootState) => state.orders);
 
   const charts = useSelector(state => state.charts);
@@ -433,13 +453,18 @@ const FilterBar: React.FC<FiltersBarProps> = ({
   );
 
   const dispatchFetchProductAttributes = useCallback(
-    (levels: string[]) => {
+    (levels: string[], softChars: string[]) => {
       const products = collectAdvancedProducts();
       const rls_restriction = selectedOrder
         ? { column: 'order_id', value: selectedOrder.value }
         : {};
       return dispatch(
-        fetchProductAttributes({ products, levels, rls_restriction }),
+        fetchProductAttributes({
+          products,
+          levels,
+          soft_chars: softChars,
+          rls_restriction,
+        }),
       );
     },
     [dispatch, collectAdvancedProducts, selectedOrder],
@@ -451,7 +476,9 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     if (!hasAdvancedProducts) {
       if (
         additionalProductLevels.length > 0 ||
-        tempAdditionalProductLevels.length > 0
+        tempAdditionalProductLevels.length > 0 ||
+        additionalSoftChars.length > 0 ||
+        tempAdditionalSoftChars.length > 0
       ) {
         dispatch(resetAdditionalProductData());
         chartsIds.forEach(id => dispatch(triggerQuery(true, id)));
@@ -507,8 +534,49 @@ const FilterBar: React.FC<FiltersBarProps> = ({
 
     dispatch(applyTempConfig());
 
-    if (tempAdditionalProductLevels.length > 0) {
-      await dispatchFetchProductAttributes(tempAdditionalProductLevels);
+    if (canBuildYourOwnDashboard(user?.roles)) {
+      getByodSelectorSelectionUpdates(tempByodLayout, selectors).forEach(
+        ({ key, options }) => {
+          dispatch(
+            updateSelectedOptions({
+              key,
+              options: options as SelectorOption | SelectorOption[],
+            }),
+          );
+          dispatch(
+            updateInitialSelectedOptions({
+              key,
+              options: options as SelectorOption | SelectorOption[],
+            }),
+          );
+        },
+      );
+
+      saveByodLayoutToStorage({
+        userId: user?.userId as number,
+        dashboardId,
+        orderId: selectedOrder?.id as number,
+        companyId: selectedCompany?.id as number,
+        byodLayout: tempByodLayout,
+      });
+    }
+
+    saveOthersEnabledToStorage({
+      userId: user?.userId as number,
+      dashboardId,
+      orderId: selectedOrder?.id as number,
+      companyId: selectedCompany?.id as number,
+      othersEnabled: tempOthersEnabled,
+    });
+
+    if (
+      tempAdditionalProductLevels.length > 0 ||
+      tempAdditionalSoftChars.length > 0
+    ) {
+      await dispatchFetchProductAttributes(
+        tempAdditionalProductLevels,
+        tempAdditionalSoftChars,
+      );
     }
 
     requestAnimationFrame(() =>
@@ -622,13 +690,18 @@ const FilterBar: React.FC<FiltersBarProps> = ({
         isApplyDisabled={
           filtersLoading ||
           hasEmptySwaps ||
+          !canApplyByodLayout(tempByodLayout) ||
           (!hasChanges &&
             JSON.stringify(factFilters) === JSON.stringify(tempFactFilters) &&
+            JSON.stringify(byodLayout) === JSON.stringify(tempByodLayout) &&
             isSelectorApplyDisabled &&
             !productGroupOptions.hasChanges)
         }
         isApplyLoading={isApplyLoading}
-        valueChanged={isSelectorsValueChanged}
+        valueChanged={
+          isSelectorsValueChanged ||
+          JSON.stringify(byodLayout) !== JSON.stringify(tempByodLayout)
+        }
       />
     ),
     [
@@ -643,6 +716,8 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       isSelectorsValueChanged,
       factFilters,
       tempFactFilters,
+      byodLayout,
+      tempByodLayout,
       filtersLoading,
       isApplyLoading,
     ],
@@ -660,12 +735,17 @@ const FilterBar: React.FC<FiltersBarProps> = ({
         onClearAll={() => dispatch(clearTempConfig())}
         isApplyDisabled={
           filtersLoading ||
+          !canApplyByodLayout(tempByodLayout) ||
           (JSON.stringify(factFilters) === JSON.stringify(tempFactFilters) &&
             JSON.stringify(lastNOptions) === JSON.stringify(tempLastNOptions) &&
             JSON.stringify(customChartSettings) ===
               JSON.stringify(tempCustomChartSettings) &&
             JSON.stringify(additionalProductLevels) ===
               JSON.stringify(tempAdditionalProductLevels) &&
+            JSON.stringify(byodLayout) === JSON.stringify(tempByodLayout) &&
+            JSON.stringify(additionalSoftChars) ===
+              JSON.stringify(tempAdditionalSoftChars) &&
+            othersEnabled === tempOthersEnabled &&
             !hasChanges)
         }
         valueChanged={
@@ -675,7 +755,11 @@ const FilterBar: React.FC<FiltersBarProps> = ({
           JSON.stringify(customChartSettings) !==
             JSON.stringify(tempCustomChartSettings) ||
           JSON.stringify(additionalProductLevels) !==
-            JSON.stringify(tempAdditionalProductLevels)
+            JSON.stringify(tempAdditionalProductLevels) ||
+          JSON.stringify(byodLayout) !== JSON.stringify(tempByodLayout) ||
+          JSON.stringify(additionalSoftChars) !==
+            JSON.stringify(tempAdditionalSoftChars) ||
+          othersEnabled !== tempOthersEnabled
         }
       />
     ),
@@ -691,6 +775,12 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       hasChanges,
       additionalProductLevels,
       tempAdditionalProductLevels,
+      byodLayout,
+      tempByodLayout,
+      additionalSoftChars,
+      tempAdditionalSoftChars,
+      othersEnabled,
+      tempOthersEnabled,
     ],
   );
 

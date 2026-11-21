@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useDispatch } from 'react-redux';
 import { MinusSquareOutlined, PlusSquareOutlined } from '@ant-design/icons';
 import {
@@ -183,6 +189,8 @@ export default function PivotTableChart(props: PivotTableProps) {
     factRowLimit,
     starredFactLabels,
     rotateHeadersStartIndex,
+    totalsRank,
+    rowTotalsRank,
   } = props;
 
   const theme = useTheme();
@@ -464,6 +472,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       setData,
       factRowLimit,
       rowGroupKeys,
+      rowTotalsRank,
     );
     const sortedData = sortPivotData(
       limitedData,
@@ -499,6 +508,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     showItems,
     factRowLimit,
     groupbyRowsRaw,
+    rowTotalsRank,
   ]);
 
   const groupbyRows = useMemo(
@@ -1021,6 +1031,10 @@ export default function PivotTableChart(props: PivotTableProps) {
     <Styles height={height} width={width} margin={theme.gridUnit * 4}>
       <PivotTableWrapper>
         <PivotTable
+          // Remount when layout axes / metrics change so TableRenderer does
+          // not keep collapsed columns / sort state from the previous shape
+          // (BYOD slot moves, selector quantity, custom facts).
+          key={[...rows, ...cols, ...vals].join('|')}
           data={unpivotedData}
           rows={rows}
           cols={cols}
@@ -1050,6 +1064,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           textColumnIndexConfig={textColumnIndexConfig}
           sortKeys={sortKeys}
           rotateHeadersStartIndex={rotateHeadersStartIndex}
+          totalsRank={totalsRank}
         />
       </PivotTableWrapper>
     </Styles>

@@ -16,6 +16,7 @@
 # under the License.
 import json
 import logging
+from datetime import datetime
 from typing import Any, Optional
 
 from flask_appbuilder.models.sqla import Model
@@ -83,6 +84,8 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                         desc_record.description = dashboard_description
                     if has_image:
                         desc_record.image = dashboard_image
+                        # Картинка в другой таблице, меняем версию в URL сами
+                        dashboard.changed_on = datetime.now()
                 else:
                     # Создаём новую запись если передано хотя бы одно поле
                     desc_record = km.DashboardDescription(

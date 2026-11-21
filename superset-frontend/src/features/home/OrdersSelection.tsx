@@ -8,9 +8,9 @@ import {
   getUserOrders,
   setFavoritesOnly,
   toggleFavorite,
-  OptionType,
   SliceKey,
 } from '../../dashboard/reducers/ordersSlice';
+import { OptionType } from '../user/types';
 import { RootState } from '../../views/store';
 import { FavoriteOption } from './components';
 import { SmartSelect } from './components/SmartSelect';

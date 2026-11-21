@@ -172,8 +172,12 @@ export const RatingContent = memo((props: RatingContentProps) => {
     ? Icons.FullscreenExitOutlined
     : Icons.FullscreenOutlined;
 
-  const markets = prepareTreeItems(
-    Array.isArray(marketDictOptions) ? marketDictOptions : [],
+  const markets = useMemo(
+    () =>
+      prepareTreeItems(
+        Array.isArray(marketDictOptions) ? marketDictOptions : [],
+      ),
+    [marketDictOptions],
   );
 
   const { constructorLevel } = useSelector(
@@ -191,11 +195,15 @@ export const RatingContent = memo((props: RatingContentProps) => {
 
   const formatTitle = (value: any) => formatFulldesc(value, constructorLevel);
 
-  const periods: RawOption[] = Array.isArray(periodDictOptions)
-    ? periodDictOptions
-        .filter((o: any) => o.available !== false)
-        .map(opt => ({ label: opt.label, value: opt.value }))
-    : [];
+  const periods: RawOption[] = useMemo(
+    () =>
+      Array.isArray(periodDictOptions)
+        ? periodDictOptions
+            .filter((o: any) => o.available !== false)
+            .map(opt => ({ label: opt.label, value: opt.value }))
+        : [],
+    [periodDictOptions],
+  );
 
   // Уже добавленные в выборку продукты не участвуют в счётчике и отправке
   const availableProducts = ratedProducts.filter(p => !isAdded(p));
@@ -239,12 +247,13 @@ export const RatingContent = memo((props: RatingContentProps) => {
   });
 
   useEffect(() => {
+    const periodKey = periods[0]?.value || undefined;
+    const marketKey = markets[0]?.value || undefined;
+    if (!periodKey && !marketKey) {
+      return;
+    }
     if (!data.periodKey && !data.marketKey) {
-      setData(p => ({
-        ...p,
-        periodKey: periods[0]?.value || undefined,
-        marketKey: markets[0]?.value || undefined,
-      }));
+      setData(p => ({ ...p, periodKey, marketKey }));
     }
   }, [periods, markets]);
 

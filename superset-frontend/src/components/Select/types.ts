@@ -56,6 +56,8 @@ export type AntdExposedProps = Pick<
   | 'onSelect'
   | 'onFocus'
   | 'onBlur'
+  | 'onMouseEnter'
+  | 'onMouseLeave'
   | 'onPopupScroll'
   | 'onSearch'
   | 'onDropdownVisibleChange'

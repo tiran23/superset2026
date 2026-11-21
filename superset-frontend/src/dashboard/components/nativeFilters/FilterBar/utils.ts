@@ -75,6 +75,10 @@ import {
   buildBasicProductKey,
 } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils';
 import { hydrateCustomProductsPair } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
+import {
+  ByodLayoutState,
+  toPersistedByodLayout,
+} from '../../../features/byod';
 
 export const getOnlyExtraFormData = (data: DataMaskStateWithId) =>
   Object.values(data).reduce(
@@ -464,7 +468,7 @@ export const buildProductOptionsAndSelection = async ({
         : await fetchDynamicProductItems(option);
 
       const elementsNum = hasCachedItems
-        ? (option.dynamicData.elementsNum ?? rawItems.length)
+        ? option.dynamicData.elementsNum ?? rawItems.length
         : rawItems.length;
 
       const limitedItems: ProductOption[] = [];
@@ -622,13 +626,14 @@ export const isCustomPeriodAvailable = (
 ) => {
   const dates = period.split(':');
   return dates
-    .map(date =>
-      availablePeriods?.includes(
-        date
-          .split(' ')
-          .slice(1)
-          .join(granularity === periodGranularity.week ? 'W' : '-'),
-      ),
+    .map(
+      date =>
+        availablePeriods?.includes(
+          date
+            .split(' ')
+            .slice(1)
+            .join(granularity === periodGranularity.week ? 'W' : '-'),
+        ),
     )
     .every((entity: boolean) => entity);
 };
@@ -1178,10 +1183,10 @@ export const handleProductSelector = async (
     } else {
       const selectionSource = Array.isArray(selectionSelectedOptions)
         ? selectionSelectedOptions[0]
-        : (selectionSelectedOptions ??
+        : selectionSelectedOptions ??
           (Array.isArray(selectionOptions)
             ? selectionOptions[0]
-            : selectionOptions));
+            : selectionOptions);
       const selectionRawMode = (selectionSource as any)?.productMode;
       const selectionProductType: 'basic' | 'advanced' =
         selectionRawMode === 'dynamic'
@@ -1339,10 +1344,10 @@ export const handleProductAllSelector = async (
     } else {
       const selectionSource = Array.isArray(selectionSelectedOptions)
         ? selectionSelectedOptions[0]
-        : (selectionSelectedOptions ??
+        : selectionSelectedOptions ??
           (Array.isArray(selectionOptions)
             ? selectionOptions[0]
-            : selectionOptions));
+            : selectionOptions);
       const selectionRawMode = (selectionSource as any)?.productMode;
       const selectionProductType: 'basic' | 'advanced' =
         selectionRawMode === 'dynamic'
@@ -1619,6 +1624,8 @@ export function configureSelectorsValuesObject({
   lastNOptions,
   productGroupOptions,
   factFilters,
+  byodLayout,
+  othersEnabled,
   limit,
   selectionMode,
 }: {
@@ -1633,6 +1640,8 @@ export function configureSelectorsValuesObject({
     filtersDisabled?: boolean;
     filteredProdTags: string[];
   };
+  byodLayout?: ByodLayoutState;
+  othersEnabled?: boolean;
   limit?: number;
   selectionMode?: Exclude<SelectionModeType, 'all'>;
 }) {
@@ -1744,7 +1753,14 @@ export function configureSelectorsValuesObject({
     };
   }
 
-  if (!selectionMode && (lastNOptions || productGroupOptions || factFilters)) {
+  if (
+    !selectionMode &&
+    (lastNOptions ||
+      productGroupOptions ||
+      factFilters ||
+      byodLayout?.enabled ||
+      othersEnabled !== undefined)
+  ) {
     result.customizeOptions = {
       ...(lastNOptions && { lastN: lastNOptions }),
       ...(productGroupOptions && { productGroupOptions }),
@@ -1755,6 +1771,10 @@ export function configureSelectorsValuesObject({
           filteredProdTags: factFilters.filteredProdTags,
         },
       }),
+      ...(byodLayout?.enabled && {
+        byodLayout: toPersistedByodLayout(byodLayout),
+      }),
+      ...(othersEnabled !== undefined && { othersEnabled }),
     };
   }
 
@@ -1780,37 +1800,19 @@ export function configureSelectorsValuesObject({
   return result;
 }
 
-export async function saveSelectors(
-  selectors: InitialState['selectors'],
-  chartSwaps: ChartSwap[],
-  groupSwaps: GroupSwap[],
-  lastNOptions: LastNOptionsType,
-  productGroupOptions: ProductGroupOption,
-  factFilters: {
-    filters: FactFilter[];
-    filtersDisabled?: boolean;
-    filteredProdTags: string[];
-  },
+/**
+ * Пишет снимок селекторов дашборда в хранилище — при открытии дашборда
+ * его восстанавливает useSelectorsLoader. Снимок того же формата, что и
+ * selectors_value набора, поэтому сюда можно положить и сохранённый набор
+ */
+export async function writeSelectorsSnapshot(
+  snapshot: StorageSelectorData,
   userId: number,
   dashboardId: number,
   orderId: number,
   companyId: number,
 ) {
-  if (!userId || !dashboardId || !orderId || !companyId) {
-    return;
-  }
-
-  const lengthLimit = 500;
-
-  const updateSelectors = configureSelectorsValuesObject({
-    selectors,
-    chartSwaps,
-    groupSwaps,
-    lastNOptions,
-    productGroupOptions,
-    factFilters,
-    limit: lengthLimit,
-  });
+  const updateSelectors = { ...snapshot };
 
   const storedData = await getFromIDB<StorageSelectorsData>(
     SELECTORS_STORAGE_KEYS.selectors,
@@ -1858,9 +1860,236 @@ export async function saveSelectors(
       ...updateSelectors,
     });
   } else {
+    const previous = dashboardsState[dashboardIndex];
+    // Selector apply replaces the whole dashboard snapshot. Keep a previously
+    // saved BYOD layout when this write does not include one (BYOD off, or an
+    // older caller that has not started persisting it yet).
+    if (
+      previous?.customizeOptions?.byodLayout &&
+      !updateSelectors.customizeOptions?.byodLayout
+    ) {
+      updateSelectors.customizeOptions = {
+        ...updateSelectors.customizeOptions,
+        byodLayout: previous.customizeOptions.byodLayout,
+      };
+    }
+    if (
+      previous?.customizeOptions?.othersEnabled !== undefined &&
+      updateSelectors.customizeOptions?.othersEnabled === undefined
+    ) {
+      updateSelectors.customizeOptions = {
+        ...updateSelectors.customizeOptions,
+        othersEnabled: previous.customizeOptions.othersEnabled,
+      };
+    }
     dashboardsState[dashboardIndex] = {
       dashboard_id: dashboardId,
       ...updateSelectors,
+    };
+  }
+
+  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+}
+
+export async function saveSelectors(
+  selectors: InitialState['selectors'],
+  chartSwaps: ChartSwap[],
+  groupSwaps: GroupSwap[],
+  lastNOptions: LastNOptionsType,
+  productGroupOptions: ProductGroupOption,
+  factFilters: {
+    filters: FactFilter[];
+    filtersDisabled?: boolean;
+    filteredProdTags: string[];
+  },
+  userId: number,
+  dashboardId: number,
+  orderId: number,
+  companyId: number,
+  byodLayout?: ByodLayoutState,
+  othersEnabled?: boolean,
+) {
+  if (!userId || !dashboardId || !orderId || !companyId) {
+    return;
+  }
+
+  const lengthLimit = 500;
+
+  const updateSelectors = configureSelectorsValuesObject({
+    selectors,
+    chartSwaps,
+    groupSwaps,
+    lastNOptions,
+    productGroupOptions,
+    factFilters,
+    byodLayout,
+    othersEnabled,
+    limit: lengthLimit,
+  });
+
+  await writeSelectorsSnapshot(
+    updateSelectors,
+    userId,
+    dashboardId,
+    orderId,
+    companyId,
+  );
+}
+
+/**
+ * Writes only the BYOD layout into the dashboard snapshot.
+ *
+ * Customize Apply must persist the layout immediately, but `saveSelectors`
+ * would also freeze selector values the user has not applied yet.
+ */
+export async function saveByodLayoutToStorage({
+  userId,
+  dashboardId,
+  orderId,
+  companyId,
+  byodLayout,
+}: {
+  userId: number;
+  dashboardId: number;
+  orderId: number;
+  companyId: number;
+  byodLayout?: ByodLayoutState;
+}) {
+  if (!userId || !dashboardId || !orderId || !companyId || !byodLayout?.enabled) {
+    return;
+  }
+
+  const storedData = await getFromIDB<StorageSelectorsData>(
+    SELECTORS_STORAGE_KEYS.selectors,
+    [],
+  );
+
+  let userIndex = storedData.findIndex(user => user.user_id === userId);
+  if (userIndex < 0) {
+    storedData.push({
+      user_id: userId,
+      companies: [],
+    });
+    userIndex = storedData.length - 1;
+  }
+
+  const companiesState = storedData[userIndex].companies;
+  let companyIndex = companiesState.findIndex(
+    company => company.company_id === companyId,
+  );
+  if (companyIndex < 0) {
+    companiesState.push({
+      company_id: companyId,
+      orders: [],
+    });
+    companyIndex = companiesState.length - 1;
+  }
+
+  const ordersState = companiesState[companyIndex].orders;
+  let orderIndex = ordersState.findIndex(order => order.order_id === orderId);
+  if (orderIndex < 0) {
+    ordersState.push({
+      order_id: orderId,
+      dashboards: [],
+    });
+    orderIndex = ordersState.length - 1;
+  }
+
+  const dashboardsState = ordersState[orderIndex].dashboards;
+  const dashboardIndex = dashboardsState.findIndex(
+    dashboard => dashboard.dashboard_id === dashboardId,
+  );
+  const persistedLayout = toPersistedByodLayout(byodLayout);
+  if (dashboardIndex < 0) {
+    dashboardsState.push({
+      dashboard_id: dashboardId,
+      customizeOptions: { byodLayout: persistedLayout },
+    });
+  } else {
+    const record = dashboardsState[dashboardIndex];
+    record.customizeOptions = {
+      ...record.customizeOptions,
+      byodLayout: persistedLayout,
+    };
+  }
+
+  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+}
+
+/**
+ * Writes only the dashboard Others switch.
+ *
+ * The toggle applies immediately, so it must land in storage without waiting
+ * for selector Apply — that path rewrites the whole snapshot and would also
+ * freeze selector values the user has not applied yet.
+ */
+export async function saveOthersEnabledToStorage({
+  userId,
+  dashboardId,
+  orderId,
+  companyId,
+  othersEnabled,
+}: {
+  userId: number;
+  dashboardId: number;
+  orderId: number;
+  companyId: number;
+  othersEnabled: boolean;
+}) {
+  if (!userId || !dashboardId || !orderId || !companyId) {
+    return;
+  }
+
+  const storedData = await getFromIDB<StorageSelectorsData>(
+    SELECTORS_STORAGE_KEYS.selectors,
+    [],
+  );
+
+  let userIndex = storedData.findIndex(user => user.user_id === userId);
+  if (userIndex < 0) {
+    storedData.push({
+      user_id: userId,
+      companies: [],
+    });
+    userIndex = storedData.length - 1;
+  }
+
+  const companiesState = storedData[userIndex].companies;
+  let companyIndex = companiesState.findIndex(
+    company => company.company_id === companyId,
+  );
+  if (companyIndex < 0) {
+    companiesState.push({
+      company_id: companyId,
+      orders: [],
+    });
+    companyIndex = companiesState.length - 1;
+  }
+
+  const ordersState = companiesState[companyIndex].orders;
+  let orderIndex = ordersState.findIndex(order => order.order_id === orderId);
+  if (orderIndex < 0) {
+    ordersState.push({
+      order_id: orderId,
+      dashboards: [],
+    });
+    orderIndex = ordersState.length - 1;
+  }
+
+  const dashboardsState = ordersState[orderIndex].dashboards;
+  const dashboardIndex = dashboardsState.findIndex(
+    dashboard => dashboard.dashboard_id === dashboardId,
+  );
+  if (dashboardIndex < 0) {
+    dashboardsState.push({
+      dashboard_id: dashboardId,
+      customizeOptions: { othersEnabled },
+    });
+  } else {
+    const record = dashboardsState[dashboardIndex];
+    record.customizeOptions = {
+      ...record.customizeOptions,
+      othersEnabled,
     };
   }
 

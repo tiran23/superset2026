@@ -3,12 +3,13 @@ from __future__ import annotations
 from pandas import Series, MultiIndex, Index, concat
 from typing import TYPE_CHECKING
 
-from superset.constants import EXCEL_EXPORT_FRONTAGG_TO_BACKAGG
 from superset.korus_plugin.excel.excel_typing import FormData, VizParams
 from superset.korus_plugin.excel.export_context import ExportContext
 from superset.korus_plugin.excel.helpers import (
     copy_sorting_from_selector_to_label,
     extract_fulldesc_format_options,
+    metric_aggregate,
+    metric_label,
 )
 from superset.korus_plugin.excel.processors.fact_limits import (
     FACT_LIMIT_BY_DEFAULT,
@@ -25,22 +26,22 @@ if TYPE_CHECKING:
 def _process_viz_params_echarts_timeseries_bar(form_data: FormData, context: ExportContext) -> VizParams:
     # обработка параметра group_by
     group_by = form_data.get("groupby")
-    # приводим к единому типу.
+    # приводим к единому типу. 
     # параметр может быть строкой, словарем или списком строк или словарей
     if isinstance(group_by, (str, dict)):
         group_by = [ group_by ]
-
+    
     group_by_labels = [
         v["label"] if isinstance(v, dict) else v for v in group_by
     ]
 
     # обработка параметра x_axis
     x_axis = form_data["x_axis"]
-    # приводим к единому типу.
+    # приводим к единому типу. 
     # параметр может быть строкой, словарем или списком строк или словарей
     if isinstance(x_axis, (str, dict)):
         x_axis = [ x_axis ]
-
+    
     x_axis_labels = [
         v["label"] if isinstance(v, dict) else v for v in x_axis
     ]
@@ -55,8 +56,8 @@ def _process_viz_params_echarts_timeseries_bar(form_data: FormData, context: Exp
     metric_labels = []
     metric_agg = {}
     for i, v in enumerate(metrics):
-        metric_labels.append(v["label"])
-        metric_agg[v["label"]] = EXCEL_EXPORT_FRONTAGG_TO_BACKAGG.get(v["aggregate"])
+        metric_labels.append(metric_label(v))
+        metric_agg[metric_label(v)] = metric_aggregate(v)
 
     fact_sort_enabled = bool(
         form_data.get("use_sort_by_fact") and form_data.get("sort_by_fact")
@@ -100,6 +101,9 @@ def _process_viz_params_echarts_timeseries_bar(form_data: FormData, context: Exp
         "factLimit" : fact_limit,
         "factLimitBy" : fact_limit_by or FACT_LIMIT_BY_DEFAULT,
         "factSortReverse" : fact_sort_reverse,
+        "xAxisOrder" : None if form_data.get("useFacts") else _x_axis_order(
+            form_data, x_axis_labels, group_by_labels
+        ),
         "isHorizontal" : form_data.get("orientation") == "horizontal",
         "axisSelectorsSortDesc" : (
             not fact_sort_enabled
@@ -107,6 +111,37 @@ def _process_viz_params_echarts_timeseries_bar(form_data: FormData, context: Exp
             and not form_data.get("x_axis_sort_asc", True)
         ),
     }
+
+
+def _x_axis_order(form_data: FormData, x_axis_labels: list[str], group_by_labels: list[str]) -> dict:
+    # как sortDataByCustomRule на фронте: без карт селекторов ось идёт в порядке данных запроса
+    x_axis_sort = form_data.get("x_axis_sort")
+    ascending = form_data.get("x_axis_sort_asc", True)
+    if x_axis_sort == "selectors_sort":
+        return {"by": "data", "ascending": ascending}
+    if x_axis_sort and x_axis_sort in x_axis_labels:
+        return {"by": "xAxis", "ascending": ascending}
+    # с группировкой строки фронта широкие, колонки метрики в них нет - порядок не меняется
+    if x_axis_sort and not group_by_labels:
+        return {"by": "metric", "metric": x_axis_sort, "ascending": ascending}
+    return {"by": "data", "ascending": True}
+
+
+def _x_axis_positions(df: DataFrame, x_axis_labels: list[str], order: dict) -> Series:
+    keys = df[x_axis_labels].drop_duplicates()
+    if order["by"] == "metric" and order["metric"] in df.columns:
+        keys = df.groupby(x_axis_labels, sort=False, dropna=False, as_index=False)[order["metric"]].sum()
+        keys = keys.sort_values(order["metric"], ascending=order["ascending"], kind="stable")
+    elif order["by"] == "xAxis":
+        keys = keys.sort_values(
+            x_axis_labels, ascending=order["ascending"], kind="stable",
+            key=lambda col: col.astype(str).str.lower() if col.dtype == object else col,
+        )
+    elif not order["ascending"]:
+        keys = keys.iloc[::-1]
+    positions = keys[x_axis_labels].assign(__pos=range(len(keys)))
+    merged = df[x_axis_labels].merge(positions, on=x_axis_labels, how="left")
+    return Series(merged["__pos"].to_numpy(), index=df.index)
 
 
 def _process_viz_type_echarts_timeseries_bar(df: DataFrame, viz_params: VizParams) -> DataFrame:
@@ -200,6 +235,18 @@ def _process_viz_type_echarts_timeseries_bar(df: DataFrame, viz_params: VizParam
             ).ngroup()
             fact_sort_target.insert(0, fact_sort_col)
 
+    x_axis_order = viz_params.get("xAxisOrder")
+    if (
+        x_axis_order
+        and not viz_params.get("factSortEnabled")
+        and x_axis_labels
+        and all(column in df.columns for column in x_axis_labels)
+        and not any(column in dataframe_sorting for column in x_axis_labels)
+    ):
+        x_axis_target = rows_sorting if set(x_axis_labels).issubset(group_by_rows) else columns_sorting
+        df["__x_axis_order"] = _x_axis_positions(df, x_axis_labels, x_axis_order)
+        x_axis_target.insert(0, "__x_axis_order")
+
     all_sort_cols = rows_sorting + columns_sorting + general_sorting
     df[all_sort_cols] = df[all_sort_cols].fillna(9999999)
 
@@ -277,3 +324,4 @@ def _mirror_x_axis(df: DataFrame, transpose_chart: bool) -> DataFrame:
         positions = [i for i, name in enumerate(top_level) if name == metric]
         order.extend(positions[::-1])
     return df.iloc[:, order]
+

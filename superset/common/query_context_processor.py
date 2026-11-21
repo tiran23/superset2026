@@ -89,6 +89,7 @@ from superset.views.utils import get_viz
 from superset.viz import viz_types
 
 from superset.korus_plugin.excel.enums import ExcelExportDictKey
+from superset.korus_plugin.excel.helpers import rename_column_labels
 from superset.korus_plugin.excel.writer import df_to_excel as korus_df_to_excel
 from superset.korus_plugin.excel.sheet_builder import ExportSheet, build_export_sheet
 from superset.daos.datasource import DatasourceDAO
@@ -893,8 +894,10 @@ class QueryContextProcessor:
 
             fact_mapping = self._get_fact_names_mapping(columns)
 
-            combined_map = {**verbose_map, **fact_mapping}
-            
+            is_xlsx = self._query_context.result_format == ChartDataResultFormat.XLSX
+            # процессоры Excel ищут колонки по исходным именам из form_data - verbose_map после них
+            combined_map = fact_mapping if is_xlsx else {**verbose_map, **fact_mapping}
+
             if combined_map:
                 df.columns = [combined_map.get(column, column) for column in columns]
 
@@ -908,12 +911,13 @@ class QueryContextProcessor:
                 engine_options = config["EXCEL_EXPORT"][ExcelExportDictKey.ENGINE].copy()
 
                 sheet = self._korus_build_excel_sheet(df)
+                data_df = rename_column_labels(sheet.data_df, verbose_map)
 
                 engine_options["sheet_name"] = sheet.sheet_name
                 engine_options["data_df_index"] = sheet.data_df_index
 
                 result = korus_df_to_excel(
-                    sheet.data_df, sheet.header_df,
+                    data_df, sheet.header_df,
                     title=sheet.title, subtitle=sheet.subtitle,
                     dashboard_title=sheet.dashboard_title,
                     column_formats=sheet.column_formats,

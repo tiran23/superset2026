@@ -24,7 +24,9 @@ from superset.korus_plugin.excel.processors import (
 from superset.korus_plugin.excel.processors.fact_limits import (
     extract_fact_limit,
     extract_fact_limit_by,
-    limit_df_rows,
+    limit_columns_keeping_totals,
+    limit_df_rows_keeping_totals,
+    total_values,
 )
 
 if TYPE_CHECKING:
@@ -96,6 +98,7 @@ def _process_viz_params_default(
             v["label"] if isinstance(v, dict) else v for v in value
         )
     result["factLimitIdColumns"] = id_labels
+    result["factLimitTotals"] = total_values(context.export_info)
 
     return result
 
@@ -106,15 +109,17 @@ def _process_viztype_default(df: DataFrame, viz_params: VizParams) -> DataFrame:
     if not fact_limit:
         return df
 
+    # 100% рынки и продукты проходят лимит всегда, как на графике
+    totals = viz_params.get("factLimitTotals", set())
+    id_columns = [
+        col for col in df.columns
+        if col in viz_params.get("factLimitIdColumns", [])
+    ]
     if viz_params.get("factLimitBy") == "dimensions":
-        id_columns = [
-            col for col in df.columns
-            if col in viz_params.get("factLimitIdColumns", [])
-        ]
         series_columns = [col for col in df.columns if col not in id_columns]
-        return df[id_columns + series_columns[:fact_limit]]
+        return df[id_columns + limit_columns_keeping_totals(series_columns, fact_limit, totals)]
 
-    return limit_df_rows(df, fact_limit)
+    return limit_df_rows_keeping_totals(df, fact_limit, id_columns, totals)
 
 
 # --- реестр: всё экспортное поведение viz_type в одной записи ---
@@ -199,4 +204,35 @@ def get_include_index(viz_type: str) -> bool:
 def parse_client_data(
     viz_type: str, responses: list[dict[str, Any]], form_data: FormData
 ) -> ClientExportData:
-    return _get_spec(viz_type).parse_client_data(responses, form_data)
+    parsed = _get_spec(viz_type).parse_client_data(responses, form_data)
+    if form_data.get("useFacts"):
+        return parsed
+    temporal = _temporal_columns(responses)
+    return replace(
+        parsed,
+        main=_epoch_ms_to_datetime(parsed.main, temporal),
+        extra=_epoch_ms_to_datetime(parsed.extra, temporal),
+    )
+
+
+TEMPORAL_COLTYPE = 2
+
+
+def _temporal_columns(responses: list[dict[str, Any]]) -> set[str]:
+    # json-ответ отдаёт даты числом epoch ms, тип колонки знает только coltypes
+    columns: set[str] = set()
+    for response in responses or []:
+        names = response.get("colnames") or []
+        types = response.get("coltypes") or []
+        columns.update(name for name, kind in zip(names, types) if kind == TEMPORAL_COLTYPE)
+    return columns
+
+
+def _epoch_ms_to_datetime(df: DataFrame, columns: set[str]) -> DataFrame:
+    to_convert = [col for col in columns if col in df.columns and pd.api.types.is_numeric_dtype(df[col])]
+    if not to_convert:
+        return df
+    df = df.copy()
+    for col in to_convert:
+        df[col] = pd.to_datetime(df[col], unit="ms")
+    return df

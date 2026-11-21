@@ -2,8 +2,11 @@ import { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   updateInitialSelectedOptions,
+  updateSelectedOptions,
   updateSelectorByKey,
 } from 'src/dashboard/features/selectors/selectorsSlice';
+import { getByodSelectorSelectionUpdates, canBuildYourOwnDashboard } from 'src/dashboard/features/byod';
+import { SelectorOption } from 'src/dashboard/features/selectors/types';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import { applyChartSwaps } from 'src/dashboard/features/facts/factsSlice';
 import {
@@ -40,9 +43,13 @@ export function useSelectorApply() {
   );
   const charts = useSelector(state => state.charts);
   const chartsIds = Object.keys(charts);
-  const { tempLastNOptions, productGroupOptions, factFilters } = useSelector(
-    (state: RootState) => state.customizeOptions,
-  );
+  const {
+    tempLastNOptions,
+    productGroupOptions,
+    factFilters,
+    tempByodLayout,
+    tempOthersEnabled,
+  } = useSelector((state: RootState) => state.customizeOptions);
   const { tempChartSwaps, tempGroupSwaps } = useSelector(
     (state: RootState) => state.facts,
   );
@@ -62,11 +69,30 @@ export function useSelectorApply() {
       dispatch(setGroupOptionsFlag());
       dispatch(applyChartSwaps());
 
+      const nextSelectors = { ...selectors };
+      if (canBuildYourOwnDashboard(user?.roles)) {
+        getByodSelectorSelectionUpdates(tempByodLayout, selectors).forEach(
+          ({ key, options }) => {
+            const clampedOptions = options as SelectorOption | SelectorOption[];
+            dispatch(
+              updateSelectedOptions({
+                key,
+                options: clampedOptions,
+              }),
+            );
+            nextSelectors[key] = {
+              ...nextSelectors[key],
+              selectedOptions: clampedOptions,
+            };
+          },
+        );
+      }
+
       INITIAL_SELECTOR_KEYS.forEach(key => {
         dispatch(
           updateInitialSelectedOptions({
             key,
-            options: selectors[key].selectedOptions,
+            options: nextSelectors[key].selectedOptions,
           }),
         );
       });
@@ -87,7 +113,7 @@ export function useSelectorApply() {
       };
 
       saveSelectors(
-        selectors,
+        nextSelectors,
         tempChartSwaps,
         tempGroupSwaps,
         tempLastNOptions,
@@ -97,16 +123,21 @@ export function useSelectorApply() {
         dashboardId,
         selectedOrder?.id as number,
         selectedCompany?.id as number,
+        canBuildYourOwnDashboard(user?.roles) ? tempByodLayout : undefined,
+        tempOthersEnabled,
       );
     },
     [
       selectors,
+      tempByodLayout,
       tempChartSwaps,
       tempGroupSwaps,
       tempLastNOptions,
       productGroupOptions,
       factFilters,
+      tempOthersEnabled,
       user?.userId,
+      user?.roles,
       dashboardId,
       selectedOrder?.id,
       selectedCompany?.id,

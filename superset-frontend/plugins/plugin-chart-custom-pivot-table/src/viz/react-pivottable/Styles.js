@@ -32,6 +32,26 @@ export const Styles = styled.div`
       line-height: 1.4;
     }
 
+    table.pvtTable th.pvtColAxisLabel {
+      /* width:0 + nowrap forces column to content size under table shrink */
+      width: 0;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+
+    table.pvtTable th.pvtColAxisLabel .pvtColAxisLabelInner {
+      display: inline-block;
+      white-space: nowrap;
+      min-width: max-content;
+    }
+
+    table.pvtTable th.pvtColAxisLabel .toggle-wrapper,
+    table.pvtTable th.pvtColAxisLabel .toggle-wrapper > .toggle-val {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+
     table thead {
       position: ${isDashboardEditMode ? 'inherit' : 'sticky'};
       top: 0;
@@ -70,7 +90,8 @@ export const Styles = styled.div`
     table.pvtTable thead tr:nth-last-of-type(2) th.pvtColLabel,
     table.pvtTable thead th.pvtSubtotalLabel,
     table.pvtTable tbody tr:last-of-type th,
-    table.pvtTable tbody tr:last-of-type td {
+    table.pvtTable tbody tr:last-of-type td,
+    table.pvtTable tbody tr th.pvtRowSpanEnd {
       border-bottom: 1px solid ${theme.colors.grayscale.light2};
     }
 

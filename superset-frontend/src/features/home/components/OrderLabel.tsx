@@ -1,6 +1,6 @@
 import React from 'react';
 import { styled } from '@superset-ui/core';
-import { OptionType } from '../../../dashboard/reducers/ordersSlice';
+import { OptionType } from '../../user/types';
 
 const LabelWrapper = styled.div`
   display: flex;

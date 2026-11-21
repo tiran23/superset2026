@@ -408,6 +408,27 @@ export const stackedValueLabelsModeControl: ControlSetItem = {
   },
 };
 
+export const dynamicTotalHideControl: ControlSetItem = {
+  name: 'dynamic_total_hide',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Dynamic total hiding'),
+    default: false,
+    renderTrigger: true,
+    description: t(
+      'Do not show the total label when the total falls between 99.5 and 100.5',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value) &&
+      Boolean(controls?.stack?.value) &&
+      Boolean(
+        controls?.stacked_value_labels_mode?.value
+          ? controls?.stacked_value_labels_mode?.value !== 'segments'
+          : controls?.only_total?.value,
+      ),
+  },
+};
+
 export const percentageThresholdControl: ControlSetItem = {
   name: 'percentage_threshold',
   config: {

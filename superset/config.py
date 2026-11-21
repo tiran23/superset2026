@@ -287,7 +287,7 @@ AUTH_RATE_LIMIT = "5 per second"
 APP_NAME = "Нильсен"
 
 # Specify the App icon
-APP_ICON = "/static/assets/images/nilsen-logo.png"
+APP_ICON = "/static/assets/images/nilsen-logo-new.png"
 
 # Specify where clicking the logo would take the user
 # e.g. setting it to '/' would take the user to '/superset/welcome/'

@@ -46,6 +46,7 @@ export interface GetFormDataWithExtraFiltersArguments {
   labelColors?: Record<string, string>;
   sharedLabelColors?: Record<string, string>;
   allSliceIds: number[];
+  colorBinding?: { enabled?: boolean; source?: string } | null;
 }
 
 // this function merge chart's formData with dashboard filters value,
@@ -64,6 +65,7 @@ export default function getFormDataWithExtraFilters({
   labelColors,
   sharedLabelColors,
   allSliceIds,
+  colorBinding,
 }: GetFormDataWithExtraFiltersArguments) {
   // if dashboard metadata + filters have not changed, use cache if possible
   const cachedFormData = cachedFormdataByChart[sliceId];
@@ -79,6 +81,9 @@ export default function getFormDataWithExtraFilters({
       ignoreUndefined: true,
     }) &&
     areObjectsEqual(cachedFormData?.shared_label_colors, sharedLabelColors, {
+      ignoreUndefined: true,
+    }) &&
+    areObjectsEqual(cachedFormData?.colorBinding, colorBinding, {
       ignoreUndefined: true,
     }) &&
     !!cachedFormData &&
@@ -113,6 +118,7 @@ export default function getFormDataWithExtraFilters({
     label_colors: labelColors,
     shared_label_colors: sharedLabelColors,
     ...(colorScheme && { color_scheme: colorScheme }),
+    ...(colorBinding ? { colorBinding } : {}),
     extra_filters: getEffectiveExtraFilters(filters),
     ...extraData,
     ...extraControls,

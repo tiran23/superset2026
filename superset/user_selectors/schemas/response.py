@@ -1,5 +1,11 @@
 from marshmallow import fields, Schema
 
+from superset.user_saves.schemas import (
+    UserSavesDashboardSchema,
+    UserSavesItemSchema,
+    UserSavesPageSchema,
+)
+
 
 class UserSelectorsResponseSchema(Schema):
     """Schema for Favourites response"""
@@ -67,3 +73,11 @@ class UserSelectorsShareResponseSchema(Schema):
 
     class Meta:
         ordered = True
+
+class UserSelectorsListItemSchema(UserSavesItemSchema):
+    """Card of a user selector on "My saves" page"""
+    dashboard = fields.Nested(UserSavesDashboardSchema)
+
+class UserSelectorsListPageSchema(UserSavesPageSchema):
+    """Page of user selectors on "My saves" page"""
+    result = fields.List(fields.Nested(UserSelectorsListItemSchema))

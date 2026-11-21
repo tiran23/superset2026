@@ -112,9 +112,11 @@ def _enrich_with_product_attributes(
         return df
 
     attributes = form_data.get("additional_product_attributes")
-    levels = form_data.get("additional_product_levels")
+    levels = form_data.get("additional_product_levels") or []
+    soft_chars = form_data.get("additional_soft_chars") or []
+    attribute_cols = levels + soft_chars
 
-    if not attributes or not levels or df.empty:
+    if not attributes or not attribute_cols or df.empty:
         return df
 
     # ищем колонку prod_tag в df (может иметь хэш-суффикс, например prod_tag_1d9db2)
@@ -131,7 +133,7 @@ def _enrich_with_product_attributes(
             return df
 
         # оставляем только нужные колонки
-        level_cols = [lvl for lvl in levels if lvl in attr_df.columns]
+        level_cols = [col for col in attribute_cols if col in attr_df.columns]
         keep_cols = ["prod_tag"] + level_cols
         attr_df = attr_df[keep_cols].drop_duplicates(subset=["prod_tag"])
 
@@ -155,7 +157,8 @@ def _enrich_with_product_attributes(
             i = base_cols.index(anchor) + 1
             df = df[base_cols[:i] + level_cols + base_cols[i:]]
     except Exception:  # noqa: BLE001
-        pass  # не ломаем основной запрос из-за ошибки обогащения
+        # не ломаем основной запрос из-за ошибки обогащения
+        logger.warning("Не удалось обогатить df атрибутами продукта", exc_info=True)
 
     return df
 

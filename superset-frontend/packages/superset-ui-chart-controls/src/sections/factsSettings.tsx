@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { t } from '@superset-ui/core';
+import { encodeSortByFactPlaceholder, t } from '@superset-ui/core';
 
 import { ControlSubSectionHeader } from '../components/ControlSubSectionHeader';
 import { ControlPanelSectionConfig, ControlSetRow } from '../types';
@@ -45,7 +45,8 @@ export const factLimitsControls: ControlSetRow[] = [
         isInt: true,
         renderTrigger: true,
         description: t('Limit value for fact values'),
-        visibility: ({ controls }) => Boolean(controls.factLimitsEnabled?.value),
+        visibility: ({ controls }) =>
+          Boolean(controls.factLimitsEnabled?.value),
       },
     },
   ],
@@ -131,17 +132,53 @@ export const sortByFactControls: ControlSetRow[] = [
       config: {
         type: 'SelectControl',
         label: t('Sort by fact'),
-        description: t('Sort by fact'),
+        description: t(
+          'Sort by a dataset fact or by a placeholder. For a placeholder that can contain multiple facts, choose the first or the last fact of the current group.',
+        ),
         visibility: ({ controls }) => Boolean(controls.use_sort_by_fact?.value),
-        shouldMapStateToProps: (prevState, state, controlState, chartState) =>
-          true,
-        mapStateToProps: (state, controlState, chartState) => {
-          const valueAsStringArr: string[][] = state.datasource.columns
-            .filter(v => v.type_generic === 0)
-            .map(v => [v.column_name, v.column_name]);
+        shouldMapStateToProps: () => true,
+        mapStateToProps: state => {
+          const datasetFacts: string[][] = (state.datasource?.columns || [])
+            .filter(column => column.type_generic === 0)
+            .map(column => [column.column_name, column.column_name]);
+
+          const mockCols: Array<{
+            column_name?: string;
+            isMultiple?: boolean;
+            formDataName?: string;
+          }> = state.form_data?.mockCols || [];
+
+          const placeholderFacts = mockCols.flatMap((mockCol, index) => {
+            if (!mockCol.column_name) {
+              return [];
+            }
+
+            const title = `${t('Placeholder')} ${index + 1} (${
+              mockCol.column_name
+            })`;
+            const ref = {
+              formDataName: mockCol.formDataName || '',
+              columnName: mockCol.column_name,
+            };
+
+            if (!mockCol.isMultiple) {
+              return [[encodeSortByFactPlaceholder(ref), title]];
+            }
+
+            return [
+              [
+                encodeSortByFactPlaceholder({ ...ref, position: 'first' }),
+                `${title}: ${t('first fact of the group')}`,
+              ],
+              [
+                encodeSortByFactPlaceholder({ ...ref, position: 'last' }),
+                `${title}: ${t('last fact of the group')}`,
+              ],
+            ];
+          });
 
           return {
-            choices: valueAsStringArr,
+            choices: [...datasetFacts, ...placeholderFacts],
           };
         },
       },
@@ -485,6 +522,19 @@ export const factsSettingsControls: ControlPanelSectionConfig = {
           renderTrigger: true,
           default: false,
           description: t('Need to hide prev in result'),
+          visibility: ({ controls }) => Boolean(controls.useFacts?.value),
+        },
+      },
+    ],
+    [
+      {
+        name: 'hide_comparison_prev_in_result',
+        config: {
+          type: 'CheckboxControl',
+          label: t('Hide comparison period - 1 in result'),
+          renderTrigger: true,
+          default: false,
+          description: t('Need to hide comparison period - 1 in result'),
           visibility: ({ controls }) => Boolean(controls.useFacts?.value),
         },
       },

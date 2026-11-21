@@ -5,7 +5,8 @@ from superset.user_selectors.schemas.requests import (
     UserSelectorsShareAllSchema,
     UserSelectorsShareIntSchema,
     UserSelectorsGetListQuerySchema,
-    UserSelectorsCopyTypeSchema
+    UserSelectorsCopyTypeSchema,
+    UserSelectorsListBodySchema
 )
 from superset.user_selectors.schemas.response import (
     UserSelectorsResponseSchema,
@@ -13,7 +14,9 @@ from superset.user_selectors.schemas.response import (
     UserSelectorsGetListResponseWithCanCreateSchema,
     UserSelectorsDeleteResponseSchema,
     UserSelectorsErrorSchema,
-    UserSelectorsShareResponseSchema
+    UserSelectorsShareResponseSchema,
+    UserSelectorsListItemSchema,
+    UserSelectorsListPageSchema
 )
 
 __all__ = [
@@ -29,5 +32,8 @@ __all__ = [
     "UserSelectorsShareAllSchema",
     "UserSelectorsShareIntSchema",
     "UserSelectorsShareResponseSchema",
-    "UserSelectorsCopyTypeSchema"
+    "UserSelectorsCopyTypeSchema",
+    "UserSelectorsListBodySchema",
+    "UserSelectorsListItemSchema",
+    "UserSelectorsListPageSchema"
 ]

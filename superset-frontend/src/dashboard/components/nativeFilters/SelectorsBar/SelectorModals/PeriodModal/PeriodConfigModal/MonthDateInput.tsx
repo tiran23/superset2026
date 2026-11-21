@@ -1,10 +1,10 @@
-import React from 'react';
+import React, {useEffect, useState} from 'react';
 import {DatePicker} from 'src/components/DatePicker';
 import {PickerLocale} from 'antd/lib/date-picker/generatePicker';
 import {t} from '@superset-ui/core';
 import {Theme} from '@emotion/react';
-import moment from 'moment';
-import { getNearestAvailableYear, getYearBounds } from './yearUtils';
+import moment, {Moment} from 'moment';
+import {getNearestAvailableYear, getYearBounds} from './yearUtils';
 
 interface Props {
   title: string;
@@ -41,7 +41,7 @@ function MonthDateInput({
   }, [currentYear]);
 
   const { minYear, maxYear } = getYearBounds(availableYears, viewDate.year());
-
+  
   const handlePickerValueChange = (next: Moment) => {
     const targetYear = next.year();
     if (availableYears.has(targetYear)) {
@@ -58,7 +58,7 @@ function MonthDateInput({
       setViewDate(next.clone().year(snapped));
     }
   };
-
+  
   const year = viewDate.year();
   let windowStart = year;
   let windowEnd = year;

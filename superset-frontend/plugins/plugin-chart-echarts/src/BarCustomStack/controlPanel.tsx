@@ -36,6 +36,7 @@ import {
   hideHeader,
   headerRowLimit,
   subheaderRowLimit,
+  dynamicTotalHideControl,
   legendAdvancedSection,
   minorTicks,
   richTooltipSection,
@@ -70,7 +71,6 @@ const {
   zoomable,
   orientation,
   stackByDimension,
-  compactMarketGroups,
   showXaxis,
   showYaxis,
   sort_series_type,
@@ -317,6 +317,18 @@ const config: ControlPanelConfig = {
       controlSetRows: [
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         ...createAxisTitleControl('x'),
+        [
+          {
+            // not tooltipValueFormat: some saved charts already carry 'SMART_NUMBER' under that key
+            name: 'tooltipNumberFormat',
+            config: {
+              ...sharedControls.y_axis_format,
+              label: t('Tooltip value format'),
+              // no default: control defaults are applied to saved charts on load and would change their tooltips
+              default: undefined,
+            },
+          },
+        ],
         [<ControlSubSectionHeader>{t('Y Axis')}</ControlSubSectionHeader>],
         ...createAxisTitleControl('y'),
       ],
@@ -491,48 +503,6 @@ const config: ControlPanelConfig = {
             },
           },
         ],
-        // компакт настройка в виде чекбокса и ВСЕ!
-        [
-          {
-            name: 'compactMarketGroups',
-            config: {
-              type: 'CheckboxControl',
-              label: t('Compact categories within groups'),
-              default: compactMarketGroups,
-              renderTrigger: true,
-              description: t(
-                'Halve the distance between categories in the same group while preserving the distance between groups by fake gap (most easier way) or custom series logic but it doesnt work on full',
-              ),
-              visibility: ({ controls }: ControlPanelsContainerProps) => {
-                const arr = controls.groupby?.value;
-                return (
-                  Array.isArray(arr) &&
-                  [2, 3, 4].includes(arr.length) &&
-                  Boolean(controls?.stackByDimension?.value) &&
-                  controls?.orientation?.value === OrientationType.Vertical
-                );
-              },
-            },
-          },
-        ],
-        // числовые значения гэпа в процентах для compactMarketGroups
-        [
-          {
-            name: 'compactMarketGroupsGapPct',
-            config: {
-              type: 'TextControl',
-              label: t('Value of gap in %'),
-              renderTrigger: true,
-              isInt: true,
-              default: DEFAULT_FORM_DATA.compactMarketGroupsGapPct,
-              description: t(
-                'Value of group gap in % for compacting within groups',
-              ),
-              visibility: ({ controls }: ControlPanelsContainerProps) =>
-                Boolean(controls?.compactMarketGroups?.value),
-            },
-          },
-        ],
         [
           {
             name: 'showPercent',
@@ -616,6 +586,29 @@ const config: ControlPanelConfig = {
         ],
         ['color_scheme'],
         ...showValueSection,
+        [dynamicTotalHideControl],
+        [
+          {
+            name: 'label_count_hide_threshold',
+            config: {
+              type: 'SelectControl',
+              label: t('Hide labels with alternation'),
+              renderTrigger: true,
+              clearable: false,
+              default: 'auto',
+              choices: [
+                ['auto', t('Auto')],
+                ['all', t('Show all')],
+                ['skip_1', t('Every second label (skip 1)')],
+                ['skip_2', t('Every third label (skip 2)')],
+                ['skip_3', t('Every fourth label (skip 3)')],
+                ['edges', t('First and last only')],
+              ],
+              visibility: ({ controls }) =>
+                Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
         [minorTicks],
         [
           {

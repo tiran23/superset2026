@@ -1,5 +1,6 @@
 from marshmallow import fields, Schema, EXCLUDE
 from superset.custom_products.constants import CustomProductsValueType
+from superset.user_saves.schemas import UserSavesItemSchema, UserSavesPageSchema
 
 
 class CustomProductsResponseSchema(Schema):
@@ -64,3 +65,11 @@ class CustomProductsShareResponseSchema(Schema):
 
     shared_ids = fields.List(fields.Integer())
     errors = fields.List(fields.Nested(CustomProductsErrorSchema))
+
+class CustomProductsListItemSchema(UserSavesItemSchema):
+    """Card of a custom product on "My saves" page"""
+    product_base_type = fields.String()
+
+class CustomProductsListPageSchema(UserSavesPageSchema):
+    """Page of custom products on "My saves" page"""
+    result = fields.List(fields.Nested(CustomProductsListItemSchema))

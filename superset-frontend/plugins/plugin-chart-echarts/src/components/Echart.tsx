@@ -86,8 +86,11 @@ function Echart(
 
   // Extract the custom legend side-channel and strip it before passing to
   // ECharts (which would warn about unknown keys).
-  const { __customLegend: customLegendInfo, ...setOptionReady } =
-    (echartOptions || {}) as Record<string, any>;
+  const {
+    __customLegend: customLegendInfo,
+    legendSwatches,
+    ...setOptionReady
+  } = (echartOptions || {}) as Record<string, any>;
 
   const hasCustomLegend = !!customLegendInfo;
 
@@ -125,11 +128,17 @@ function Echart(
 
     // Try to resolve series color from itemStyle or lineStyle.
     const colorMap: Record<string, string> = {};
+    const outlineMap: Record<string, boolean> = {};
     const seriesArr: any[] = (setOptionReady as any)?.series ?? [];
     seriesArr.forEach((s: any) => {
       if (s?.name) {
-        colorMap[s.name] =
-          s.itemStyle?.color ?? s.lineStyle?.color ?? s.color ?? '';
+        const fill = s.itemStyle?.color;
+        const border = s.itemStyle?.borderColor;
+        const outline = fill === 'transparent' && Boolean(border);
+        outlineMap[s.name] = outline;
+        colorMap[s.name] = outline
+          ? border
+          : fill ?? s.lineStyle?.color ?? s.color ?? '';
       }
       // Pie (and similar) charts store per-slice colors on data items, not on
       // the series itself.  Scan data items so pie legend icons get their real
@@ -145,14 +154,35 @@ function Echart(
       }
     });
 
-    return allData.map(name => ({
-      name,
-      label: info.formatter ? info.formatter(name) : undefined,
-      color: colorMap[name] || '#666',
-      selected: selectedState[name] !== false,
-    }));
+    return allData.map(name => {
+      const bound = legendSwatches?.[name];
+      if (bound) {
+        return {
+          name,
+          label: info.formatter ? info.formatter(name) : undefined,
+          color: bound.color,
+          outline: Boolean(bound.outline),
+          border: bound.border,
+          hatch: bound.hatch,
+          selected: selectedState[name] !== false,
+        };
+      }
+      return {
+        name,
+        label: info.formatter ? info.formatter(name) : undefined,
+        color: colorMap[name] || '#666',
+        outline: Boolean(outlineMap[name]),
+        selected: selectedState[name] !== false,
+      };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasCustomLegend, legendKey, selectedState, setOptionReady?.series]);
+  }, [
+    hasCustomLegend,
+    legendKey,
+    legendSwatches,
+    selectedState,
+    setOptionReady?.series,
+  ]);
 
   // Toggle a legend series and keep selectedState + ECharts model in sync.
   const handleLegendToggle = useCallback(

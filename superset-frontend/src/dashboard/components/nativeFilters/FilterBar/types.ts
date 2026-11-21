@@ -35,6 +35,7 @@ import {
   LastNOptionsType,
   ProductGroupOption,
 } from '../../../reducers/customizeSlice';
+import type { PersistedByodLayout } from '../../../features/byod';
 
 interface CommonFiltersBarProps {
   filterActions: ReactNode;
@@ -181,6 +182,8 @@ export type StorageSelectorsData = {
             filtersDisabled?: boolean;
             filteredProdTags: string[];
           };
+          byodLayout?: PersistedByodLayout;
+          othersEnabled?: boolean;
         };
         factsChartSwaps?: {
           datasourceId: number;

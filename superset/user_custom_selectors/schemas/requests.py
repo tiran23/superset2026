@@ -1,6 +1,8 @@
 from marshmallow import fields, Schema, EXCLUDE, validate
 
 from superset.user_custom_selectors.constants import UserCustomSelectorsValueType
+from superset.user_saves.constants import DEFAULT_ORDER_BY, USER_CUSTOM_SELECTORS_ORDER_BY
+from superset.user_saves.schemas import UserSavesListBodySchema
 
 
 class UserCustomSelectorsCreateSchema(Schema):
@@ -60,3 +62,11 @@ class UserCustomSelectorsCopyTypeSchema(Schema):
 
     class Meta:
         ordered = True
+
+class UserCustomSelectorsListBodySchema(UserSavesListBodySchema):
+    """Body of "My saves" list for user custom selectors"""
+    order_by = fields.String(
+        required=False,
+        missing=DEFAULT_ORDER_BY,
+        validate=validate.OneOf(USER_CUSTOM_SELECTORS_ORDER_BY),
+    )

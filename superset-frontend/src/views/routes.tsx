@@ -127,6 +127,10 @@ const ReleaseNotes = lazy(
   () => import(/* webpackChunkName: "ReleaseNotes" */ 'src/pages/ReleaseNotes'),
 );
 
+const MySaves = lazy(
+  () => import(/* webpackChunkName: "MySaves" */ 'src/pages/MySaves'),
+);
+
 type Routes = {
   path: string;
   Component: React.ComponentType;
@@ -233,6 +237,10 @@ export const routes: Routes = [
   {
     path: '/release-notes/',
     Component: ReleaseNotes,
+  },
+  {
+    path: '/my-saves/',
+    Component: MySaves,
   },
 ];
 

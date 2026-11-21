@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { styled, logging } from '@superset-ui/core';
 
 export type BackgroundPosition = 'top' | 'bottom';
@@ -53,10 +53,33 @@ export default function ImageLoader({
   ...rest
 }: ImageLoaderProps) {
   const [imgSrc, setImgSrc] = useState<string>(fallback);
+  const [isVisible, setIsVisible] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Грузим картинку, только когда карточка подъехала к экрану
+  useEffect(() => {
+    const el = containerRef.current;
+    if (isVisible || !el) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '200px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isVisible]);
 
   useEffect(() => {
-    if (src) {
-      fetch(src, { cache: 'no-cache' })
+    if (src && isVisible) {
+      fetch(src)
         .then(response => response.blob())
         .then(blob => {
           if (/image/.test(blob.type)) {
@@ -75,10 +98,11 @@ export default function ImageLoader({
       // where the stale imgSrc is briefly rendered. Setting imgSrc to fallback smoothes the transition.
       setImgSrc(fallback);
     };
-  }, [src, fallback]);
+  }, [src, fallback, isVisible]);
 
   return (
     <ImageContainer
+      ref={containerRef}
       src={isLoading ? fallback : imgSrc}
       {...rest}
       position={position}

@@ -623,6 +623,10 @@ class ChartDataRestApi(ChartRestApi):
                       type: array
                       items:
                         type: string
+                    soft_chars:
+                      type: array
+                      items:
+                        type: string
           responses:
             200:
               description: Product attributes
@@ -639,8 +643,9 @@ class ChartDataRestApi(ChartRestApi):
             rls_restriction = body.get("rls_restriction", {})
             products = body.get("products", [])
             levels = body.get("levels", [])
+            soft_chars = body.get("soft_chars", [])
 
-            if not levels:
+            if not levels and not soft_chars:
                 return self.response(200, result=[])
 
             datasource = self.get_datasource_by_name(
@@ -654,6 +659,20 @@ class ChartDataRestApi(ChartRestApi):
                 levels=levels,
                 rls_restriction=rls_restriction,
             )
+
+            # Плавающие характеристики лежат плоско в soft_chars_order, без иерархии,
+            # забираем их отдельным запросом и доклеиваем в те же строки по prod_tag
+            if soft_chars:
+                chars_by_tag = datasource.get_product_soft_chars(
+                    products=products,
+                    soft_chars=soft_chars,
+                    rls_restriction=rls_restriction,
+                )
+                for row in result:
+                    tag_chars = chars_by_tag.get(row["prod_tag"], {})
+                    for char_name in soft_chars:
+                        row[char_name] = tag_chars.get(char_name)
+                        
             return self.response(200, result=result)
 
         except ValueError as ex:

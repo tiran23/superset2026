@@ -29,6 +29,7 @@ interface RatingPopoverProps {
   selectionItems: any;
   chosenProductsCount?: number;
   addedProductKeys?: string[];
+  maxQuantity: number;
   mode: 'basic' | 'advanced';
   disabled?: boolean;
   initialData?: RatingData;
@@ -102,6 +103,7 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
       selectionItems,
       chosenProductsCount,
       addedProductKeys,
+      maxQuantity,
       mode,
       disabled = false,
       initialData,
@@ -138,7 +140,12 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
       marketDictOptions,
       periodDictOptions,
       isAdded,
-    } = useRating(chosenProductsCount || 0, unlimited, addedProductKeys);
+    } = useRating(
+      chosenProductsCount || 0,
+      unlimited,
+      addedProductKeys,
+      maxQuantity,
+    );
 
     // Tracks the last value that flowed in via initialData (or the mount
     // baseline) so the propagation effect below can tell a user-driven change

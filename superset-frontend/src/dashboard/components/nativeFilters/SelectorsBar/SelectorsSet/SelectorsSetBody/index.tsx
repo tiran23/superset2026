@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { styled, t, useTheme } from '@superset-ui/core';
 import { Divider as AntdDivider, message } from 'antd';
 import { useDispatch, useSelector } from 'react-redux';
+import { checkIsExternalUser } from 'src/features/user/api';
 import ControlPanel from './ui/ControlPanel';
 import SearchBar from './ui/SearchBar';
 import SetItem from './ui/SetItem';
@@ -18,7 +19,6 @@ import {
   UserSelectorsSet,
 } from '../types';
 import {
-  checkIsExternalUser,
   copySelectionSet,
   copySet,
   createSelectionSet,
@@ -65,9 +65,12 @@ import {
 import { updateSelectorByKey } from '../../../../../features/selectors/selectorsSlice';
 import {
   applyConfig,
+  restoreByodLayout,
   restoreFactFilters,
+  restoreOthersEnabled,
   setProductGroupOptions,
 } from '../../../../../reducers/customizeSlice';
+import { mergeStoredByodLayout, canBuildYourOwnDashboard } from '../../../../../features/byod';
 import {
   updateAllChartSwaps,
   updateAllGroupSwaps,
@@ -156,9 +159,13 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
   const { tempChartSwaps, tempGroupSwaps } = useSelector(
     (state: RootState) => state.facts,
   );
-  const { tempLastNOptions, productGroupOptions, factFilters } = useSelector(
-    (state: RootState) => state.customizeOptions,
-  );
+  const {
+    tempLastNOptions,
+    productGroupOptions,
+    factFilters,
+    byodLayout,
+    tempOthersEnabled,
+  } = useSelector((state: RootState) => state.customizeOptions);
 
   const canEditSets = findPermission(
     'can_edit_selectors_set',
@@ -343,10 +350,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       if (setData.product) {
         const savedProductSource = Array.isArray(setData.product?.selectedValue)
           ? setData.product?.selectedValue?.[0]
-          : (setData.product?.selectedValue ??
+          : setData.product?.selectedValue ??
             (Array.isArray(setData.product?.values)
               ? setData.product?.values?.[0]
-              : setData.product?.values));
+              : setData.product?.values);
         const savedRawMode = savedProductSource?.productMode;
         const savedProductType: 'basic' | 'advanced' =
           savedRawMode === 'dynamic'
@@ -447,10 +454,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           setData.productAll?.selectedValue,
         )
           ? setData.productAll?.selectedValue?.[0]
-          : (setData.productAll?.selectedValue ??
+          : setData.productAll?.selectedValue ??
             (Array.isArray(setData.productAll?.values)
               ? setData.productAll?.values?.[0]
-              : setData.productAll?.values));
+              : setData.productAll?.values);
         const savedAllRawMode = savedProductAllSource?.productMode;
         const savedProductAllType: 'basic' | 'advanced' =
           savedAllRawMode === 'dynamic'
@@ -707,6 +714,20 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
         dispatch(updateAllChartSwaps({ swaps: updatedChartSwaps }));
       }
 
+      const restoredByodLayout = canBuildYourOwnDashboard(roles)
+        ? mergeStoredByodLayout(
+            byodLayout,
+            selectorsValue.customizeOptions?.byodLayout,
+          )
+        : null;
+      if (restoredByodLayout) {
+        dispatch(restoreByodLayout(restoredByodLayout));
+      }
+
+      const restoredOthersEnabled =
+        selectorsValue.customizeOptions?.othersEnabled !== false;
+      dispatch(restoreOthersEnabled(restoredOthersEnabled));
+
       chartsIds.forEach(id => {
         dispatch(triggerQuery(true, id));
       });
@@ -741,6 +762,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
         dashboardId,
         order?.id as number,
         company?.id as number,
+        canBuildYourOwnDashboard(roles)
+          ? restoredByodLayout ?? byodLayout
+          : undefined,
+        restoredOthersEnabled,
       );
     } catch (err) {
       message.warning(t('Failed to apply set'));
@@ -812,10 +837,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       if (setData.product) {
         const savedProductSource = Array.isArray(setData.product?.selectedValue)
           ? setData.product?.selectedValue?.[0]
-          : (setData.product?.selectedValue ??
+          : setData.product?.selectedValue ??
             (Array.isArray(setData.product?.values)
               ? setData.product?.values?.[0]
-              : setData.product?.values));
+              : setData.product?.values);
         const savedRawMode = savedProductSource?.productMode;
         const savedProductType: 'basic' | 'advanced' =
           savedRawMode === 'dynamic'
@@ -896,10 +921,10 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
           setData.productAll?.selectedValue,
         )
           ? setData.productAll?.selectedValue?.[0]
-          : (setData.productAll?.selectedValue ??
+          : setData.productAll?.selectedValue ??
             (Array.isArray(setData.productAll?.values)
               ? setData.productAll?.values?.[0]
-              : setData.productAll?.values));
+              : setData.productAll?.values);
         const savedAllRawMode = savedProductAllSource?.productMode;
         const savedProductAllType: 'basic' | 'advanced' =
           savedAllRawMode === 'dynamic'
@@ -1162,6 +1187,8 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
               filtersDisabled: factFilters.filtersDisabled,
               filteredProdTags: factFilters.filteredProdTags,
             },
+            byodLayout: canBuildYourOwnDashboard(roles) ? byodLayout : undefined,
+            othersEnabled: tempOthersEnabled,
             selectionMode: isSelectionMode ? mode : undefined,
           });
         }
@@ -1211,6 +1238,8 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
       tempGroupSwaps,
       tempLastNOptions,
       productGroupOptions,
+      byodLayout,
+      tempOthersEnabled,
     ],
   );
 
@@ -1446,6 +1475,8 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
         filtersDisabled: factFilters.filtersDisabled,
         filteredProdTags: factFilters.filteredProdTags,
       },
+      byodLayout: canBuildYourOwnDashboard(roles) ? byodLayout : undefined,
+      othersEnabled: tempOthersEnabled,
       selectionMode: isSelectionMode ? mode : undefined,
     });
     await handleUpdate(id, { selectors_value: currentSelectorsValue });

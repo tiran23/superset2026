@@ -455,6 +455,7 @@ export function transformSeries(
               color: 'black',
               fontSize: valueFontSize,
               formatter: params =>
+                //проверяет, должна ли метка быть видимой для данной позиции по индексу xIndex:
                 !isLabelVisible((params.data as any)?.xIndex ?? -1) ||
                 isTotalHidden(params.value)
                   ? ''

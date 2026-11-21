@@ -25,12 +25,12 @@ if TYPE_CHECKING:
 
 
 def korus_extract_excel_headers_from_query_object(
-        query: QueryObject,
-        header_options: dict,
+        query: QueryObject, 
+        header_options: dict, 
         period_datasource: BaseDatasource
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     selectors_header_keys_upper = [
-        key.upper() for key in header_options.keys() if header_options[key]["Type"] == ExcelExportHeaderKey.SELECTOR_DATE
+        key.upper() for key in header_options.keys() if header_options[key]["Type"] == ExcelExportHeaderKey.SELECTOR_DATE 
     ]
     export_data_header_keys_upper = [
         key.upper() for key in header_options.keys() if header_options[key]["Type"] == ExcelExportHeaderKey.EXPORTDATA
@@ -46,7 +46,7 @@ def korus_extract_excel_headers_from_query_object(
     has_comparison_period = False
 
     if query.rls_restriction:
-        if "value" in query.rls_restriction and "column" in query.rls_restriction:
+        if "value" in query.rls_restriction and "column" in query.rls_restriction: 
             selector_filters = [{
                 'col' : query.rls_restriction["column"],
                 'val' : query.rls_restriction["value"]
@@ -57,7 +57,7 @@ def korus_extract_excel_headers_from_query_object(
     for selector in query.selectors:
         type_selector_upper = selector["type_selector"].upper()
         # Обрабатываем только селекторы по периодам
-
+        
         if type_selector_upper in selectors_header_keys_upper:
             header_option = header_options[type_selector_upper]
 
@@ -97,7 +97,7 @@ def korus_extract_excel_headers_from_query_object(
                             )
                             period_list = period_df[PERIOD_COLUMN_NAME.upper()].tolist()
                             period_list_export = period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist()
-
+                        
                         if period_list_export:
                             period_set = set(period_list_export)
                             if len(period_set) > 1:
@@ -105,7 +105,7 @@ def korus_extract_excel_headers_from_query_object(
                                 header_value = f"{start_period} - {end_period}"
                             else:
                                 header_value = ", ".join(period_set)
-
+                            
                             # добавляем к списку заголовков
                             headers.append({
                                 'Name' : selector["label_selector"],
@@ -113,10 +113,10 @@ def korus_extract_excel_headers_from_query_object(
                                 'Sort' : header_option["Sort"],
                             })
                             # добавляем к словарю сортировки заголовков
-                            headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[type_selector_upper]] = {
-                                item : i for i, item in enumerate(period_list)
+                            headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[type_selector_upper]] = { 
+                                item : i for i, item in enumerate(period_list) 
                             }
-
+                    
                     elif type_selector_upper == 'COMPARISON PERIOD':
                         has_comparison_period = True
                         comparison_period_type_selector_upper = type_selector_upper
@@ -124,7 +124,7 @@ def korus_extract_excel_headers_from_query_object(
                         comparison_period_selector_type = selector["comparison_period_selector_type"]
                         comparison_period_name = selector["label_selector"]
                         comparison_period_sort = header_option["Sort"]
-
+        
     # обрабатываем сравнительный период при наличии
     if has_comparison_period and period_list:
         comparison_period_list = []
@@ -159,7 +159,7 @@ def korus_extract_excel_headers_from_query_object(
                         group_by_period=group_by_period
                     )
                 comparison_period_list = comparison_period_df[PERIOD_COLUMN_NAME.upper()].tolist()
-                comparison_period_list_export = comparison_period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist()
+                comparison_period_list_export = comparison_period_df[EXCEL_EXPORT_PERIOD_COL_NAME.upper()].tolist() 
 
         elif comparison_period_selector_type == 'Custom':
             comparison_period_df = period_datasource.get_custom_periods_by_selected_value(
@@ -178,7 +178,7 @@ def korus_extract_excel_headers_from_query_object(
                 header_value = f"{start_period} - {end_period}"
             else:
                 header_value = ", ".join(comparison_period_set)
-
+            
             # добавляем к списку заголовков
             headers.append({
                 'Name' : comparison_period_name,
@@ -186,7 +186,7 @@ def korus_extract_excel_headers_from_query_object(
                 'Sort' : comparison_period_sort,
             })
             # добавляем к словарю сортировки заголовков
-            headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[comparison_period_type_selector_upper]] = {
+            headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[comparison_period_type_selector_upper]] = { 
                 item : i for i, item in enumerate(comparison_period_list + period_list)
             }
 
@@ -229,7 +229,7 @@ def korus_extract_excel_headers_from_query_object(
 
         headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[markets]] = _merge_headers_sorting(markets_100_key, markets_key)
         headers_sorting[EXCEL_EXPORT_MAPPING_SEL_LABELS_TO_DF[markets]] = _merge_headers_sorting(markets_100_label, markets_label)
-
+        
         # добавляем к словарю сортировки заголовков - продукты100 и продукты надо объединить в один
         products_100 = SelectorKeys.PRODUCTS_100.upper()
         products = SelectorKeys.PRODUCTS.upper()
@@ -239,7 +239,7 @@ def korus_extract_excel_headers_from_query_object(
         products_label = headers_sorting_helper.get(f"{products}_label", {})
 
         headers_sorting[EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF[products]] = _merge_headers_sorting(products_100_key, products_key)
-        headers_sorting[EXCEL_EXPORT_MAPPING_SEL_LABELS_TO_DF[products]] = _merge_headers_sorting(products_100_label, products_label)
+        headers_sorting[EXCEL_EXPORT_MAPPING_SEL_LABELS_TO_DF[products]] = _merge_headers_sorting(products_100_label, products_label)        
 
     # добавляем в заголовки разделители
     for header in separator_header_keys_upper:
@@ -276,3 +276,4 @@ def _merge_headers_sorting(first: dict[str, int], second: dict[str, int]) -> dic
         k: second_dict_sort_start + v for k, v in second.items() if k not in first
     }
     return first | new_second
+

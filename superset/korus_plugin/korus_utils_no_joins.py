@@ -21,10 +21,7 @@ from superset.korus_plugin.korus_utils import (
     CHAR_SOFT_EMPTY,
     logger
 )
-from superset.constants import CHARS_SELECTOR_NAME, SOFT_CHARS_ORDER_TABLE
-
-# флаг для отключения плавающих на stage и prod. на время, пока там не появится soft_chars_order
-_soft_chars_available: bool = True
+from superset.constants import CHARS_SELECTOR_NAME, SOFT_CHARS_ORDER_TABLE, CHAR_SOFT_NA, ITEM_LEVEL_NAME
 
 @dataclass
 class ProductSearchExpression:
@@ -989,8 +986,9 @@ def _filter_products_by_soft_chars(
     которые не привязаны к конкретному уровню иерархии. Они используются для дополнительной фильтрации.
 
     Логика фильтрации:
-    - Продукт считается подходящим, если у него есть хотя бы одна пара (char_name, char_val)
-      из выбранных фильтров (OR между парами)
+    - Внутри одной характеристики значения объединяются (ИЛИ)
+    - Между разными характеристиками условия пересекаются (И)
+    - NA означает, что у продукта уровня ITEM нет ни одного значения этой характеристики
     - Все предки совпавших продуктов сохраняются для поддержания целостности дерева
 
     Parameters
@@ -1017,89 +1015,103 @@ def _filter_products_by_soft_chars(
     soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
     soft_tbl.schema = schema
 
-    # chars_ds = sa.select(
-    #     sa.column("order_id"),
-    #     sa.column("prod_tag"),
-    #     sa.column("char_name"),
-    #     sa.column("char_val_name"),
-    # ).select_from(soft_tbl)
-
-    # Применяем фильтры RLS и prod_hier_level к datasource характеристик
+    # Применяем фильтр RLS к таблице характеристик
     filters: dict[str, Any] = {}
     if rls_restriction and isinstance(rls_restriction, dict):
         rls_column = rls_restriction.get("column")
         rls_value = rls_restriction.get("value")
-        if rls_column and rls_value:
+        # ноль — валидный order_id, поэтому проверяем на None, а не на truthy
+        if rls_column and rls_value is not None:
             filters[rls_column] = rls_value
 
-    # # Применяем фильтры к запросу характеристик
-    # for col_name, val in filters.items():
-    #     col_obj = column(col_name)
-    #     if isinstance(val, (list, tuple, set)):
-    #         chars_ds = chars_ds.where(col_obj.in_(val))
-    #     else:
-    #         chars_ds = chars_ds.where(col_obj == val)
-
-    #tc = chars_ds.cte(name="soft_src")
-
-    # Формируем условия для фильтрации по характеристикам
-    # Логика: продукт подходит, если у него есть хотя бы одна пара (char_name, char_val)
-    # из выбранных (OR между условиями)
+    # NA — псевдозначение: "у продукта нет строки с этим char_name".
+    # Его нельзя выразить условием WHERE, поэтому собираем отдельно и считаем разницей множеств.
+    na_chars: list[str] = []
     soft_conditions: list[Any] = []
+    # По каждой выбранной характеристике — свой набор подходящих продуктов.
+    # Заводим заранее, чтобы характеристика без совпадений дала пустое пересечение, а не выпала из него
+    per_char: dict[str, set[tuple[int, str]]] = {}
     for ch_name, ch_vals in soft_chars.items():
         if not ch_vals:
             continue
-        # Специальный случай: CHAR_SOFT_EMPTY - это характеристики без названия
-        if ch_name == CHAR_SOFT_EMPTY:
+        # CHAR_SOFT_EMPTY — это характеристики без названия, в таблице лежат как ''
+        db_name = '' if ch_name == CHAR_SOFT_EMPTY else ch_name
+        per_char[db_name] = set()
+        if CHAR_SOFT_NA in ch_vals:
+            na_chars.append(db_name)
+        plain_vals = [v for v in ch_vals if v != CHAR_SOFT_NA]
+        if plain_vals:
             soft_conditions.append(
                 sa.and_(
-                    sa.column("char_name") == '',
-                    sa.column("char_val_name").in_(list(ch_vals)),
-                )
-            )
-        else:
-            # Обычный случай: фильтр по конкретному char_name
-            soft_conditions.append(
-                sa.and_(
-                    sa.column("char_name") == ch_name,
-                    sa.column("char_val_name").in_(list(ch_vals)),
+                    sa.column("char_name") == db_name,
+                    sa.column("char_val_name").in_(plain_vals),
                 )
             )
 
-    if not soft_conditions:
+    if not per_char:
         return products
 
-    # Выполняем SQL-запрос: находим все продукты, которые имеют подходящие характеристики
-    qry = (
-        sa.select(
-            sa.column("order_id").label("order_id"),
-            sa.column("prod_tag").label("prod_tag"),
-        )
-        .distinct()
-        .select_from(soft_tbl)
-        .where(sa.or_(*soft_conditions))  # OR между всеми условиями
-    )
+    def _apply_filters(q):
+        for col_name, val in filters.items():
+            col_obj = column(col_name)
+            if isinstance(val, (list, tuple, set)):
+                q = q.where(col_obj.in_(val))
+            else:
+                q = q.where(col_obj == val)
+        return q
 
-    for col_name, val in filters.items():
-        col_obj = column(col_name)
-        if isinstance(val, (list, tuple, set)):
-            qry = qry.where(col_obj.in_(val))
-        else:
-            qry = qry.where(col_obj == val)
+    has_char: dict[str, set[tuple[int, str]]] = {}
 
     with prod_db.get_sqla_engine_with_context() as engine:
         with engine.connect() as conn:
-            sql_str = str(qry.compile(engine, compile_kwargs={"literal_binds": True}))
-            logger.info(f"[SQL][product_set_no_joins!!!!!!][{request_id}][soft_filter] {sql_str}")
+            if soft_conditions:
+                # Один запрос по всем характеристикам сразу; char_name нужен,
+                # чтобы разложить совпадения по характеристикам для пересечения
+                qry = _apply_filters(
+                    sa.select(
+                        sa.column("order_id").label("order_id"),
+                        sa.column("prod_tag").label("prod_tag"),
+                        sa.column("char_name").label("char_name"),
+                    )
+                    .distinct()
+                    .select_from(soft_tbl)
+                    .where(sa.or_(*soft_conditions))
+                )
+                for r in conn.execute(qry).mappings():
+                    key = (int(r["order_id"]), str(r["prod_tag"]))
+                    per_char[str(r["char_name"])].add(key)
 
-            # Выполняем запрос и получаем множество совпавших продуктов
-            query_start = time.perf_counter()
-            res = conn.execute(qry).mappings()
-            matched_keys = {(int(row["order_id"]), str(row["prod_tag"])) for row in res}
-            query_end = time.perf_counter()
-            logger.info(
-                f"[PERF][product_set_no_joins][{request_id}] Soft chars filter query time: {query_end - query_start:.4f}s, matched: {len(matched_keys)}"
-            )
+            if na_chars:
+                # Кто ИМЕЕТ эти характеристики; все остальные продукты уровня ITEM — это NA
+                na_qry = _apply_filters(
+                    sa.select(
+                        sa.column("order_id").label("order_id"),
+                        sa.column("prod_tag").label("prod_tag"),
+                        sa.column("char_name").label("char_name"),
+                    )
+                    .distinct()
+                    .select_from(soft_tbl)
+                    .where(sa.column("char_name").in_(na_chars))
+                )
+                for r in conn.execute(na_qry).mappings():
+                    char = str(r["char_name"])
+                    key = (int(r["order_id"]), str(r["prod_tag"]))
+                    if char not in has_char:
+                        has_char[char] = set()
+                    has_char[char].add(key)
+
+    if na_chars:
+        # NA применяем только к ITEM: у категорий плавающих характеристик не бывает by design
+        for prod in products:
+            if str(prod.get("prod_level_name") or "").strip().upper() != ITEM_LEVEL_NAME:
+                continue
+            key = (int(prod["order_id"]), str(prod["prod_tag"]))
+            for ch in na_chars:
+                if key not in has_char.get(ch, set()):
+                    per_char[ch].add(key)
+
+    # Продукт подходит, только если прошёл фильтр по каждой выбранной характеристике
+    matched_keys = set.intersection(*per_char.values())
 
     if not matched_keys:
         return []
@@ -1310,7 +1322,6 @@ def get_product_set_no_joins(
         Словарь с ключами 'products', 'filters', 'levels', 'chars', 'start_tag'
         и 'basic_products' (только если mode == 'basic')
     """
-    global _soft_chars_available
 
     # Генерируем уникальный ID запроса для логирования
     request_id = uuid.uuid4().hex[:12]
@@ -1537,35 +1548,22 @@ def get_product_set_no_joins(
             #
             # Обрабатываем их только если use_soft_chars == True (для оптимизации).
             # Если use_soft_chars == False, вся логика пропускается, что ускоряет пайплайн.
-            if use_soft_chars and _soft_chars_available:
+            if use_soft_chars:
                 try:
-                    # Если есть выбранные значения характеристик, фильтруем продукты
-                    if _has_soft_filters(soft_chars):
-                        filter_start = time.perf_counter()
-                        # Фильтруем продукты по характеристикам и сохраняем предков
-                        products = _filter_products_by_soft_chars(
-                            products=products,
-                            rls_restriction=rls_restriction,
-                            soft_chars=soft_chars,
-                            request_id=request_id,
-                        )
-                        filter_end = time.perf_counter()
-                        logger.info(
-                            f"[PERF][product_set_no_joins][{request_id}] Soft chars filtering time (Python + SQL): {filter_end - filter_start:.4f}s, rows: {len(products)}"
-                        )
-
-                        # Если после фильтрации продуктов не осталось, возвращаем пустой результат
-                        if not products:
-                            result["chars"] = {}
-                            return result
+                    # Строим список значений  по продуктам
+                    chars_start = time.perf_counter()
 
                     # Получаем доступные значения характеристик для отображения в UI
                     # Это нужно, чтобы пользователь видел, какие значения характеристик доступны
-                    chars_start = time.perf_counter()
-                    prod_tags = [p.get("prod_tag") for p in products if p.get("prod_tag") is not None]
-                    if prod_tags:
-                        #chars_ds, chars_db = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
 
+                    # Берем только тэги на уровне ITEM, только у них есть плавающие характеристики
+                    prod_tags = [
+                        p["prod_tag"] for p in products
+                        if p.get("prod_tag") is not None
+                        and str(p.get("prod_level_name") or "").strip().upper() == ITEM_LEVEL_NAME
+                    ]
+
+                    if prod_tags:
                         prod_db, schema = KorusUtils.get_product_order_db()
 
                         soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
@@ -1587,12 +1585,32 @@ def get_product_set_no_joins(
                         )
                     else:
                         result["chars"] = {}
+
                     chars_end = time.perf_counter()
                     logger.info(
                         f"[PERF][product_set_no_joins][{request_id}] Soft chars build time: {chars_end - chars_start:.4f}s"
                     )
+
+                    # Если есть выбранные значения характеристик, фильтруем продукты
+                    if _has_soft_filters(soft_chars):
+                        filter_start = time.perf_counter()
+                        # Фильтруем продукты по характеристикам и сохраняем предков
+                        products = _filter_products_by_soft_chars(
+                            products=products,
+                            rls_restriction=rls_restriction,
+                            soft_chars=soft_chars,
+                            request_id=request_id,
+                        )
+                        filter_end = time.perf_counter()
+                        logger.info(
+                            f"[PERF][product_set_no_joins][{request_id}] Soft chars filtering time (Python + SQL): {filter_end - filter_start:.4f}s, rows: {len(products)}"
+                        )
+
+                        # Если после фильтрации продуктов не осталось, возвращаем пустой результат
+                        if not products:
+                            return result
+
                 except Exception as ex:
-                    _soft_chars_available = False
                     logger.warning(
                         f"[product_set_no_joins][{request_id}] Soft chars отключены, "
                         f"таблица {SOFT_CHARS_ORDER_TABLE} недоступна: {ex}"

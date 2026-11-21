@@ -20,17 +20,17 @@ const compareValue = (
     return true;
   }
   switch (operator) {
-    case '==':
+    case '=':
       return value === targetValue;
-    case '!=':
+    case '≠':
       return value !== targetValue;
     case '>':
       return value > targetValue;
     case '<':
       return value < targetValue;
-    case '>=':
+    case '≥':
       return value >= targetValue;
-    case '<=':
+    case '≤':
       return value <= targetValue;
     case '< x <':
       return value > targetValueLeft && value < targetValueRight;
@@ -167,9 +167,7 @@ const prepareMockFormData = (state: any) => {
   };
 
   const productSelectedArray = toProductOptionsArray(productSelectedOptions);
-  const product100SelectedArray = toProductOptionsArray(
-    product100SelectedOptions,
-  );
+  const product100SelectedArray = toProductOptionsArray(product100SelectedOptions);
   const customSelectedProducts = productSelectedArray
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
@@ -178,9 +176,7 @@ const prepareMockFormData = (state: any) => {
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
     .filter((id): id is number => !Number.isNaN(id));
-  const basicSelectedProducts = buildBasicSelectedProducts(
-    productSelectedOptions,
-  );
+  const basicSelectedProducts = buildBasicSelectedProducts(productSelectedOptions);
   const basicSelected100Products = buildBasicSelectedProducts(
     product100SelectedOptions,
   );

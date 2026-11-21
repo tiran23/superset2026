@@ -223,7 +223,7 @@ export const hydrateCustomProductsPair = async (
   const resolve = (items: ProductOption[]): ProductOption[] =>
     items
       .map(item =>
-        isStrippedCustomProduct(item) ? (cache.get(item.id) ?? null) : item,
+        isStrippedCustomProduct(item) ? cache.get(item.id) ?? null : item,
       )
       .filter((item): item is ProductOption => Boolean(item));
 
@@ -247,7 +247,7 @@ export const resolveCustomProductNames = async (
   items.forEach(item => {
     if (isStrippedCustomProduct(item)) {
       const resolved = cache.get(item.id);
-      names.set(item.id, resolved ? (resolved.title ?? null) : null);
+      names.set(item.id, resolved ? resolved.title ?? null : null);
     }
   });
   return names;

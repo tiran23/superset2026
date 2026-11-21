@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { styled, t } from '@superset-ui/core';
 import { Select } from '../../../components';
-import { OptionType } from '../../../dashboard/reducers/ordersSlice';
+import { OptionType } from '../../user/types';
 import { Input } from '../../../components/Input';
 import Icons from '../../../components/Icons';
 import { SingleValue } from './SingleValue';

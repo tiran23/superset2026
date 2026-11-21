@@ -33,11 +33,12 @@ import {
 } from '@superset-ui/chart-controls';
 import { t } from '@superset-ui/core';
 import {
+  dynamicTotalHideControl,
   legendAdvancedSection,
   paddingSection,
   minorTicks,
   richTooltipSection,
-  showValueSection,
+  // showValueSectionWithLabelAutoFit,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
@@ -393,7 +394,8 @@ const config: ControlPanelConfig = {
           },
         ],
         ['color_scheme'],
-        ...showValueSection,
+        // ...showValueSectionWithLabelAutoFit,
+        [dynamicTotalHideControl],
         [
           {
             name: 'label_hide_threshold',

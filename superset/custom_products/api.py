@@ -22,14 +22,19 @@ from superset.custom_products.schemas import (
     CustomProductsShareResponseSchema,
     CustomProductsShareIntSchema,
     CustomProductsCopyTypeSchema,
+    CustomProductsListBodySchema,
+    CustomProductsListPageSchema,
 )
+from superset.user_saves.schemas import UserSavesListQuerySchema
+from superset.user_saves.services.filter_params import FilterParamsError
 
 
 logger = logging.getLogger(__name__)
 
 
 class CustomProductsRestApi(BaseSupersetApi, CustomProductsHelpers):
-    method_permission_name = MODEL_API_RW_METHOD_PERMISSION_MAP
+    # общую мапу не трогаем, post_list только для этого класса
+    method_permission_name = {**MODEL_API_RW_METHOD_PERMISSION_MAP, "post_list": "read"}
     allow_browser_login = True
     class_permission_name = "CustomProductsList"
     resource_name = "custom_products"
@@ -46,6 +51,8 @@ class CustomProductsRestApi(BaseSupersetApi, CustomProductsHelpers):
         CustomProductsShareResponseSchema,
         CustomProductsShareIntSchema,
         CustomProductsCopyTypeSchema,
+        CustomProductsListBodySchema,
+        CustomProductsListPageSchema,
     )
 
     def __init__(self, *args, **kwargs):
@@ -62,6 +69,9 @@ class CustomProductsRestApi(BaseSupersetApi, CustomProductsHelpers):
         self.share_response_schema = CustomProductsShareResponseSchema()
         self.share_int_schema = CustomProductsShareIntSchema()
         self.copy_type_schema = CustomProductsCopyTypeSchema()
+        self.user_saves_query_schema = UserSavesListQuerySchema()
+        self.user_saves_body_schema = CustomProductsListBodySchema()
+        self.user_saves_response_schema = CustomProductsListPageSchema()
 
     @expose("/", methods=("POST",))
     @protect()
@@ -195,7 +205,7 @@ class CustomProductsRestApi(BaseSupersetApi, CustomProductsHelpers):
         except Exception as e:
             logger.error("Error copying custom product: %s", str(e), exc_info=True)
             return self.response(500, message="Error copying custom product")
-
+    
     @expose("/", methods=("GET",))
     @protect()
     @safe
@@ -252,6 +262,84 @@ class CustomProductsRestApi(BaseSupersetApi, CustomProductsHelpers):
         except Exception as e:
             logger.error("Error getting custom products: %s", str(e), exc_info=True)
             return self.response(500, message="Error getting custom products")
+
+    @expose("/list/", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.post_list",
+        log_to_statsd=False,
+    )
+    def post_list(self) -> Response:
+        """Get page of custom products for "My saves" page
+        ---
+        post:
+          summary: Get page of custom products for "My saves" page
+          description: >-
+            Own custom products and shared ones from available orders,
+            with search, filter tree, sorting and pagination.
+          security:
+            - jwt: []
+          parameters:
+            - in: query
+              name: search_string
+              required: false
+              schema:
+                type: string
+              description: Substring in name, order, company or author
+            - in: query
+              name: page_number
+              required: false
+              schema:
+                type: integer
+                default: 0
+            - in: query
+              name: page_size
+              required: false
+              schema:
+                type: integer
+                default: 50
+          requestBody:
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/CustomProductsListBodySchema'
+          responses:
+            200:
+              description: Success
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/CustomProductsListPageSchema'
+            401:
+              $ref: '#/components/responses/401'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            query_params = self.user_saves_query_schema.load(request.args)
+            body = self.user_saves_body_schema.load(request.get_json(silent=True) or {})
+            results = self.get_user_saves(g.user.id, query_params, body)
+            return self.response(200, result=self.user_saves_response_schema.dump(results))
+
+        except ValidationError as e:
+            logger.error("Validation error in post list of custom products: %s", e.normalized_messages())
+            return self.response(422, message=e.normalized_messages())
+
+        except FilterParamsError as e:
+            logger.error("Filter params error in post list of custom products: %s", e.message)
+            return self.response(422, message=e.message)
+
+        except Exception as e:
+            logger.error("Error in post list of custom products: %s", str(e), exc_info=True)
+            return self.response(500, message="Error getting page of custom products")
 
     @expose("/<int:id>", methods=("GET",))
     @protect()

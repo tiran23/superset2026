@@ -177,7 +177,9 @@ export const DualSelectionSetSelect = ({
   const filteredMySets = useMemo(
     () =>
       mySets
-        .filter(set => set.name.toLowerCase().includes(searchTerm.toLowerCase()))
+        .filter(set =>
+          set.name.toLowerCase().includes(searchTerm.toLowerCase()),
+        )
         .sort((a, b) => {
           if (a.id === selectedValue?.id) return -1;
           if (b.id === selectedValue?.id) return 1;
@@ -189,7 +191,9 @@ export const DualSelectionSetSelect = ({
   const filteredSharedSets = useMemo(
     () =>
       sharedSets
-        .filter(set => set.name.toLowerCase().includes(searchTerm.toLowerCase()))
+        .filter(set =>
+          set.name.toLowerCase().includes(searchTerm.toLowerCase()),
+        )
         .sort((a, b) => {
           if (a.id === selectedValue?.id) return -1;
           if (b.id === selectedValue?.id) return 1;

@@ -107,6 +107,11 @@ export const URL_PARAMS = {
     name: 'focused_chart',
     type: 'number',
   },
+  // Набор, который дашборд применяет при открытии (ссылка из «Моих сохранений»)
+  applySet: {
+    name: 'apply_set',
+    type: 'number',
+  },
 } as const;
 
 export const RESERVED_CHART_URL_PARAMS: string[] = [

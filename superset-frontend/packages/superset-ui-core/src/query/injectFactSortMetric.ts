@@ -1,4 +1,5 @@
 import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
+import { unwrapSortByFactColumn } from './sortByFactPlaceholder';
 
 const generateMetric = (externalCode: ExternalCode) => ({
   aggregate: 'SUM',
@@ -39,7 +40,8 @@ export const injectFactSortMetric = ({
   if (!metrics) {
     return metrics;
   }
-  const factSortMetric = formData.use_sort_by_fact && formData.sort_by_fact;
+  const factSortMetric =
+    formData.use_sort_by_fact && unwrapSortByFactColumn(formData.sort_by_fact);
   if (!factSortMetric) {
     return metrics;
   }

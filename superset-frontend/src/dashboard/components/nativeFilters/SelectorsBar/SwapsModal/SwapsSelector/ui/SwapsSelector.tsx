@@ -1,12 +1,15 @@
 import { styled, t } from '@superset-ui/core';
-import React, { memo } from 'react';
+import { debounce, uniq } from 'lodash';
+import React, { Dispatch, memo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { FAST_DEBOUNCE } from 'src/constants';
 import { Select } from 'src/components';
 import Icons from 'src/components/Icons';
 import {
   selectTempChartSwap,
   selectTempGroupSwap,
   setChangesFlag,
+  setHoveredSwapSlices,
 } from 'src/dashboard/features/facts/factsSlice';
 import {
   getSwapOptionValues,
@@ -25,8 +28,8 @@ const SelectorTip = styled.div`
   display: flex;
   gap: 5px;
   align-items: center;
-  color: ${({ theme }) => theme.colors.grayscale.light1};
-  font-weight: 500;
+  color: ${({ theme }) => theme.colors.grayscale.dark1};
+  font-weight: ${({ theme }) => theme.typography.weights.bold};
   margin-bottom: 3px;
   margin-top: 3px;
 `;
@@ -72,6 +75,15 @@ const StyledBlock = styled.div`
   margin-bottom: 12px;
 `;
 
+// Подсветка графиков на дашборде при наведении на селектор — по аналогии с
+// dispatchHoverAction нативных фильтров
+const dispatchHoveredSlices = debounce(
+  (dispatch: Dispatch<any>, sliceIds: number[] = []) => {
+    dispatch(setHoveredSwapSlices(sliceIds));
+  },
+  FAST_DEBOUNCE,
+);
+
 export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
   const {
     tempChartSwaps = [],
@@ -85,6 +97,11 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
   const { slices } = useSelector((state: RootState) => state.sliceEntities);
 
   const dispatch = useDispatch();
+
+  // sliceId в свапах с бэка приходит строкой, а chartId на дашборде — число
+  const setHoveredSlices = (sliceIds: (number | string)[]) =>
+    dispatchHoveredSlices(dispatch, sliceIds.map(Number));
+  const unsetHoveredSlices = () => dispatchHoveredSlices(dispatch);
 
   const getExternalCodeLabel = (columnName: string) => {
     const externalCode = externalCodes.find(e => e.ext_code === columnName);
@@ -123,6 +140,16 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
           <StyledBlock key={groupSwap.groupId}>
             <StyledTitleBoldSpan>{groupSwap.name}</StyledTitleBoldSpan>
             <Select
+              onMouseEnter={() =>
+                setHoveredSlices(
+                  uniq(
+                    groupSwap.options.flatMap(option =>
+                      option.groupSwaps.map(s => s.swapSliceId),
+                    ),
+                  ),
+                )
+              }
+              onMouseLeave={unsetHoveredSlices}
               options={groupSwap.options.map(option => ({
                 label: option.name,
                 value: option.optionId,
@@ -174,7 +201,7 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
                 .map(swapElem => {
                   // Сколько фактов можно выбрать в плейсхолдере на дашборде
                   const maxSelection = swapElem.canCustomize
-                    ? (swapElem.dashboardCount ?? 1)
+                    ? swapElem.dashboardCount ?? 1
                     : 1;
                   const isMultiple = maxSelection > 1;
                   const selectedIds = swapElem.selectedSwapIds ?? [];
@@ -208,6 +235,8 @@ export const SwapsSelector = memo(({ className }: SwapsSelectorProps) => {
                       </SelectorTip>
                       <SelectorQuantityTip quantity={maxSelection} />
                       <SelectWithCustomDropdown
+                        onMouseEnter={() => setHoveredSlices([swap.sliceId])}
+                        onMouseLeave={unsetHoveredSlices}
                         mode={isMultiple ? 'multiple' : undefined}
                         value={isMultiple ? selectedIds : selectedIds[0]}
                         onChange={(v: string | string[]) => {

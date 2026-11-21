@@ -17,10 +17,11 @@ from superset.utils import core as utils
 from superset.constants import PERIOD_MAPPING_SELECTOR, SELECTOR_COLUMNS, \
     SELECTOR_DATASOURCES, FACTS_COLUMNS_MAPPING, TARGET_DATASOURCE_COLUMNS_ADV, \
     TARGET_DATASOURCE_COLUMNS_BASIC, HIER_NUM_COLUMN, CHAR_SOFT_EMPTY, \
-    CHARS_SELECTOR_NAME, PRODUCT_SELECTOR_NAME, TEMP_TABLE_BATCH_SIZE, \
+    SOFT_CHARS_ORDER_TABLE, PRODUCT_SELECTOR_NAME, TEMP_TABLE_BATCH_SIZE, \
     TEMP_TABLE_THRESHOLD, CUSTOM_PERIOD_SEPARATOR, PRODUCT_ORDER_TABLE_NAME, \
     PRODUCT_ORDER_SELECTOR_COLUMNS, TARGET_DATASOURCE, VALID_AGG_FUNCTIONS, \
-    IN_CLAUSE_BATCH_SIZE
+    IN_CLAUSE_BATCH_SIZE, CHAR_SOFT_NA, PERIOD_ORDER_TABLE_NAME, \
+    PERIOD_ORDER_SELECTOR_COLUMNS, PERIOD_COLUMN_NAME
 from superset.extensions import db
 from superset.models.core import Database
 from superset.connectors.sqla.models import SqlaTable
@@ -101,53 +102,42 @@ class KorusUtils:
         order_id_filter: int
     ) -> list[str]:
         """
-        Returns list of period tags for selected value, using order_id as a filter
-        Using table structure like the table `period_order`
+        Returns list of period tags for selected value, using order_id as a filter.
+
+        Периоды выбираются по per_name той же функцией, что и в графиках,
+        затем имена переводятся во все их per_tag.
         """
-
-        per_ds, per_db = KorusUtils.get_selectable_by_name(SELECTOR_DATASOURCES['Period'])
-
-        is_YTD: bool = False
         if selected_value not in PERIOD_MAPPING_SELECTOR:
             raise ValueError(f"Unsupported period value: {selected_value}")
 
-        if selected_value in ('YTD_week', 'YTD_month'):
-            period_type = 'week' if selected_value == 'YTD_week' else 'month'
-            period_count = 0
-            is_YTD = True
-        else:
-            period_params = PERIOD_MAPPING_SELECTOR.get(selected_value, {})
-            period_type = period_params.get("period_type")
-            period_count = period_params.get("period_count")
+        period_ds: SqlaTable = db.session.query(SqlaTable).filter_by(
+            table_name=SELECTOR_DATASOURCES['Period']
+        ).first()
+        if not period_ds:
+            raise ValueError(f"Dataset '{SELECTOR_DATASOURCES['Period']}' not found")
+        period_ds.raise_for_access()
 
-        group_and_sel_cols: list[ColumnClause] = [
-            getattr(per_ds.c, SELECTOR_COLUMNS['Period_order'][0])
-        ]
-        start_period_letter: str = 'W' if period_type == 'week' else 'R'
-        qry = sa.select(group_and_sel_cols) \
-            .select_from(per_ds) \
-            .where(per_ds.c.order_id == order_id_filter) \
-            .group_by(*group_and_sel_cols) \
-            .order_by(*[g.desc() for g in group_and_sel_cols])
-        if is_YTD:
-            subq = sa.select(sa.func.left(per_ds.c.per_tag, 5)) \
-                .select_from(per_ds) \
-                .where(per_ds.c.order_id == order_id_filter) \
-                .where(sa.func.left(per_ds.c.per_tag, 1) == start_period_letter) \
-                .order_by(per_ds.c.per_tag.desc()) \
-                .limit(1) \
-                .scalar_subquery()
-            qry = qry.where(sa.func.left(per_ds.c.per_tag, 5) == subq)
-        else:
-            qry = qry.where(sa.func.left(per_ds.c.per_tag, 1) == start_period_letter) \
-                .limit(period_count)
+        period_df = period_ds._fetch_from_physical_table(
+            table_name=PERIOD_ORDER_TABLE_NAME,
+            column_names=list(PERIOD_ORDER_SELECTOR_COLUMNS),
+            filters={'order_id': order_id_filter},
+        )
+        if period_df.empty:
+            return []
 
-        res_tags: list[str] = []
-        with per_db.get_sqla_engine_with_context() as engine, engine.connect() as conn:
-            res = conn.execute(qry)
-            for row in res:
-                res_tags.append(row[SELECTOR_COLUMNS['Period_order'][0]])
-        return res_tags
+        per_names = period_ds.get_periods_by_selected_value(
+            selected_period=selected_value,
+            period_column_name=PERIOD_COLUMN_NAME.upper(),
+            period_df=period_df,
+        )
+
+        name_col = PERIOD_COLUMN_NAME.upper()
+        tag_col = SELECTOR_COLUMNS['Period_order'][0].upper()
+        return (
+            period_df.loc[period_df[name_col].isin(per_names), tag_col]
+            .drop_duplicates()
+            .tolist()
+        )
 
 
     @staticmethod
@@ -352,12 +342,8 @@ class KorusUtils:
                 prod_hier_level=hierarchy_id,
                 schema=schema,
             )
-            _, _, hier_qry = KorusUtils.get_flat_product_hierarchy_query(
-                prod_db=prod_db,
-                tc=tc,
-                limit_level=max_level,
-            )
-            flat_hier_cte: CTE = hier_qry.cte("flat_hier")
+            start, hier_qry = KorusUtils.get_upward_product_hierarchy_query(tc, max_level)
+            flat_hier_cte: CTE = hier_qry.where(start.c.prod_level == max_level).cte("flat_hier")
 
             name_columns = [
                 sa.func.arrayElement(
@@ -461,6 +447,11 @@ class KorusUtils:
                     qry = qry.where(getattr(tbl.c, col).in_(val))
                 else:
                     qry = qry.where(getattr(tbl.c, col) == val)
+            logger.info(
+                "SORT tags=%s filters=%s\nSQL:\n%s",
+                tags_chunk, filters,
+                qry.compile(compile_kwargs={"literal_binds": True}),
+            )
             return qry
 
         # Длинный IN не влезает в max_query_size, поэтому шлём частями.
@@ -470,7 +461,9 @@ class KorusUtils:
             with engine.connect() as conn:
                 for offset in range(0, len(tags_list), IN_CLAUSE_BATCH_SIZE):
                     chunk = tags_list[offset : offset + IN_CLAUSE_BATCH_SIZE]
-                    for row in conn.execute(build_query(chunk)):
+                    rows = list(conn.execute(build_query(chunk)))
+                    logger.info("SORT rows for chunk: %s", rows)
+                    for row in rows:
                         if row[1] is not None:
                             values_by_tag[row[0]] = float(row[1])
 
@@ -489,7 +482,7 @@ class KorusUtils:
                 if tag in values_by_tag
             ]
             if found:
-                result[str(item["id"])] = combine(found)
+                result[str(item["id"])] = round(combine(found), 2)
 
 
         return result
@@ -590,41 +583,49 @@ class KorusUtils:
             prod_hier_level=prod_hier_level,
             schema=schema,
         )
-        max_hier, clmns, hier_qry = KorusUtils.get_flat_product_hierarchy_query(
-            prod_db=prod_db,
-            tc=prod_cte,
-            limit_level=max_selected_level if len(soft_chars) == 0 else -1
-        )
-        # logger.info(f"Max level: {max_selected_level}")
-
-        # logger.info("levels: " + str(selected_levels))
+        max_hier = max_selected_level
+        if len(soft_chars) > 0:
+            with prod_db.get_sqla_engine_with_context() as engine:
+                with engine.connect() as conn:
+                    max_hier = conn.execute(
+                        sa.select(sa.func.max(prod_cte.c.prod_level))
+                    ).scalar() or 0
+        start, hier_qry = KorusUtils.get_upward_product_hierarchy_query(prod_cte, max_hier)
 
         if len(soft_chars) > 0:
-            soft_tc: CTE
-            softchars_ds, _ = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
-            soft_tc = softchars_ds.cte(name="soft_chars_cte")
+            hier_qry = hier_qry.where(start.c.prod_level == max_hier)
+        else:
+            hier_qry = hier_qry.where(start.c.prod_level.between(max(filtered_levels, default=1), max_hier))
 
-            hier_qry = (
-                hier_qry.join(soft_tc,
-                              and_(clmns['prod_tag'][max_hier - 1] == soft_tc.c.prd_tag,
-                                   clmns['order_id'][
-                                       max_hier - 1] == soft_tc.c.order_id))
-            )
-            soft_conditions: list = []
+        if len(soft_chars) > 0:
+            soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE, column("order_id"), column("prod_tag"),
+                                column("char_name"), column("char_val_name"))
+            soft_tbl.schema = schema
+            leaf_key = sa.tuple_(start.c.order_id, start.c.prod_tag)
+
+            def _soft_keys(*conds):
+                qry = sa.select(soft_tbl.c.order_id, soft_tbl.c.prod_tag).where(*conds)
+                if rls_restriction.get("column") and rls_restriction.get("value") is not None:
+                    qry = qry.where(column(rls_restriction["column"]) == rls_restriction["value"])
+                return qry
+
             for ch_name, ch_vals in soft_chars.items():
-                if ch_name == CHAR_SOFT_EMPTY:
-                    soft_conditions.append(and_(
-                        soft_tc.c.char_name == '',
-                        soft_tc.c.char_val_name.in_(ch_vals)
+                if not ch_vals:
+                    continue
+                db_name = '' if ch_name == CHAR_SOFT_EMPTY else ch_name
+                per_char: list = []
+                plain_vals = [v for v in ch_vals if v != CHAR_SOFT_NA]
+                if plain_vals:
+                    per_char.append(leaf_key.in_(_soft_keys(
+                        soft_tbl.c.char_name == db_name,
+                        soft_tbl.c.char_val_name.in_(plain_vals),
+                    )))
+                if CHAR_SOFT_NA in ch_vals:
+                    per_char.append(and_(
+                        start.c.prod_tag != '',
+                        leaf_key.not_in(_soft_keys(soft_tbl.c.char_name == db_name)),
                     ))
-                else:
-                    soft_conditions.append(and_(
-                        soft_tc.c.char_name == ch_name,
-                        soft_tc.c.char_val_name.in_(ch_vals)
-                    ))
-            hier_qry = hier_qry.where(
-                or_(*soft_conditions)
-            )
+                hier_qry = hier_qry.where(or_(*per_char))
 
         hier_cte: CTE = hier_qry.cte('hier')
         hier_qry: Select = sa.select(hier_cte)
@@ -647,6 +648,13 @@ class KorusUtils:
                 )
 
         flat_hier_cte = hier_qry.cte('flat_hier')
+
+        debug_check = sa.select(flat_hier_cte).select_from(flat_hier_cte)
+        with prod_db.get_sqla_engine_with_context() as dbg_engine:
+            with dbg_engine.connect() as dbg_conn:
+                debug_rows = list(dbg_conn.execute(debug_check))
+                logger.info("RATING flat_hier rows count: %s", len(debug_rows))
+
 
 
         # with rating_db.get_sqla_engine_with_context() as engine:
@@ -712,7 +720,10 @@ class KorusUtils:
             final_order = agg_func(column(fact_col))
             qry = qry \
                 .group_by(*res_columns) \
-                .order_by(final_order.asc() if ascending else final_order.desc()) \
+                .order_by(
+                    final_order.asc() if ascending else final_order.desc(),
+                    tbl.c.prod_tag.asc(),
+                ) \
                 .limit(count_product)
 
         else:
@@ -762,6 +773,10 @@ class KorusUtils:
 
         result = []
         with rating_db.get_sqla_engine_with_context() as engine:
+            logger.info(
+                "RATING SQL:\n%s",
+                qry.compile(engine, compile_kwargs={"literal_binds": True}),
+            )
             # logger.info(str(qry.compile(engine,
             #                            compile_kwargs={"literal_binds": True})))
             with engine.connect() as conn:
@@ -863,6 +878,29 @@ class KorusUtils:
         tc: CTE = prod_ds.cte(name="src")
 
         return tc
+
+    @staticmethod
+    def get_upward_product_hierarchy_query(tc: CTE, max_hier: int) -> tuple[Any, Select]:
+        steps = [tc.alias('u_0')]
+        qry = steps[0]
+        for i in range(1, max_hier):
+            parent = tc.alias(f'u_{i}')
+            qry = qry.outerjoin(parent, and_(
+                parent.c.order_id == steps[-1].c.order_id,
+                parent.c.prod_tag == steps[-1].c.prod_parent_tag,
+            ))
+            steps.append(parent)
+
+        fields: list = []
+        for lvl in range(1, max_hier + 1):
+            for src_col, prefix, empty in (('prod_tag', 'pt', ''), ('prod_name', 'pn', ''),
+                                           ('prod_level', 'pl', 0), ('prod_level_name', 'pln', '')):
+                args: list = []
+                for step in steps:
+                    args.extend([step.c.prod_level == lvl, step.c[src_col]])
+                fields.append(sa.func.multiIf(*args, empty).label(f'{prefix}{lvl}'))
+
+        return steps[0], sa.select(*fields).select_from(qry)
 
     @staticmethod
     def get_flat_product_hierarchy_query(prod_db: Database,
@@ -1017,10 +1055,15 @@ class KorusUtils:
                 sa.String,
             ).label('char_name'),
             sa.func.arraySort(sa.func.groupArrayDistinct(tc.c.char_val_name)).label('char_vals'),
+            # Сколько из запрошенных тегов реально имеют значение этой характеристики
+            sa.func.count(sa.distinct(tc.c.prod_tag)).label('prod_cnt'),
         )
 
+        unique_tags = [t for t in set(prod_tags or []) if t is not None]
+        total_tags = len(unique_tags)
+        
         # Если список тегов небольшой, можно оставить IN. Иначе используем per-request staging-таблицу и JOIN.
-        use_stage = isinstance(prod_tags, (list, tuple, set)) and len(prod_tags) > TEMP_TABLE_THRESHOLD
+        use_stage = total_tags > TEMP_TABLE_THRESHOLD
 
         stage_table_name: str | None = None
 
@@ -1044,7 +1087,7 @@ class KorusUtils:
             )
         else:
             if isinstance(prod_tags, (list, tuple, set)) and len(prod_tags) > 0:
-                qry = qry.where(tc.c.prod_tag.in_(list(prod_tags)))
+                qry = qry.where(tc.c.prod_tag.in_(unique_tags))
             qry = qry.select_from(tc)
 
         qry = (
@@ -1055,20 +1098,19 @@ class KorusUtils:
         # Выполняем в одной сессии; при use_stage создаём таблицу, вставляем батчами по TEMP_TABLE_BATCH_SIZE, используем и удаляем
         with char_db.get_sqla_engine_with_context() as engine:
             sql_str = str(qry.compile(engine, compile_kwargs={"literal_binds": True}))
-            logger.info(f"[SQL][get_available_chars!!!!!] {sql_str}")
+            logger.info(f"[SQL][get_available_chars] {sql_str}")
 
 
             result: dict[str, list[str]] = {}
-            try:
-                with engine.connect() as conn:
+            with engine.connect() as conn:   
+                try:
                     if use_stage:
                         # Создаём per-request таблицу в памяти
                         conn.execute(sa.text(
-                            f"CREATE TABLE {stage_table_name} (prod_tag String) ENGINE = Memory"
+                            f"CREATE TEMPORARY TABLE {stage_table_name} (prod_tag String) ENGINE = Memory"
                         ))
 
                         # Де-дупликация и батчинг
-                        unique_tags = list({t for t in prod_tags if t is not None})
                         insert_sql = sa.text(
                             f"INSERT INTO {stage_table_name} (prod_tag) VALUES (:prod_tag)"
                         )
@@ -1086,15 +1128,30 @@ class KorusUtils:
                         res = conn.execute(qry)
 
                     for row in res:
-                        result[row[0]] = row[1]
-            finally:
-                # Удаляем per-request таблицу
-                if use_stage and stage_table_name is not None:
-                    try:
-                        with engine.connect() as conn_cleanup:
-                            conn_cleanup.execute(sa.text(f"DROP TABLE IF EXISTS {stage_table_name}"))
-                    except Exception:
-                        logger.warning("Cleanup of stage table failed for %s", stage_table_name)
+                        char_name, char_vals, prod_cnt = row[0], list(row[1]), row[2]
+
+                        # Если у части тегов нет значения этой характеристики — даём возможность отфильтровать их через NA
+                        if total_tags and prod_cnt < total_tags:
+                            char_vals.append(CHAR_SOFT_NA)
+                        result[char_name] = char_vals
+
+                    # Характеристики, у которых среди выбранных тегов нет ни одной строки,
+                    # в GROUP BY не попадают — добавляем их как чистый NA
+                    if total_tags:
+                        all_names_qry = sa.select(sa.distinct(tc.c.char_name)).select_from(tc)
+                        for row in conn.execute(all_names_qry):
+                            name = row[0] if row[0] != '' else CHAR_SOFT_EMPTY
+                            if name not in result:
+                                result[name] = [CHAR_SOFT_NA]
+                finally:
+                    # Удаляем per-request таблицу
+                    if use_stage and stage_table_name is not None:
+                        try:
+                            conn.execute(sa.text(
+                                    f"DROP TEMPORARY TABLE IF EXISTS {stage_table_name}"
+                                ))
+                        except Exception:
+                            logger.warning("Не удалось удалить временную таблицу %s", stage_table_name)
 
             return result
 

@@ -1,5 +1,7 @@
 from marshmallow import fields, Schema, EXCLUDE, validate
 from superset.custom_products.constants import CustomProductsValueType
+from superset.user_saves.constants import DEFAULT_ORDER_BY, CUSTOM_PRODUCTS_ORDER_BY
+from superset.user_saves.schemas import UserSavesListBodySchema
 
 
 class CustomProductsCreateSchema(Schema):
@@ -55,3 +57,11 @@ class CustomProductsCopyTypeSchema(Schema):
 
     class Meta:
         ordered = True
+
+class CustomProductsListBodySchema(UserSavesListBodySchema):
+    """Body of "My saves" list for custom products"""
+    order_by = fields.String(
+        required=False,
+        missing=DEFAULT_ORDER_BY,
+        validate=validate.OneOf(CUSTOM_PRODUCTS_ORDER_BY),
+    )

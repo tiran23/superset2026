@@ -8,6 +8,7 @@ from superset.korus_plugin.excel.export_context import ExportContext
 from superset.korus_plugin.excel.helpers import (
     extract_custom_table_sorting,
     extract_fulldesc_format_options,
+    metric_label,
     sort_rows_like_react_table,
 )
 from superset.korus_plugin.excel.processors.fact_limits import (
@@ -26,12 +27,12 @@ def _process_viz_params_table(form_data: FormData, context: ExportContext) -> Vi
     for k, v in form_data.items():
         if k in metrics_keys:
             metrics.extend(v)
-
-    metrics_sort = [ v["label"] for v in metrics ]
+    
+    metrics_sort = [ metric_label(v) for v in metrics ]
 
     # обработка списка строк или словарей
     groupby = form_data.get("groupby",[])
-    groupby_sort = [
+    groupby_sort = [ 
         v["label"] if isinstance(v, dict) else v
         for v in groupby
     ]
@@ -59,8 +60,12 @@ def _process_viz_params_table(form_data: FormData, context: ExportContext) -> Vi
     groupby_with_levels = list(groupby_sort)
     additional_levels = []
     if form_data.get("show_product_attribute_columns"):
+        # плавающие характеристики приходят отдельным списком, но ведут себя так же
         additional_levels = [
-            lvl for lvl in (form_data.get("additional_product_levels") or []) if lvl
+            lvl
+            for lvl in (form_data.get("additional_product_levels") or [])
+            + (form_data.get("additional_soft_chars") or [])
+            if lvl
         ]
         if additional_levels:
             fulldesc_idx = next(
@@ -144,3 +149,4 @@ def _process_viz_type_table(df: DataFrame, viz_params: VizParams) -> DataFrame:
                 df = sort_rows_like_react_table(df, prio_sort_by, prio_sort_ascending)
 
     return df
+

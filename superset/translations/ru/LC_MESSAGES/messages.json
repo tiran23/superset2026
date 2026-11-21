@@ -8,6 +8,8 @@
       "All at the lowest level": ["Все на самом нижнем"],
       "of %s": ["из %s"],
       "+%s of %s": ["+%s из %s"],
+      "+%s (of %s)": ["+%s (из %s)"],
+      "(of %s)": ["(из %s)"],
       "22": ["22"],
       "": {
         "domain": "superset",
@@ -870,6 +872,15 @@
       "Big Number Font Size": ["Размер шрифта числа"],
       "Big Number with Time Period Comparison": [""],
       "Big Number with Trendline": ["Карточка с трендовой линией"],
+      "Big Number (multiple metrics)": ["Карточка с несколькими мерами"],
+      "Shows up to three metrics on one card: a main number on top and up to two smaller numbers below. Any number can be shown as a change with a sign, an arrow and a color.": ["Показывает до трёх мер на одной карточке: главное число сверху и до двух чисел поменьше снизу. Любое число можно показать как изменение со знаком, стрелкой и цветом."],
+      "Number format %s": ["Числовой формат %s"],
+      "Number %s: show as change": ["Число %s: показывать как изменение"],
+      "Adds a + sign, an up or down arrow and green or red color by the sign of the value": ["Добавляет знак +, стрелку вверх или вниз и зелёный или красный цвет по знаку значения"],
+      "Secondary numbers font size": ["Размер второстепенных чисел"],
+      "Max %s metrics allowed": ["Не больше %s мер"],
+      "Increase": ["Рост"],
+      "Decrease": ["Падение"],
       "Bottom": ["Снизу"],
       "Bottom Margin": ["Нижний отступ"],
       "Bottom left": ["Снизу слева"],
@@ -1135,6 +1146,17 @@
       "Choose facts for selector": ["Выберите факты для селектора"],
       "Fact swaps": ["Факты"],
       "Facts swaps edit": ["Редактирование фактов для замены"],
+      "Axis align": ["Выравнивание осей"],
+      "Axis align groups": ["Группы выравнивания осей"],
+      "Axis align groups edit": ["Редактировать группы выравнивания осей"],
+      "Add group": ["Добавить группу"],
+      "Group name": ["Название группы"],
+      "Group %s": ["Группа %s"],
+      "Chart %s": ["Чарт %s"],
+      "Group timeseries / mixed charts so their X axes share label style and zero-line alignment. A group needs at least 2 charts.": [
+        "Сгруппируйте линейные и смешанные чарты, чтобы выровнять подписи оси X и нулевую линию. В группе должно быть не меньше двух чартов."
+      ],
+      "Синхронизировать ось Y": ["Синхронизировать ось Y"],
       "Group of facts (by default)": ["Группа фактов (по умолчанию)"],
       "Fact (by default)": ["Факт (по умолчанию)"],
       " (by default)": [" (по умолчанию)"],
@@ -1154,9 +1176,7 @@
       "Copy this fact group as JSON to the clipboard.": [
         "Скопировать эту группу фактов в буфер."
       ],
-      "Paste JSON from the clipboard.": [
-        "Вставить JSON из буфера."
-      ],
+      "Paste JSON from the clipboard.": ["Вставить JSON из буфера."],
       "Fact group copied to clipboard as JSON": [
         "Группа фактов скопирована в буфер как JSON"
       ],
@@ -1231,6 +1251,10 @@
       "Each segment + total": ["Каждый сегмент + общий"],
       "How value labels should be shown on stacked bars": [
         "Как должны отображаться метки значений на наложенных столбцах"
+      ],
+      "Dynamic total hiding": ["Динамическое скрытие общего итога"],
+      "Do not show the total label when the total falls between 99.5 and 100.5": [
+        "Не отображать подпись общего итога, если итог находится в диапазоне от 99,5 до 100,5"
       ],
       "Recomendations": ["Рекомендации"],
       "Show recomendations for the selectors configuration.": [
@@ -1310,6 +1334,10 @@
         "Выберите метрику из выбранных метрик диаграммы"
       ],
       "Hide prev in result": ["Скрыть предыдущий период из результата"],
+      "Hide comparison period - 1 in result": [
+        "Скрыть период сравнения - 1 из результата"
+      ],
+      "Use comparison period - 1": ["Использовать период сравнения - 1"],
       "Product attribute columns": ["Доп. характеристики продукта"],
       "Hierarchy levels": ["Уровни иерархии"],
       "Select hierarchy levels": ["Выберите уровни иерархии"],
@@ -1405,6 +1433,10 @@
       "Color metric": ["Мера для цвета"],
       "Color of the target location": ["Цвет целевого местоположения"],
       "Color scheme": ["Цветовая схема"],
+      "Enable color binding": ["Включить привязку по цвету"],
+      "Color binding source": ["Источник привязки цвета"],
+      "Market selector": ["Селектор рынков"],
+      "Product selector": ["Селектор продуктов"],
       "Color will be shaded based the normalized (0% to 100%) value of a given cell against the other cells in the selected range: ": [
         ""
       ],
@@ -2006,7 +2038,9 @@
       "Discrete": ["Обособленный"],
       "Display Name": ["Отображаемое имя"],
       "Display column level total": ["Отображать общий итог по столбцу"],
-      "Display legend items in reverse order": ["Отображать элементы легенды в обратном порядке"],
+      "Display legend items in reverse order": [
+        "Отображать элементы легенды в обратном порядке"
+      ],
       "Display configuration": ["Настройки отображения"],
       "Display metrics side by side within each column, as opposed to each column being displayed side by side for each metric.": [
         "Отображать меры рядом в каждом столбце, в отличие от отображения каждого столбца рядом для каждой меры."
@@ -2562,8 +2596,12 @@
       "Hide password.": ["Скрыть пароль."],
       "Hide tool bar": ["Скрыть панель инструментов"],
       "Hides the Line for the time series": [""],
-      "Hide labels when X points exceed": ["Скрывать подписи при превышении точек по X"],
-      "Hide value labels when the number of X axis points exceeds this value. Leave empty to always show labels.": ["Скрывает подписи значений, если количество точек по оси X превышает заданное значение. Оставьте пустым, чтобы всегда показывать подписи."],
+      "Hide labels when X points exceed": [
+        "Скрывать подписи при превышении точек по X"
+      ],
+      "Hide value labels when the number of X axis points exceeds this value. Leave empty to always show labels.": [
+        "Скрывает подписи значений, если количество точек по оси X превышает заданное значение. Оставьте пустым, чтобы всегда показывать подписи."
+      ],
       "Hierarchy": ["Иерархия"],
       "Histogram": ["Гистограмма"],
       "Home": ["Главная"],
@@ -2937,8 +2975,12 @@
       "Max Events": ["Лимит событий"],
       "Maximum": ["Максимум"],
       "Maximum Font Size": ["Максимальный размер шрифта"],
-      "Maximum height of the legend as a percentage of the chart height. Font size shrinks to fit; paginated multi-row legend appears if minimum font size is reached.": ["Максимальная высота легенды в процентах от высоты графика. Размер шрифта уменьшается до минимального; при достижении минимума включается многострочная легенда с пагинацией."],
-      "Maximum width of the legend as a percentage of the chart width. Long labels wrap; font shrinks if the longest word does not fit; truncation with tooltip is used as a last resort.": ["Максимальная ширина легенды в процентах от ширины графика. Длинные подписи переносятся; шрифт уменьшается, если самое длинное слово не помещается; в крайнем случае применяется обрезка с подсказкой."],
+      "Maximum height of the legend as a percentage of the chart height. Font size shrinks to fit; paginated multi-row legend appears if minimum font size is reached.": [
+        "Максимальная высота легенды в процентах от высоты графика. Размер шрифта уменьшается до минимального; при достижении минимума включается многострочная легенда с пагинацией."
+      ],
+      "Maximum width of the legend as a percentage of the chart width. Long labels wrap; font shrinks if the longest word does not fit; truncation with tooltip is used as a last resort.": [
+        "Максимальная ширина легенды в процентах от ширины графика. Длинные подписи переносятся; шрифт уменьшается, если самое длинное слово не помещается; в крайнем случае применяется обрезка с подсказкой."
+      ],
       "Maximum quantity to select": ["Максимальное количество для выбора"],
       "Maximum Radius": ["Максимальный радиус"],
       "Maximum value on the gauge axis": ["Максимальное значение индикатора"],
@@ -3015,7 +3057,9 @@
       "Mine": ["Мои"],
       "Minimum": ["Минимум"],
       "Minimum Font Size": ["Минимальный размер шрифта"],
-      "Minimum font size (px) for the legend before overflow mode is activated.": ["Минимальный размер шрифта (пикс.) для легенды, по достижении которого активируется режим переполнения."],
+      "Minimum font size (px) for the legend before overflow mode is activated.": [
+        "Минимальный размер шрифта (пикс.) для легенды, по достижении которого активируется режим переполнения."
+      ],
       "Minimum Radius": ["Минимальный радиус"],
       "Minimum leaf node event count": [""],
       "Minimum radius size of the circle, in pixels. As the zoom level changes, this insures that the circle respects this minimum radius.": [
@@ -3295,6 +3339,10 @@
         "Только SELECT запросы доступны для этой базы данных."
       ],
       "Others threshold limit": ["Порог отображения Others"],
+      "Show Others": ["Показывать Others"],
+      "Turn Others on or off at once for every chart on this dashboard where it is configured": [
+        "Включает и выключает Others сразу на всех чартах дашборда, где это предусмотрено"
+      ],
       "Threshold (in %) for displaying the Others value. The comparison is done using the absolute value of Others.": [
         "Порог (в %) для отображения значения Others. Сравнение выполняется по модулю."
       ],
@@ -6283,6 +6331,63 @@
       "Remind later": ["Напомнить позже"],
       "Don't show again": ["Больше не показывать"],
       "Version history": ["История версий"],
+      "My saves": ["Мои сохранения"],
+      "Limit": ["Лимит"],
+      "Available to create %s of %s": ["Доступно для создания %s из %s"],
+      "Selected %s of %s": ["Выбрано %s из %s"],
+      "Reset filter": ["Сбросить фильтр"],
+      "Order": ["Ордер"],
+      "Company": ["Компания"],
+      "Author": ["Автор"],
+      "Selector": ["Селектор"],
+      "Dashboard code": ["Код"],
+      "No access": ["Нет доступа"],
+      "You have no access to this order": ["Нет доступа к ордеру"],
+      "You have no access to this company": ["Нет доступа к компании"],
+      "You have no access to this dashboard": ["Нет доступа к дашборду"],
+      "Shared with everyone": ["Доступно всем пользователям"],
+      "Shared with internal users only": ["Доступно только внутренним пользователям"],
+      "Open dashboard with this set": ["Открыть дашборд с набором"],
+      "The set belongs to another dashboard": ["Набор относится к другому дашборду"],
+      "You have no access to the order or company of this set": ["Нет доступа к ордеру или компании набора"],
+      "Shared: %s": ["Открыт доступ: %s"],
+      "Access removed": ["Доступ закрыт"],
+      "Failed to load saves": ["Не удалось загрузить сохранения"],
+      "No saves yet": ["Сохранений пока нет"],
+      "Retry": ["Повторить"],
+      "Newest first": ["Сначала новые"],
+      "Oldest first": ["Сначала старые"],
+      "By name": ["По названию"],
+      "By dashboard": ["По дашборду"],
+      "By dashboard code": ["По коду дашборда"],
+      "By selector type": ["По типу селектора"],
+      "By order": ["По ордеру"],
+      "Where": ["Где"],
+      "AND": ["И"],
+      "OR": ["ИЛИ"],
+      "equals": ["равно"],
+      "not equals": ["не равно"],
+      "contains": ["содержит"],
+      "does not contain": ["не содержит"],
+      "starts with": ["начинается с"],
+      "ends with": ["заканчивается на"],
+      "is empty": ["пусто"],
+      "is not empty": ["не пусто"],
+      "later than": ["позже"],
+      "earlier than": ["раньше"],
+      "Save name": ["Название"],
+      "Modified at": ["Когда изменен"],
+      "Is mine": ["Мой"],
+      "Shared with all": ["Общий со всеми"],
+      "Shared with internal users": ["Общий с внутренними"],
+      "Is available": ["Доступен"],
+      "Enter value": ["Введите значение"],
+      "Select date": ["Выберите дату"],
+      "Add condition": ["Добавить условие"],
+      "Selector type": ["Тип селектора"],
+      "Select value": ["Выберите значение"],
+      "or": ["или"],
+      "No options available": ["Нет доступных вариантов"],
       "products per chart": ["продуктов на диаграмме"],
       "Header display settings": ["Настройки отображения заголовка"],
       "don't show": ["не показывать"],
@@ -6327,10 +6432,18 @@
       "Last 52 weeks": ["Последние 52 недели"],
       "Analogous period of last year": ["Аналогичный период прошлого года"],
       "Previous period": ["Предыдущий период"],
-      "Can't apply. Basic products are unavailable for this dashboard": ["Невозможно применить. Базовые продукты недоступны для этого дашборда"],
-      "Can't apply Product selector. Basic products are unavailable for this dashboard": ["Невозможно применить селектор Продукта. Базовые продукты недоступны для этого дашборда"],
-      "Can't apply 100% Product selector. Basic products are unavailable for this dashboard": ["Невозможно применить селектор 100% Продукта. Базовые продукты недоступны для этого дашборда"],
-      "Failed to load data. Please refresh the chart manually": ["Не удалось загрузить данные. Обновите чарт вручную"],
+      "Can't apply. Basic products are unavailable for this dashboard": [
+        "Невозможно применить. Базовые продукты недоступны для этого дашборда"
+      ],
+      "Can't apply Product selector. Basic products are unavailable for this dashboard": [
+        "Невозможно применить селектор Продукта. Базовые продукты недоступны для этого дашборда"
+      ],
+      "Can't apply 100% Product selector. Basic products are unavailable for this dashboard": [
+        "Невозможно применить селектор 100% Продукта. Базовые продукты недоступны для этого дашборда"
+      ],
+      "Failed to load data. Please refresh the chart manually": [
+        "Не удалось загрузить данные. Обновите чарт вручную"
+      ],
       "Header row limit": ["Количество строк заголовка"],
       "Number of rows reserved for the chart header. Space is always allocated even if the text is shorter.": [
         "Количество строк, зарезервированных под заголовок диаграммы. Место выделяется всегда, даже если текст короче."
@@ -6343,9 +6456,15 @@
       "Transpose exporting data": ["Транспонировать данные в выгрузке"],
       "Excel export": ["Выгрузка в Excel"],
       "Dynamic Y Axis Minimum": ["Динамическая Обрезка Y"],
-      "Automatically set primary Y-axis minimum to the smallest data value minus 10%. ": ["Автоматически устанавливается минимальное значение для основной оси Y, равное наименьшему значению данных минус 10%. "],
-      "Prevents lines from clustering near the bottom when values are close together. ": ["Предотвращает кластеризацию линий в нижней части, когда значения близки друг к другу. "],
-      "Applies to primary axis only. Has no effect when Primary Y-axis Bounds minimum is set manually.": ["Применяется только к основной оси. Не действует, если минимальное значение для основной оси Y устанавливается вручную."],
+      "Automatically set primary Y-axis minimum to the smallest data value minus 10%. ": [
+        "Автоматически устанавливается минимальное значение для основной оси Y, равное наименьшему значению данных минус 10%. "
+      ],
+      "Prevents lines from clustering near the bottom when values are close together. ": [
+        "Предотвращает кластеризацию линий в нижней части, когда значения близки друг к другу. "
+      ],
+      "Applies to primary axis only. Has no effect when Primary Y-axis Bounds minimum is set manually.": [
+        "Применяется только к основной оси. Не действует, если минимальное значение для основной оси Y устанавливается вручную."
+      ],
       "Some dynamic elements contain more products than the constructor limit allows": [
         "Некоторые динамические элементы содержат больше продуктов, чем позволяет лимит конструктора"
       ],
@@ -6364,11 +6483,15 @@
       "facts filters edit": ["редактировать фильтры по значению фактов"],
       "Fact filter settings": ["Настройки фильтров по значению фактов"],
       "No fact filters settings": ["Нет настроек фильтров по значению фактов"],
-      "No products matches filters. Selected filters were not applied": ["Нет продуктов, соответствующих фильтрам. Выбранные фильтры не применены"],
+      "No products matches filters. Selected filters were not applied": [
+        "Нет продуктов, соответствующих фильтрам. Выбранные фильтры не применены"
+      ],
       "No fact filters settings. Please add at least one fact filter setting.": [
         "Нет настроек фильтров по значению фактов. Пожалуйста, добавьте хотя бы одну настройку фильтра."
       ],
-      "Select dataset to start filters options edit": ["Выберите датасет для начала настройки фильтров"],
+      "Select dataset to start filters options edit": [
+        "Выберите датасет для начала настройки фильтров"
+      ],
       "All markets": ["Все рынки"],
       "100 markets": ["100% рынки"],
       "Regular markets": ["Обычные рынки"],
@@ -6381,55 +6504,105 @@
       "Sort by fact descending": ["Сортировка по убыванию"],
       "Use sort by fact": ["Использовать сортировку по значению фактов"],
 
-      "You can filter products by selecting fact filters options": ["Вы можете фильтровать продукты, выбирая опции фильтров по значению фактов"],
+      "You can filter products by selecting fact filters options": [
+        "Вы можете фильтровать продукты, выбирая опции фильтров по значению фактов"
+      ],
       "Fact Filters settings": ["Настройки фильтров по значению фактов"],
       "Disable filters": ["Отключить фильтры"],
       "Help Center": ["Справка"],
-      "The information has not yet been added, but you can add it through the dashboard editing state":
-      ["Информация еще не добавлена, можете ее добавить через состояние редактирования дашборда"],
+      "The information has not yet been added, but you can add it through the dashboard editing state": [
+        "Информация еще не добавлена, можете ее добавить через состояние редактирования дашборда"
+      ],
       "Product customization": ["Кастомизация продукта"],
       "My custom periods": ["Мои кастомные периоды"],
       "No custom periods created yet": ["Кастомные периоды ещё не созданы"],
-      "Are you sure you want to delete this custom period?": ["Вы уверены, что хотите удалить этот кастомный период?"],
+      "Are you sure you want to delete this custom period?": [
+        "Вы уверены, что хотите удалить этот кастомный период?"
+      ],
       "Custom products": ["Кастомные продукты"],
       "Custom product name": ["Название кастомного продукта"],
       "Failed to copy selection": ["Не удалось скопировать выборку"],
       "Failed to copy set": ["Не удалось скопировать набор"],
-      "The set contains custom products. Select the desired action:": ["Набор содержит кастомные продукты. Выберите требуемое действие:"],
-      "The selection contains custom products. Select the desired action:": ["Набор содержит кастомные продукты. Выберите требуемое действие:"],
-      "Copy the set and keep the original custom products": ["Скопировать набор, сохранив исходные кастомные продукты"],
-      "Copy the selection and keep the original custom products": ["Скопировать выборку, сохранив исходные кастомные продукты"],
-      "Copy the set and create copies of the original custom products": ["Скопировать набор, создав копии исходных кастомных продуктов"],
-      "Copy the selection and create copies of the original custom products": ["Скопировать выборку, создав копии исходных кастомных продуктов"],
-      "You do not have permission to create custom products": ["У вас нет прав на создание кастомных продуктов"],
-      "The maximum number of custom products has been reached": ["Достигнуто максимальное количество кастомных продуктов"],
+      "The set contains custom products. Select the desired action:": [
+        "Набор содержит кастомные продукты. Выберите требуемое действие:"
+      ],
+      "The selection contains custom products. Select the desired action:": [
+        "Набор содержит кастомные продукты. Выберите требуемое действие:"
+      ],
+      "Copy the set and keep the original custom products": [
+        "Скопировать набор, сохранив исходные кастомные продукты"
+      ],
+      "Copy the selection and keep the original custom products": [
+        "Скопировать выборку, сохранив исходные кастомные продукты"
+      ],
+      "Copy the set and create copies of the original custom products": [
+        "Скопировать набор, создав копии исходных кастомных продуктов"
+      ],
+      "Copy the selection and create copies of the original custom products": [
+        "Скопировать выборку, создав копии исходных кастомных продуктов"
+      ],
+      "You do not have permission to create custom products": [
+        "У вас нет прав на создание кастомных продуктов"
+      ],
+      "The maximum number of custom products has been reached": [
+        "Достигнуто максимальное количество кастомных продуктов"
+      ],
       "unavailable": ["недоступно"],
       "Please, overwrite the set": ["Пожалуйста, перезапишите набор"],
       "Please, overwrite the selection": ["Пожалуйста, перезапишите выборку"],
-      "Custom products are no longer available and were removed": ["Кастомные продукты больше недоступны и были удалены"],
-      "Failed to copy custom product": ["Не удалось скопировать кастомный продукт"],
-      "Filters need to be applied before save": ["Фильтры должны быть применены перед сохранением"],
+      "Custom products are no longer available and were removed": [
+        "Кастомные продукты больше недоступны и были удалены"
+      ],
+      "Failed to copy custom product": [
+        "Не удалось скопировать кастомный продукт"
+      ],
+      "Filters need to be applied before save": [
+        "Фильтры должны быть применены перед сохранением"
+      ],
       "My custom products": ["Мои кастомные продукты"],
       "Common custom products": ["Общие кастомные продукты"],
-      "Failed to load custom products": ["Не удалось загрузить кастомные продукты"],
-      "Failed to load custom product": ["Не удалось загрузить кастомный продукт"],
+      "Failed to load custom products": [
+        "Не удалось загрузить кастомные продукты"
+      ],
+      "Failed to load custom product": [
+        "Не удалось загрузить кастомный продукт"
+      ],
       "Save to my custom products": ["Сохранить в мои кастомные продукты"],
       "BY": ["ОТ"],
       "No custom products": ["Кастомные продукты не найдены"],
-      "No custom products to share": ["Нет кастомных продуктов для совместного использования"],
+      "No custom products to share": [
+        "Нет кастомных продуктов для совместного использования"
+      ],
       "No custom products created yet": ["Кастомные продукты еще не созданы"],
-      "Can't apply. Custom products are unavailable for this dashboard": ["Невозможно применить. Кастомные продукты недоступны для этого дашборда"],
-      "Can't apply Product selector. Custom products are unavailable for this dashboard": ["Невозможно применить селектор Продукта. Кастомные продукты недоступны для этого дашборда"],
-      "Can't apply 100% Product selector. Custom products are unavailable for this dashboard": ["Невозможно применить селектор 100% Продукта. Кастомные продукты недоступны для этого дашборда"],
-      "Set the value axis maximum to the largest data value (stacked total for stacked charts) rounded up to the axis tick precision, instead of the next nice value. Has no effect when Axis Bounds maximum is set manually.": ["Устанавливает максимальное значение оси на наибольшее значение данных (сумма для сложенных диаграмм), округленное до точности делений оси, вместо следующего удобного значения. Не действует, если максимальное значение оси установлено вручную."],
+      "Can't apply. Custom products are unavailable for this dashboard": [
+        "Невозможно применить. Кастомные продукты недоступны для этого дашборда"
+      ],
+      "Can't apply Product selector. Custom products are unavailable for this dashboard": [
+        "Невозможно применить селектор Продукта. Кастомные продукты недоступны для этого дашборда"
+      ],
+      "Can't apply 100% Product selector. Custom products are unavailable for this dashboard": [
+        "Невозможно применить селектор 100% Продукта. Кастомные продукты недоступны для этого дашборда"
+      ],
+      "Set the value axis maximum to the largest data value (stacked total for stacked charts) rounded up to the axis tick precision, instead of the next nice value. Has no effect when Axis Bounds maximum is set manually.": [
+        "Устанавливает максимальное значение оси на наибольшее значение данных (сумма для сложенных диаграмм), округленное до точности делений оси, вместо следующего удобного значения. Не действует, если максимальное значение оси установлено вручную."
+      ],
       "Dynamic Axis Maximum": ["Динамический максимум"],
-      "*This fact is calculated as an estimate": ["*Данный факт рассчитан оценочно"],
-      "Header rotation threshold": ["Пороговое значение для поворота заголовков."],
+      "This fact is calculated as an estimate": [
+        "Данный факт рассчитан оценочно"
+      ],
+      "Header rotation threshold": [
+        "Пороговое значение для поворота заголовков."
+      ],
       "Minimum number of columns before header rotation behavior changes.": [
-        "Минимальное количество столбцов, при котором изменяется поведение поворота заголовков."],
+        "Минимальное количество столбцов, при котором изменяется поведение поворота заголовков."
+      ],
       "Fill missing selector rows": ["Заполнить отсутствующие строки"],
-      "Restore missing product/market/period combinations from selectors with zero fact values before facts calculation": ["Восстановить отсутствующие комбинации продукт/рынок/период из селекторов с нулевыми значениями фактов перед расчетом"],
-      "Data is not available for the selected period": ["Недостаточно данных для выбранного периода"],
+      "Restore missing product/market/period combinations from selectors with zero fact values before facts calculation": [
+        "Восстановить отсутствующие комбинации продукт/рынок/период из селекторов с нулевыми значениями фактов перед расчетом"
+      ],
+      "Data is not available for the selected period": [
+        "Недостаточно данных для выбранного периода"
+      ],
       "Calculation rule": ["Правила расчёта"],
       "Calculation rule RU": ["Правила расчёта"],
       "Definition": ["Определение"],
@@ -6440,13 +6613,44 @@
       "Used BI Facts": ["Используемые Факты"],
       "Show X axis": ["Показывать ось X"],
       "Hide X axis line": ["Скрыть линию оси X"],
-      "Hide the X axis line and ticks, keeping the element labels visible": ["Скрывает линию и засечки оси X, подписи элементов остаются видимыми"],
-      "Auto indent label font size": ["Размер шрифта метки с автоматическим отступом"],
-      "Font size for the labels rendered by \"Series label auto indent\"": ["Размер шрифта для меток, отображаемых с использованием функции автоматического отступа меток ряда"],
+      "Hide the X axis line and ticks, keeping the element labels visible": [
+        "Скрывает линию и засечки оси X, подписи элементов остаются видимыми"
+      ],
+      "Auto indent label font size": [
+        "Размер шрифта метки с автоматическим отступом"
+      ],
+      "Font size for the labels rendered by \"Series label auto indent\"": [
+        "Размер шрифта для меток, отображаемых с использованием функции автоматического отступа меток ряда"
+      ],
       "Help": ["О дашборде"],
       "BI_FACTS": ["Используемые Факты"],
       "Show Tab About Dashboards": ["Показать вкладку О дашборде"],
-      "Show Tab Bi Facts List": ["Показать вкладку Список Фактов"]
+      "Show Tab Bi Facts List": ["Показать вкладку Список Фактов"],
+      "Dashboard layout": ["Макет дашборда"],
+      "Arrange layout": ["Настроить макет"],
+      "Build Your Own Dashboard": ["Собери свой дашборд"],
+      "Dashboard layout customization is not enabled.": [
+        "Настройка макета дашборда не включена."
+      ],
+      "Chart type %s is not yet supported for dashboard layout customization.": [
+        "Тип графика %s пока не поддерживается для настройки макета дашборда."
+      ],
+      "Dashboard contains more than one chart type. Layout settings will use the first chart type (%s).": [
+        "На дашборде несколько типов графиков. Настройки макета будут основаны на первом типе (%s)."
+      ],
+      "Fields outside the chart": ["Поля вне диаграммы"],
+      "Drag fields onto the chart slots.": ["Перетащите поля в слоты графика."],
+      "Period options": ["Параметры периода"],
+      "Show comparison period": ["Показывать период сравнения"],
+      "Period is not placed on the layout, so periods are grouped and comparison is hidden.": [
+        "Период не размещён в макете, поэтому периоды группируются, а период сравнения скрыт."
+      ],
+      "Fields": ["Поля"],
+      "Drop a field here": ["Перенесите поле сюда"],
+      "X Axis 1": ["Ось X 1"],
+      "X Axis 2": ["Ось X 2"],
+      "Dimensions (Query A)": ["Измерения (запрос A)"],
+      "Dimensions (Query B)": ["Измерения (запрос B)"]
     }
   }
 }

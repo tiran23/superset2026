@@ -65,6 +65,17 @@ export type CustomLegendItem = {
   /** Pre-formatted display label (e.g. with lastN applied). Falls back to getDisplayLabel(name). */
   label?: string;
   color: string;
+  /** Transparent bar with a stroke: draw the swatch as an outline. */
+  outline?: boolean;
+  /** Stroke used when the swatch has a fill, for example a period marker. */
+  border?: string;
+  /** Comparison-period hatch drawn over the swatch. */
+  hatch?: {
+    angle: number;
+    dash: number;
+    gap: number;
+    color: string;
+  } | null;
   selected: boolean;
 };
 
@@ -306,11 +317,23 @@ export default function CustomLegend({
       }
     : { fontSize: activeFontSize };
 
-  const swatch = (color: string): React.CSSProperties => ({
+  const swatch = (item: CustomLegendItem): React.CSSProperties => ({
     width: swatchSize * (isVertical ? 2.1 : 1.8),
     height: swatchSize * (isVertical ? 1.3 : 1.1),
     borderRadius: '20%',
-    background: color,
+    backgroundColor: item.outline ? 'transparent' : item.color,
+    border:
+      item.outline || item.border
+        ? `1px solid ${item.outline ? item.color : item.border}`
+        : undefined,
+    backgroundImage: item.hatch
+      ? `repeating-linear-gradient(${item.hatch.angle}deg, ${
+          item.hatch.color
+        } 0 ${item.hatch.dash}px, transparent ${item.hatch.dash}px ${
+          item.hatch.dash + item.hatch.gap
+        }px)`
+      : undefined,
+    boxSizing: 'border-box',
     display: 'inline-block',
     marginRight: 4,
     marginBottom: 1,
@@ -372,7 +395,7 @@ export default function CustomLegend({
         ...(interactive ? { opacity: item.selected ? 1 : 0.4 } : {}),
       }}
     >
-      <span style={swatch(item.color)} />
+      <span style={swatch(item)} />
       <span style={textStyle}>{item.label ?? getDisplayLabel(item.name)}</span>
     </span>
   );

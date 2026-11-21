@@ -33,7 +33,9 @@ import {
   GRID_BASE_UNIT,
 } from 'src/dashboard/util/constants';
 
-export function isPercentHeightMode(meta?: LayoutItem['meta'] | null): boolean {
+export function isPercentHeightMode(
+  meta?: LayoutItem['meta'] | null,
+): boolean {
   return (
     meta?.heightMode === CHART_HEIGHT_MODE_PERCENT &&
     typeof meta?.heightPercent === 'number' &&
@@ -49,7 +51,9 @@ export function getHeightPercent(meta?: LayoutItem['meta'] | null): number {
 }
 
 /** CHART or DYNAMIC (NativeFilterView) with heightMode=percent. */
-export function isPercentHeightLeaf(item?: LayoutItem | null): boolean {
+export function isPercentHeightLeaf(
+  item?: LayoutItem | null,
+): boolean {
   if (!item) return false;
   return (
     (item.type === CHART_TYPE || item.type === DYNAMIC_TYPE) &&
@@ -186,7 +190,10 @@ export function findStackingParentId(
 
   for (let i = parents.length - 1; i >= 0; i -= 1) {
     const parent = layout[parents[i]];
-    if (parent?.type === DASHBOARD_GRID_TYPE || parent?.type === TAB_TYPE) {
+    if (
+      parent?.type === DASHBOARD_GRID_TYPE ||
+      parent?.type === TAB_TYPE
+    ) {
       return parent.id;
     }
   }
@@ -199,8 +206,10 @@ export function getPercentStackStyle(
   _viewportHeight: number,
   itemHeightsPx: number[] = [],
 ): CSSProperties {
-  const gapTotal = Math.max(itemHeightsPx.length - 1, 0) * CHART_VIEW_GAP_SIZE;
-  const contentHeight = itemHeightsPx.reduce((sum, h) => sum + h, 0) + gapTotal;
+  const gapTotal =
+    Math.max(itemHeightsPx.length - 1, 0) * CHART_VIEW_GAP_SIZE;
+  const contentHeight =
+    itemHeightsPx.reduce((sum, h) => sum + h, 0) + gapTotal;
 
   return {
     // Only as tall as the %-charts themselves. A viewport-sized minHeight
@@ -251,7 +260,9 @@ export function getPercentStackItemStyle(
     overflow: 'visible',
     boxSizing: 'border-box',
     flexShrink: 0,
-    ...(options?.gapAfter ? { marginBottom: CHART_VIEW_GAP_SIZE } : null),
+    ...(options?.gapAfter
+      ? { marginBottom: CHART_VIEW_GAP_SIZE }
+      : null),
   };
 }
 

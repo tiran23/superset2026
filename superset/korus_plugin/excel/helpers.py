@@ -6,6 +6,7 @@ from superset.constants import (
     EXCEL_EXPORT_DEFAULT_REPLACE_FORMAT_TYPE,
     EXCEL_EXPORT_DEFAULT_REPLACE_FORMAT_LEVEL,
     EXCEL_EXPORT_DEFAULT_REPLACE_WITH,
+    EXCEL_EXPORT_FRONTAGG_TO_BACKAGG,
     EXCEL_EXPORT_MAPPING_SEL_KEYS_TO_DF,
     EXCEL_EXPORT_MAPPING_SEL_LABELS_TO_DF,
     SelectorKeys,
@@ -22,6 +23,29 @@ if TYPE_CHECKING:
 
 def build_map(data : list[dict[str, str]], data_key: str) -> dict[str, int]:
     return {item[data_key] : i for i, item in enumerate(data)}
+
+
+def metric_label(metric: dict[str, Any] | str) -> str:
+    # сохранённая метрика датасета приходит строкой, adhoc - словарём
+    return metric["label"] if isinstance(metric, dict) else metric
+
+
+def metric_aggregate(metric: dict[str, Any] | str) -> str:
+    # данные уже агрегированы запросом: count/nunique посчитали бы строки, а не взяли значение
+    aggregate = metric.get("aggregate") if isinstance(metric, dict) else None
+    if aggregate in ("COUNT", "COUNT_DISTINCT"):
+        return "sum"
+    return EXCEL_EXPORT_FRONTAGG_TO_BACKAGG.get(aggregate, "sum")
+
+
+def rename_column_labels(df: DataFrame, mapping: dict[str, str]) -> DataFrame:
+    # колонки и имена уровней (группировки в индексе пивота тоже показываются заголовками)
+    if not mapping:
+        return df
+    df = df.rename(columns=mapping)
+    df.columns.names = [mapping.get(name, name) for name in df.columns.names]
+    df.index.names = [mapping.get(name, name) for name in df.index.names]
+    return df
 
 
 def check_for_selectors_in_string(
@@ -49,7 +73,7 @@ def copy_sorting_from_selector_to_label(excel_sorting: DataframeSorting, items: 
     # добавляем сортировку по названию колонки аналогичную селекторам
     if not excel_sorting:
         return
-    
+
     # проходимся по колонкам
     for item in items:
         if not isinstance(item, dict):

@@ -51,6 +51,7 @@ export enum EchartsTimeseriesSeriesType {
   End = 'end',
 }
 
+//новые типы для типизации новой настройки:
 export type LabelAlternation =
   | 'auto'
   | 'all'
@@ -104,14 +105,16 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   showValue: boolean;
   onlyTotal: boolean;
   stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';
+  dynamicTotalHide?: boolean;
   showExtraControls: boolean;
   percentageThreshold: number;
-  compactMarketGroups: boolean;
-  compactMarketGroupsPct: number;
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;
   labelCountHideThreshold?: LabelAlternation;
+  labelAutoFit?: boolean;
+  labelFontSizeMin?: number;
+  labelFontSizeMax?: number;
 } & LegendFormData &
   TitleFormData;
 

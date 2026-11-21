@@ -20,7 +20,7 @@ import Button from 'src/components/Button';
 import { setChangesFlag } from 'src/dashboard/features/facts/factsSlice';
 import { PanelWithTooltip } from '../../components/PanelWithTooltip';
 import { SupersetClient } from '@superset-ui/core';
-import { useScrollbarWidth } from '../../FilterBar/useScrollBarWidth';
+import { useScrollbarWidth } from '../../SelectorsBar/hooks/useScrollBarWidth';
 
 interface CustomizeControlsBodyProps {
   className?: string;

@@ -7,7 +7,6 @@ import {
   customizeTempChartSwap,
   setChangesFlag,
 } from 'src/dashboard/features/facts/factsSlice';
-import { useTheme } from '@emotion/react';
 import SwapCustomizeConfigModal from '../SwapCustomizeConfigModal/SwapCustomizeConfigModal';
 import { useModalState } from '../../../hooks/useModalState';
 
@@ -42,8 +41,6 @@ const SwapCustomizeLink = ({ swap, sliceId, onClick, children }: Props) => {
   const { isOpen, open, close } = useModalState(onClick);
   const dispatch = useDispatch();
 
-  const theme = useTheme();
-
   const handleSubmit = useCallback(
     (checkedFacts: { key: string; title: string }[]) => {
       dispatch(setChangesFlag(true));
@@ -66,7 +63,6 @@ const SwapCustomizeLink = ({ swap, sliceId, onClick, children }: Props) => {
         buttonSize="small"
         showMarginRight={false}
         onClick={open}
-        style={{ color: theme.colors.grayscale.dark1 }}
       >
         {children}
       </IconButton>

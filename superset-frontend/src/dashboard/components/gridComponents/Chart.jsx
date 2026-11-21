@@ -31,6 +31,7 @@ import {
   getMetricNames,
   SHOW_IN_SUBHEADER,
 } from 'src/dashboard/util/chartHeader';
+import { buildFactFilterText } from 'src/dashboard/util/factFilterText';
 import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
   LOG_ACTIONS_EXPLORE_DASHBOARD_CHART,
@@ -43,6 +44,8 @@ import { postFormData } from 'src/explore/exploreUtils/formData';
 import { URL_PARAMS } from 'src/constants';
 
 import { Tooltip } from 'src/components/Tooltip';
+import Loading from 'src/components/Loading';
+import { AxisAlignBridge } from 'src/dashboard/features/axisAlign';
 import SliceHeader from '../SliceHeader';
 import MissingChart from '../MissingChart';
 import { slicePropShape, chartPropShape } from '../../util/propShapes';
@@ -93,11 +96,14 @@ const propTypes = {
 
   // custom
   selectedSelectors: PropTypes.object,
+  /** Bumps when axis-align group siblings or runtime change (forces re-render). */
+  axisAlignGroupEpoch: PropTypes.string,
 };
 
 const defaultProps = {
   isCached: false,
   isComponentVisible: true,
+  axisAlignGroupEpoch: '',
 };
 
 // we use state + shouldComponentUpdate() logic to prevent perf-wrecking
@@ -123,6 +129,18 @@ const ChartOverlay = styled.div`
   top: 0;
   left: 0;
   z-index: 5;
+`;
+
+const AxisAlignOverlay = styled(ChartOverlay)`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+`;
+
+const HiddenChartLayer = styled.div`
+  visibility: hidden;
+  pointer-events: none;
 `;
 
 const SliceContainer = styled.div`
@@ -188,6 +206,8 @@ class Chart extends React.Component {
     this.setDescriptionRef = this.setDescriptionRef.bind(this);
     this.setHeaderRef = this.setHeaderRef.bind(this);
     this.setSubheaderRef = this.setSubheaderRef.bind(this);
+    this.syncSubheaderHeight = this.syncSubheaderHeight.bind(this);
+    this.teardownSubheaderObserver = this.teardownSubheaderObserver.bind(this);
     this.getChartHeight = this.getChartHeight.bind(this);
     this.getDescriptionHeight = this.getDescriptionHeight.bind(this);
   }
@@ -200,6 +220,8 @@ class Chart extends React.Component {
       nextState.width !== this.state.width ||
       nextState.height !== this.state.height ||
       nextState.descriptionHeight !== this.state.descriptionHeight ||
+      nextState.subheaderHeight !== this.state.subheaderHeight ||
+      nextProps.axisAlignGroupEpoch !== this.props.axisAlignGroupEpoch ||
       !isEqual(nextProps.datasource, this.props.datasource)
     ) {
       return true;
@@ -262,29 +284,35 @@ class Chart extends React.Component {
       const descriptionHeight = this.getDescriptionHeight();
       this.setState({ descriptionHeight });
     }
-    const subheaderHeight = this.getActualSubheaderHeight();
-    if (subheaderHeight !== this.state.subheaderHeight) {
-      this.setState({ subheaderHeight });
-    }
+    this.syncSubheaderHeight();
   }
 
   componentWillUnmount() {
+    this._isUnmounted = true;
     this.resize.cancel();
+    this.teardownSubheaderObserver();
   }
 
-  componentDidUpdate(prevProps, prevState) {
+  componentDidUpdate(prevProps) {
     if (this.props.isExpanded !== prevProps.isExpanded) {
       const descriptionHeight = this.getDescriptionHeight();
       this.setState({ descriptionHeight });
     }
-    if (
-      prevProps.formData !== this.props.formData ||
-      prevState.width !== this.state.width
-    ) {
-      const subheaderHeight = this.getActualSubheaderHeight();
-      if (subheaderHeight !== this.state.subheaderHeight) {
-        this.setState({ subheaderHeight });
-      }
+    this.syncSubheaderHeight();
+  }
+
+  teardownSubheaderObserver() {
+    if (this.subheaderObserver) {
+      this.subheaderObserver.disconnect();
+      this.subheaderObserver = null;
+    }
+  }
+
+  syncSubheaderHeight() {
+    if (this._isUnmounted) return;
+    const subheaderHeight = this.getActualSubheaderHeight();
+    if (subheaderHeight !== this.state.subheaderHeight) {
+      this.setState({ subheaderHeight });
     }
   }
 
@@ -328,15 +356,17 @@ class Chart extends React.Component {
   }
 
   getHeaderHeight() {
-    if (this.props.formData?.headerRowLimit === 0) {
-      return 0;
-    }
+    // Prefer measured height once header is mounted (axis-align may force a
+    // shared headerRowLimit that differs from props.formData).
     if (this.headerRef) {
       const computedStyle = getComputedStyle(this.headerRef).getPropertyValue(
         'margin-bottom',
       );
       const marginBottom = parseInt(computedStyle, 10) || 0;
       return this.headerRef.offsetHeight + marginBottom;
+    }
+    if (this.props.formData?.headerRowLimit === 0) {
+      return 0;
     }
     return DEFAULT_HEADER_HEIGHT;
   }
@@ -350,7 +380,35 @@ class Chart extends React.Component {
   }
 
   setSubheaderRef(ref) {
+    // Callback refs receive `null` then the node again on every parent
+    // re-render. Clearing height on that transient null caused an infinite
+    // 0 ↔ measured loop and broke axis-align. Only update when the node
+    // identity actually changes to a real element, or when it stays gone.
+    if (ref === this.subheaderRef) {
+      return;
+    }
+    if (ref == null) {
+      this.subheaderRefDetached = true;
+      // Confirm unmount after this commit; ignore null→node flicker.
+      queueMicrotask(() => {
+        if (this._isUnmounted || !this.subheaderRefDetached) return;
+        this.teardownSubheaderObserver();
+        this.subheaderRef = null;
+        this.subheaderRefDetached = false;
+        this.syncSubheaderHeight();
+      });
+      return;
+    }
+    this.subheaderRefDetached = false;
+    this.teardownSubheaderObserver();
     this.subheaderRef = ref;
+    if (typeof ResizeObserver !== 'undefined') {
+      this.subheaderObserver = new ResizeObserver(() => {
+        this.syncSubheaderHeight();
+      });
+      this.subheaderObserver.observe(ref);
+    }
+    this.syncSubheaderHeight();
   }
 
   getActualSubheaderHeight() {
@@ -452,6 +510,10 @@ class Chart extends React.Component {
       excelAdditionalSubheader: buildSubheaderRows(metrics, exportInput).join(
         '; ',
       ),
+      excelFactFilterText: buildFactFilterText({
+        ...this.props.stateForExcel?.customizeOptions,
+        selectors: this.props.stateForExcel?.selectors?.selectors,
+      }),
     };
 
     exportChart({
@@ -532,7 +594,6 @@ class Chart extends React.Component {
     }
 
     const { queriesResponse, chartUpdateEndTime, chartStatus } = chart;
-    const isLoading = chartStatus === 'loading';
     // eslint-disable-next-line camelcase
     const isCached = queriesResponse?.map(({ is_cached }) => is_cached) || [];
     const cachedDttm =
@@ -550,114 +611,158 @@ class Chart extends React.Component {
         data-test-viz-type={slice.viz_type}
         data-test-chart-name={slice.slice_name}
       >
-        {formData?.headerRowLimit !== 0 && (
-          <SliceHeader
-            innerRef={this.setHeaderRef}
-            slice={slice}
-            isExpanded={isExpanded}
-            isCached={isCached}
-            cachedDttm={cachedDttm}
-            updatedDttm={chartUpdateEndTime}
-            toggleExpandSlice={toggleExpandSlice}
-            forceRefresh={this.forceRefresh}
-            editMode={editMode}
-            annotationQuery={chart.annotationQuery}
-            logExploreChart={this.logExploreChart}
-            logEvent={logEvent}
-            onExploreChart={this.onExploreChart}
-            exportCSV={this.exportCSV}
-            exportXLSX={this.exportXLSX}
-            exportFullCSV={this.exportFullCSV}
-            exportFullXLSX={this.exportFullXLSX}
-            updateSliceName={updateSliceName}
-            sliceName={this.getSliceName(metrics)}
-            supersetCanExplore={supersetCanExplore}
-            supersetCanShare={supersetCanShare}
-            supersetCanCSV={supersetCanCSV}
-            componentId={componentId}
-            dashboardId={dashboardId}
-            filters={filters}
-            addSuccessToast={addSuccessToast}
-            addDangerToast={addDangerToast}
-            handleToggleFullSize={handleToggleFullSize}
-            isFullSize={isFullSize}
-            chartStatus={chart.chartStatus}
-            formData={formData}
-            width={width}
-            height={this.getHeaderHeight()}
-          />
-        )}
-        {(() => {
-          const sub = this.getSubheaderRows(metrics).join('; ');
-          const subheaderRowLimit = formData?.subheaderRowLimit;
-          return sub || subheaderRowLimit != null ? (
-            <div ref={this.setSubheaderRef}>
-              <ChartSubheader
-                text={sub}
+        <AxisAlignBridge
+          chartId={id}
+          formData={formData}
+          chartStatus={chartStatus}
+          chartWidth={width}
+          chartHeight={this.getChartHeight()}
+          queriesResponse={chart.queriesResponse}
+          postTransformProps={postTransformProps}
+        >
+          {({
+            formData: alignedFormData,
+            isAxisAlignBlocking,
+            postTransformProps: alignedPostTransform,
+          }) => {
+            // Chrome (header/subheader) must use alignedFormData so shared
+            // row limits actually reserve the same outside-canvas height.
+            const sub = this.getSubheaderRows(metrics).join('; ');
+            const subheaderRowLimit = alignedFormData?.subheaderRowLimit;
+            // Axis-align: block until the whole group is ready.
+            // Non-aligned charts keep the pre-existing loading cover only.
+            const isLoading = chartStatus === 'loading';
+            const showAxisAlignOverlay = isAxisAlignBlocking;
+            const showLoadingOverlay = !isAxisAlignBlocking && isLoading;
+            const chartNode = (
+              <ChartContainer
                 width={width}
-                rowLimit={subheaderRowLimit ?? 0}
+                height={this.getChartHeight()}
+                addFilter={this.changeFilter}
+                onFilterMenuOpen={this.handleFilterMenuOpen}
+                onFilterMenuClose={this.handleFilterMenuClose}
+                annotationData={chart.annotationData}
+                chartAlert={chart.chartAlert}
+                chartId={id}
+                chartStatus={chartStatus}
+                datasource={datasource}
+                dashboardId={dashboardId}
+                initialValues={initialValues}
+                formData={alignedFormData}
+                labelColors={labelColors}
+                sharedLabelColors={sharedLabelColors}
+                ownState={ownState}
+                filterState={filterState}
+                queriesResponse={chart.queriesResponse}
+                timeout={timeout}
+                triggerQuery={chart.triggerQuery}
+                vizType={slice.viz_type}
+                setControlValue={setControlValue}
+                postTransformProps={alignedPostTransform}
+                datasetsStatus={datasetsStatus}
+                isInView={isInView}
+                emitCrossFilters={emitCrossFilters}
+                selectedSelectors={selectedSelectors}
+                selectorsDataLoaded={selectorsDataLoaded}
               />
-            </div>
-          ) : null;
-        })()}
+            );
+            return (
+              <>
+                {alignedFormData?.headerRowLimit !== 0 && (
+                  <SliceHeader
+                    innerRef={this.setHeaderRef}
+                    slice={slice}
+                    isExpanded={isExpanded}
+                    isCached={isCached}
+                    cachedDttm={cachedDttm}
+                    updatedDttm={chartUpdateEndTime}
+                    toggleExpandSlice={toggleExpandSlice}
+                    forceRefresh={this.forceRefresh}
+                    editMode={editMode}
+                    annotationQuery={chart.annotationQuery}
+                    logExploreChart={this.logExploreChart}
+                    logEvent={logEvent}
+                    onExploreChart={this.onExploreChart}
+                    exportCSV={this.exportCSV}
+                    exportXLSX={this.exportXLSX}
+                    exportFullCSV={this.exportFullCSV}
+                    exportFullXLSX={this.exportFullXLSX}
+                    updateSliceName={updateSliceName}
+                    sliceName={this.getSliceName(metrics)}
+                    supersetCanExplore={supersetCanExplore}
+                    supersetCanShare={supersetCanShare}
+                    supersetCanCSV={supersetCanCSV}
+                    componentId={componentId}
+                    dashboardId={dashboardId}
+                    filters={filters}
+                    addSuccessToast={addSuccessToast}
+                    addDangerToast={addDangerToast}
+                    handleToggleFullSize={handleToggleFullSize}
+                    isFullSize={isFullSize}
+                    chartStatus={chart.chartStatus}
+                    formData={alignedFormData}
+                    width={width}
+                    height={this.getHeaderHeight()}
+                  />
+                )}
+                {sub || subheaderRowLimit != null ? (
+                  <div ref={this.setSubheaderRef}>
+                    <ChartSubheader
+                      text={sub}
+                      width={width}
+                      rowLimit={subheaderRowLimit ?? 0}
+                    />
+                  </div>
+                ) : null}
 
-        {/*
-          This usage of dangerouslySetInnerHTML is safe since it is being used to render
-          markdown that is sanitized with nh3. See:
-             https://github.com/apache/superset/pull/4390
-          and
-             https://github.com/apache/superset/pull/23862
-        */}
-        {isExpanded && slice.description_markeddown && (
-          <div
-            className="slice_description bs-callout bs-callout-default"
-            ref={this.setDescriptionRef}
-            // eslint-disable-next-line react/no-danger
-            dangerouslySetInnerHTML={{ __html: slice.description_markeddown }}
-          />
-        )}
+                {/*
+                  This usage of dangerouslySetInnerHTML is safe since it is being used to render
+                  markdown that is sanitized with nh3. See:
+                     https://github.com/apache/superset/pull/4390
+                  and
+                     https://github.com/apache/superset/pull/23862
+                */}
+                {isExpanded && slice.description_markeddown && (
+                  <div
+                    className="slice_description bs-callout bs-callout-default"
+                    ref={this.setDescriptionRef}
+                    // eslint-disable-next-line react/no-danger
+                    dangerouslySetInnerHTML={{
+                      __html: slice.description_markeddown,
+                    }}
+                  />
+                )}
 
-        <ChartWrapper className={cx('dashboard-chart')}>
-          {isLoading && (
-            <ChartOverlay
-              style={{
-                width,
-                height: this.getChartHeight(),
-              }}
-            />
-          )}
+                <ChartWrapper className={cx('dashboard-chart')}>
+                  {showAxisAlignOverlay && (
+                    <AxisAlignOverlay
+                      style={{
+                        width,
+                        height: this.getChartHeight(),
+                      }}
+                    >
+                      <Loading position="floating" />
+                    </AxisAlignOverlay>
+                  )}
+                  {showLoadingOverlay && (
+                    <ChartOverlay
+                      style={{
+                        width,
+                        height: this.getChartHeight(),
+                      }}
+                    />
+                  )}
 
-          <ChartContainer
-            width={width}
-            height={this.getChartHeight()}
-            addFilter={this.changeFilter}
-            onFilterMenuOpen={this.handleFilterMenuOpen}
-            onFilterMenuClose={this.handleFilterMenuClose}
-            annotationData={chart.annotationData}
-            chartAlert={chart.chartAlert}
-            chartId={id}
-            chartStatus={chartStatus}
-            datasource={datasource}
-            dashboardId={dashboardId}
-            initialValues={initialValues}
-            formData={formData}
-            labelColors={labelColors}
-            sharedLabelColors={sharedLabelColors}
-            ownState={ownState}
-            filterState={filterState}
-            queriesResponse={chart.queriesResponse}
-            timeout={timeout}
-            triggerQuery={chart.triggerQuery}
-            vizType={slice.viz_type}
-            setControlValue={setControlValue}
-            postTransformProps={postTransformProps}
-            datasetsStatus={datasetsStatus}
-            isInView={isInView}
-            emitCrossFilters={emitCrossFilters}
-            selectedSelectors={selectedSelectors}
-            selectorsDataLoaded={selectorsDataLoaded}
-          />
-        </ChartWrapper>
+                  {showAxisAlignOverlay ? (
+                    <HiddenChartLayer>{chartNode}</HiddenChartLayer>
+                  ) : (
+                    chartNode
+                  )}
+                </ChartWrapper>
+              </>
+            );
+          }}
+        </AxisAlignBridge>
       </SliceContainer>
     );
   }

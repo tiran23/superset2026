@@ -133,11 +133,18 @@ export const factsDataApplier = async (
               ? formData.additional_product_levels
               : [];
 
+          const additionalSoftChars: string[] =
+            formData.show_product_attribute_columns &&
+            Array.isArray(formData.additional_soft_chars)
+              ? formData.additional_soft_chars
+              : [];
+
           const queryKeys = [
             ...(showGroupsValues ? [groupsValuesName] : []),
             ...metricLabels,
             ...columnLabels,
             ...additionalProductLevels,
+            ...additionalSoftChars,
           ];
 
           // Преобразуем queryKeys в Set для быстрого поиска O(1) вместо O(n)
@@ -307,8 +314,11 @@ export const factsDataApplier = async (
             if (showLogs) {
               console.log('sortedData', sortedData);
             }
-
-            const { data: mappedData, periodValues } = addPeriodNameMapping(
+            const {
+              data: mappedData,
+              periodValues,
+              periodRoleByLabel,
+            } = addPeriodNameMapping(
               formData,
               sortedData,
               state.customizeOptions?.periodNameMapping,
@@ -393,6 +403,7 @@ export const factsDataApplier = async (
                 })
                 .map((column: any) => column.label || column),
               ...additionalProductLevels,
+              ...additionalSoftChars,
             ];
             const pivotedData = groupByCols.length
               ? sortData(
@@ -435,11 +446,14 @@ export const factsDataApplier = async (
               console.log('pivoted data', pivotedData);
             }
 
-            return { pivotedData, periodValues };
+            return { pivotedData, periodValues, periodRoleByLabel };
           };
 
-          const { pivotedData: transformedData, periodValues } =
-            transformData(formedData);
+          const {
+            pivotedData: transformedData,
+            periodValues,
+            periodRoleByLabel,
+          } = transformData(formedData);
           const { pivotedData: othersData, periodValues: othersPeriodValues } =
             othersValue
               ? transformData(othersValue)
@@ -493,6 +507,7 @@ export const factsDataApplier = async (
                 }
               : new_label_map,
             mappingPeriodValues: periodValues,
+            periodRoleByLabel,
             old_label_map: item.label_map,
             data: transformedData,
             othersData,
@@ -507,7 +522,6 @@ export const factsDataApplier = async (
   console.log(
     `[factsDataApplier][${formData.slice_id}] Time: ${end - start}ms`,
   );
-
   return newJson;
 };
 

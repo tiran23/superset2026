@@ -1,6 +1,11 @@
 import { CurrencyFormatter } from '../currency-format';
 import { getNumberFormatter, NumberFormats } from '../number-format';
-import { LegendMode } from './types/Legend';
+import {
+  limitIndicesKeepingTotals,
+  limitKeepingTotals,
+  TotalsRank,
+} from '../utils';
+import { LegendMode } from './types';
 
 const D3_FORMAT_SPEC =
   /^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(\.(\d+))?(~)?([a-z%])?$/i;
@@ -77,7 +82,7 @@ export function computeDynamicYAxisMin(
         const arr = getDatumValueArray(point);
         if (!arr) return;
         const val = arr[yValueIndex];
-        if (typeof val === 'number' && Number.isFinite(val) && val < 0) {
+        if (typeof val === 'number' && Number.isFinite(val) && val < -1e-6) {
           const key = String(arr[1 - yValueIndex]);
           negativeSums.set(key, (negativeSums.get(key) || 0) + val);
         }
@@ -184,7 +189,148 @@ export function computeDynamicYAxisMax(
 // Room for a value label drawn above the topmost datum, as a share of the data
 // max. Percentage-based so it works for both orientations without knowing the
 // plot size in pixels.
-const VALUE_LABEL_HEADROOM_RATIO = 0.05;
+export const VALUE_LABEL_HEADROOM_RATIO = 0.05;
+
+export function stackedLabelsNeedOutsideHeadroom(formData: any): boolean {
+  const showValue = formData?.showValue ?? formData?.show_value;
+  if (!showValue || formData?.labelsHidden) return false;
+  const mode =
+    formData?.stackedValueLabelsMode ||
+    formData?.stacked_value_labels_mode ||
+    (formData?.only_total ? 'total' : 'segments');
+  return mode === 'total' || mode === 'segments_and_total';
+}
+
+/**
+ * Total labels on negative stacks sit outside the bar (below / to the left).
+ * Axis min from data alone clips them — extend min by a share of the range.
+ */
+export const expandValueAxisMinForOutsideLabels = (
+  options: any,
+  formData: any = {},
+): any => {
+  if (!options || !stackedLabelsNeedOutsideHeadroom(formData)) {
+    return options;
+  }
+
+  const isHorizontal = formData.orientation === 'horizontal';
+  const axisKey = isHorizontal ? 'xAxis' : 'yAxis';
+  const valueIndex: 0 | 1 = isHorizontal ? 0 : 1;
+  const stacked = Boolean(formData.stack) || Boolean(formData.useGroup);
+
+  const rawAxis = options?.[axisKey];
+  const axis = Array.isArray(rawAxis) ? rawAxis[0] : rawAxis;
+  if (!axis || axis.type === 'category' || typeof axis.min === 'function') {
+    return options;
+  }
+
+  const allSeries = Array.isArray(options.series) ? options.series : [];
+  const series = allSeries.filter(
+    (s: any) => s && s.type !== 'pie' && Array.isArray(s.data),
+  );
+  const dataMin = computeDynamicYAxisMin(series, valueIndex, { stacked });
+  const currentMin =
+    typeof axis.min === 'number' && Number.isFinite(axis.min)
+      ? axis.min
+      : undefined;
+  const negativeCandidates = [dataMin, currentMin].filter(
+    (v): v is number => typeof v === 'number' && v < 0,
+  );
+  if (!negativeCandidates.length) {
+    return options;
+  }
+  const effectiveMin = Math.min(...negativeCandidates);
+
+  const dataMax = computeDynamicYAxisMax(series, valueIndex, {
+    stacked,
+    headroomRatio: 0,
+  });
+  const currentMax =
+    typeof axis.max === 'number' && Number.isFinite(axis.max)
+      ? axis.max
+      : undefined;
+  const effectiveMax = currentMax ?? dataMax ?? 0;
+  const span = Math.max(
+    Math.abs(effectiveMax),
+    Math.abs(effectiveMin),
+    effectiveMax - effectiveMin,
+  );
+  // Float noise / Others residuals like -1e-14 must not open a real negative axis.
+  if (Math.abs(effectiveMin) <= Math.max(1e-6, span * 1e-3)) {
+    return options;
+  }
+  const neededMin = effectiveMin - span * VALUE_LABEL_HEADROOM_RATIO;
+  const nextMin =
+    currentMin === undefined ? neededMin : Math.min(currentMin, neededMin);
+
+  const nextAxis = { ...axis, min: nextMin };
+  return {
+    ...options,
+    [axisKey]: Array.isArray(rawAxis)
+      ? rawAxis.map((entry: any, index: number) =>
+          index === 0 ? nextAxis : entry,
+        )
+      : nextAxis,
+  };
+};
+
+const X_LABEL_LINE_HEIGHT_RATIO = 1.25;
+
+export const resolveXAxisWrapLineCount = (formData: any = {}): number => {
+  if (!formData?.useXaxisAutoFormatter) return 1;
+  const lines = Number(formData.xAxisAutoFormatterLinesCount);
+  return Number.isFinite(lines) && lines > 0 ? lines : 3;
+};
+
+/** Extra grid.bottom (or left, if horizontal) so wrapped axis labels are not clipped. */
+export const applyWrappedAxisLabelGridPadding = (
+  options: any,
+  formData: any = {},
+): any => {
+  const lineCount = resolveXAxisWrapLineCount(formData);
+  if (!options || lineCount <= 1) return options;
+
+  const isHorizontal = formData.orientation === 'horizontal';
+  const axisRaw = isHorizontal ? options.yAxis : options.xAxis;
+  const axis = Array.isArray(axisRaw) ? axisRaw[0] : axisRaw;
+  const rotate = Number(axis?.axisLabel?.rotate || 0);
+  // Steep rotation: vertical size is the projected label width, not extra lines.
+  if (!isHorizontal && Math.abs(rotate) >= 15) {
+    return options;
+  }
+
+  const fontSize = Number(
+    axis?.axisLabel?.fontSize ||
+      (isHorizontal
+        ? formData.yAxisLabelFontSize
+        : formData.xAxisLabelFontSize) ||
+      12,
+  );
+  const margin = Number(
+    axis?.axisLabel?.margin ||
+      (isHorizontal ? formData.yAxisMargin : formData.xAxisMargin) ||
+      0,
+  );
+  const needed = Math.ceil(
+    lineCount * fontSize * X_LABEL_LINE_HEIGHT_RATIO + margin + 8,
+  );
+  const gridKey = isHorizontal ? 'left' : 'bottom';
+
+  const patchGrid = (g: any) => {
+    const current =
+      typeof g?.[gridKey] === 'number' && Number.isFinite(g[gridKey])
+        ? g[gridKey]
+        : 0;
+    return { ...(g || {}), [gridKey]: Math.max(current, needed) };
+  };
+
+  return {
+    ...options,
+    grid: Array.isArray(options.grid)
+      ? options.grid.map(patchGrid)
+      : patchGrid(options.grid),
+  };
+};
 
 /**
  * Declaration a chart's transformProps attaches to its echart options as
@@ -296,6 +442,8 @@ export function wrapAndTruncate(
   maxLines = 3,
 ) {
   const ellipsis = '…';
+  const lineLimit = Number(maxLines);
+  const linesCap = Number.isFinite(lineLimit) && lineLimit > 0 ? lineLimit : 3;
 
   // Режем слова, чтобы те не превышали строку даже без переноса.
   const words = String(value)
@@ -320,11 +468,11 @@ export function wrapAndTruncate(
     return acc;
   }, []);
 
-  if (lines.length <= maxLines) {
+  if (lines.length <= linesCap) {
     return lines.join('\n');
   }
 
-  const capped = lines.slice(0, maxLines);
+  const capped = lines.slice(0, linesCap);
   let last = capped[capped.length - 1] || '';
 
   if (!last.endsWith(ellipsis)) {
@@ -361,6 +509,27 @@ export const getDatumValueArray = (datum: any): any[] | null => {
     return datum.value;
   }
   return null;
+};
+
+// "Динамическое скрытие общего итога": итог, который попадает
+// в этот диапазон, подписью не выводится.
+export const TOTAL_HIDE_MIN = 99.5;
+export const TOTAL_HIDE_MAX = 100.5;
+
+/**
+ * Проверяется то число, которое реально уходит в подпись. В режимах
+ * Contribution / Stack: Expand данные — доли (итог 1.0), а форматтер печатает
+ * «100%», поэтому такие значения приводятся к процентам через percentScale.
+ */
+export const isTotalWithinHideRange = (
+  value: unknown,
+  percentScale = false,
+): boolean => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return false;
+  }
+  const percent = percentScale ? value * 100 : value;
+  return percent >= TOTAL_HIDE_MIN && percent <= TOTAL_HIDE_MAX;
 };
 
 export const hideDatumLabel = (datum: any) => {
@@ -474,21 +643,42 @@ export const buildBarOthersSeries = (
           .find((el: any) => el !== null),
       }))
     : othersData;
+  const categoryIndex = isHorizontal ? 1 : 0;
+  const valueIndex = isHorizontal ? 0 : 1;
+  const barSeries = options.series.filter((s: any) => s.type === 'bar');
+  // Порядок othersData не совпадает с порядком категорий в сериях
+  // (сортировка по факту, 100% без строки others), поэтому суммы
+  // видимых серий собираем по категории, а не по позиции
+  const sumByCategory = new Map<any, number>();
+  if (!othersDataMap) {
+    barSeries.forEach((series: any) =>
+      (series.data || []).forEach((datum: any) => {
+        const datumValue = getDatumValueArray(datum);
+        if (!datumValue) return;
+        const category = datumValue[categoryIndex];
+        sumByCategory.set(
+          category,
+          (sumByCategory.get(category) || 0) + (datumValue[valueIndex] || 0),
+        );
+      }),
+    );
+  }
   return {
     ...(foundBarSeries || {}),
     id: OTHERS_SERIES_NAME,
     name: OTHERS_SERIES_NAME,
     data: othersDataMapped.map((item: any, index: number) => {
-      const dataSum = options.series
-        .filter((s: any) => s.type === 'bar')
-        .reduce(
-          (acc: number, curr: any) =>
-            acc + (curr.data[index]?.[isHorizontal ? 0 : 1] || 0),
-          0,
-        );
       const axisValue = othersDataMap
         ? index
         : item[formData.xAxis?.label || formData.xAxis];
+      // othersDataMap строится в порядке оси, там позиция = категория
+      const dataSum = othersDataMap
+        ? barSeries.reduce(
+            (acc: number, curr: any) =>
+              acc + (curr.data[index]?.[valueIndex] || 0),
+            0,
+          )
+        : sumByCategory.get(axisValue) || 0;
       const othersValue = extractNumericValue(item);
       const residual = othersValue - dataSum;
       const othersPercentage = residual / (dataSum / 100);
@@ -619,6 +809,12 @@ export const formAxis = (
       ? +config.maxNameLength * widthPercentage || config.defaultMargin
       : undefined,
     fontSize: +config.labelFontSize || axis.axisLabel?.fontSize || undefined,
+    // Explicit lineHeight only while axis-align is active — otherwise wrapped
+    // X labels on unrelated charts change vertical footprint.
+    lineHeight:
+      config.useAutoFormatter && formData?.__axisAlignKey
+        ? (+config.labelFontSize || axis.axisLabel?.fontSize || 12) * 1.25
+        : axis.axisLabel?.lineHeight,
     interval: config.showAllValues ? 0 : axis?.axisLabel?.interval,
     hideOverlap: config.showAllValues ? false : axis?.axisLabel?.hideOverlap,
     formatter: config.useAutoFormatter
@@ -673,6 +869,7 @@ export const adjustStackedTotalsForOthers = (
   isHorizontal = false,
   useTotalOnlyLabels = false,
   totalValueFormatter: (value: number) => string | number = value => value,
+  dynamicTotalHide = false,
 ) => {
   const axisIndex = isHorizontal ? 1 : 0;
   const valueIndex = isHorizontal ? 0 : 1;
@@ -822,7 +1019,9 @@ export const adjustStackedTotalsForOthers = (
             distance: 6,
             fontSize: seriesItem?.label?.fontSize || 11,
             formatter: (params: { value: number }) =>
-              `${totalValueFormatter(params.value)}`,
+              dynamicTotalHide && isTotalWithinHideRange(params.value)
+                ? ''
+                : `${totalValueFormatter(params.value)}`,
           },
         },
       };
@@ -1038,6 +1237,7 @@ export const buildLegendOptions = (
   chartWidth = 0,
   chartHeight = 0,
   showOthersInLegend = true,
+  totalsRank: TotalsRank | null = null,
 ): {
   legend: any;
   customLegend: CustomLegendInfo | null;
@@ -1051,7 +1251,7 @@ export const buildLegendOptions = (
   // обрезаем данные для легенды если включен лимит по dimensions
   const limitedBase =
     formData.factLimitsEnabled && formData.factLimitBy === 'dimensions'
-      ? applyFactLimitsToTableData(base, formData)
+      ? applyFactLimitsToTableData(base, formData, totalsRank)
       : base;
 
   const data = formData.reverseLegend ? limitedBase.reverse() : limitedBase;
@@ -1236,46 +1436,57 @@ export const getFactLimit = (formData: any): number | null => {
   return limit;
 };
 
+// totalsRank / recordTotalsRank — закрепление 100% рынка/продукта
+// (totalsPinning): они всегда проходят лимит и занимают первые из N мест.
+// Без них лимит — прежний позиционный срез.
 export const applyFactLimitsToTableData = (
   data: any[] | undefined,
   formData: any,
+  totalsRank: TotalsRank | null = null,
 ): any[] => {
   const limit = getFactLimit(formData);
   if (!limit || !Array.isArray(data)) {
     return data || [];
   }
-  return data.slice(0, limit);
+  return limitKeepingTotals(data, limit, totalsRank);
 };
 
 export const applyFactLimitsToPivotRows = (
   data: any[],
   limit: number | null | undefined,
   groupbyRowKeys: string[] = [],
+  recordTotalsRank: ((record: any) => number) | null = null,
 ): any[] => {
   if (!limit || limit <= 0 || !data?.length) {
     return data || [];
   }
 
   if (!groupbyRowKeys.length) {
-    return data.slice(0, limit);
+    return limitKeepingTotals(data, limit, recordTotalsRank);
   }
 
-  const allowedRowKeys = new Set<string>();
+  const getRowKey = (record: any) =>
+    groupbyRowKeys.map(key => String(record?.[key] ?? '')).join('\0');
+
+  const firstRecordByRowKey = new Map<string, any>();
   for (const record of data) {
-    const rowKey = groupbyRowKeys
-      .map(key => String(record?.[key] ?? ''))
-      .join('\0');
-    if (!allowedRowKeys.has(rowKey) && allowedRowKeys.size < limit) {
-      allowedRowKeys.add(rowKey);
+    const rowKey = getRowKey(record);
+    if (!firstRecordByRowKey.has(rowKey)) {
+      firstRecordByRowKey.set(rowKey, record);
     }
   }
 
-  return data.filter(record => {
-    const rowKey = groupbyRowKeys
-      .map(key => String(record?.[key] ?? ''))
-      .join('\0');
-    return allowedRowKeys.has(rowKey);
-  });
+  const allowedRowKeys = new Set<string>(
+    limitKeepingTotals(
+      [...firstRecordByRowKey.keys()],
+      limit,
+      recordTotalsRank
+        ? rowKey => recordTotalsRank(firstRecordByRowKey.get(rowKey))
+        : null,
+    ),
+  );
+
+  return data.filter(record => allowedRowKeys.has(getRowKey(record)));
 };
 
 const isDataSeries = (series: any) =>
@@ -1346,7 +1557,31 @@ const filterSeriesDataByIndices = (
 
 const isOthersSeries = (entry: any) => entry?.name === OTHERS_SERIES_NAME;
 
-const limitSeriesByDimensions = (series: any[], limit: number) => {
+// Служебные поля опций (не уходят в ECharts, их снимает applyCustomSettings):
+// при подменённой оси transformProps кладёт исходные значения оси по позициям
+// категорий и отмечает, что точки серий адресуют категорию индексом
+export const AXIS_ORIGINAL_VALUES = '__axisOriginalValues';
+export const AXIS_POINTS_BY_INDEX = '__axisPointsByIndex';
+
+const limitSeriesByDimensions = (
+  series: any[],
+  limit: number,
+  totalsRank: TotalsRank | null = null,
+) => {
+  if (totalsRank) {
+    // "Others" не занимает места и не отбрасывается — как и без закрепления
+    const keptSeries = new Set(
+      limitKeepingTotals(
+        series.filter(entry => isDataSeries(entry) && !isOthersSeries(entry)),
+        limit,
+        entry => totalsRank(entry?.name),
+      ),
+    );
+    return series.filter(
+      entry =>
+        !isDataSeries(entry) || isOthersSeries(entry) || keptSeries.has(entry),
+    );
+  }
   let kept = 0;
   return series.filter(entry => {
     // "Others" is the remainder of the dimensions, not one of them: it neither
@@ -1379,7 +1614,12 @@ const limitPieSeries = (series: any[], limit: number) =>
     };
   });
 
-const limitByAxis = (options: any, formData: any, limit: number) => {
+const limitByAxis = (
+  options: any,
+  formData: any,
+  limit: number,
+  totalsRank: TotalsRank | null = null,
+) => {
   const isHorizontal = formData.orientation === 'horizontal';
   const axisValueIndex = isHorizontal ? 1 : 0;
   const categoryAxis = getCategoryAxis(options, isHorizontal);
@@ -1388,23 +1628,88 @@ const limitByAxis = (options: any, formData: any, limit: number) => {
   let result = options;
 
   if (Array.isArray(axisLabels) && axisLabels.length > 0) {
-    const allowedLabels = axisLabels.slice(0, limit);
+    // При подменённой оси (x_axis_substitute) на оси — значения подменной
+    // колонки: 100% опознаём по исходным значениям оси из AXIS_ORIGINAL_VALUES,
+    // а точки серий адресуют категорию индексом (AXIS_POINTS_BY_INDEX)
+    const originalValues: unknown[] | undefined = options[AXIS_ORIGINAL_VALUES];
+    const pointsByIndex = Boolean(options[AXIS_POINTS_BY_INDEX]);
+    const keptPositions = limitIndicesKeepingTotals(
+      axisLabels.length,
+      limit,
+      totalsRank
+        ? index =>
+            totalsRank(
+              originalValues
+                ? [axisLabels[index], originalValues[index]]
+                : axisLabels[index],
+            )
+        : null,
+    );
+    const allowedLabels = keptPositions.map(index => axisLabels[index]);
     const allowed = new Set(allowedLabels);
+    const newPositionByOld = new Map(
+      keptPositions.map((oldIndex, newIndex) => [oldIndex, newIndex]),
+    );
+    const limitPoint = (point: any) => {
+      const values = getDatumValueArray(point);
+      if (!values) {
+        return point;
+      }
+      const axisValue = values[axisValueIndex];
+      if (!pointsByIndex || typeof axisValue !== 'number') {
+        return allowed.has(axisValue) ? point : null;
+      }
+      const newIndex = newPositionByOld.get(axisValue);
+      if (newIndex === undefined) {
+        return null;
+      }
+      const nextValues = [...values];
+      nextValues[axisValueIndex] = newIndex;
+      return Array.isArray(point)
+        ? nextValues
+        : { ...point, value: nextValues };
+    };
     result = setCategoryAxisData(result, isHorizontal, allowedLabels);
     result = {
       ...result,
+      ...(originalValues
+        ? {
+            [AXIS_ORIGINAL_VALUES]: keptPositions.map(
+              index => originalValues[index],
+            ),
+          }
+        : {}),
       series: result.series.map((entry: any) => ({
         ...entry,
-        data: entry.data?.filter((point: any) => {
-          const values = getDatumValueArray(point);
-          if (!values) {
-            return true;
-          }
-          return allowed.has(values[axisValueIndex]);
-        }),
+        data: entry.data
+          ?.map(limitPoint)
+          .filter((point: any) => point !== null),
       })),
     };
     return result;
+  }
+
+  if (totalsRank) {
+    return {
+      ...result,
+      series: result.series.map((entry: any) => {
+        if (!Array.isArray(entry.data)) {
+          return entry;
+        }
+        const kept = new Set(
+          limitIndicesKeepingTotals(entry.data.length, limit, index => {
+            const values = getDatumValueArray(entry.data[index]);
+            return values ? totalsRank(values[axisValueIndex]) : -1;
+          }),
+        );
+        return {
+          ...entry,
+          data: entry.data.filter((_point: any, index: number) =>
+            kept.has(index),
+          ),
+        };
+      }),
+    };
   }
 
   result = {
@@ -1422,10 +1727,11 @@ const limitCustomBarByAxisLevel = (
   options: any,
   level: 'axis_level_1' | 'axis_level_2',
   limit: number,
+  totalsRank: TotalsRank | null = null,
 ) => {
   const xAxes = options.xAxis;
   if (!Array.isArray(xAxes) || xAxes.length < 2) {
-    return limitByAxis(options, { orientation: 'vertical' }, limit);
+    return limitByAxis(options, { orientation: 'vertical' }, limit, totalsRank);
   }
 
   const [axis0, axis1] = xAxes;
@@ -1437,13 +1743,42 @@ const limitCustomBarByAxisLevel = (
   const totalPoints = axis0Data.length;
   const keptIndices = new Set<number>();
 
+  // с закреплением 100% отбираем позиции уровней через limitIndicesKeepingTotals,
+  // без него — прежние «первые N» на уровне
+  const level1OriginalValues: unknown[] | undefined =
+    options[AXIS_ORIGINAL_VALUES];
+  const keptLevel1 = totalsRank
+    ? new Set(
+        limitIndicesKeepingTotals(Math.ceil(level1Count), limit, index =>
+          totalsRank(
+            level1OriginalValues
+              ? [axis0Data[index], level1OriginalValues[index]]
+              : axis0Data[index],
+          ),
+        ),
+      )
+    : null;
+  const keptLevel2 = totalsRank
+    ? new Set(
+        limitIndicesKeepingTotals(axis1Data.length, limit, index =>
+          totalsRank(axis1Data[index]),
+        ),
+      )
+    : null;
+
   for (let i = 0; i < totalPoints; i += 1) {
     const idx1 = i % level1Count;
     const idx2 = Math.floor(i / level1Count);
-    if (level === 'axis_level_1' && idx1 < limit) {
+    if (
+      level === 'axis_level_1' &&
+      (keptLevel1 ? keptLevel1.has(idx1) : idx1 < limit)
+    ) {
       keptIndices.add(i);
     }
-    if (level === 'axis_level_2' && idx2 < limit) {
+    if (
+      level === 'axis_level_2' &&
+      (keptLevel2 ? keptLevel2.has(idx2) : idx2 < limit)
+    ) {
       keptIndices.add(i);
     }
   }
@@ -1505,7 +1840,11 @@ const syncPieLegend = (options: any) => {
   };
 };
 
-export const applyFactLimitsToOptions = (options: any, formData: any) => {
+export const applyFactLimitsToOptions = (
+  options: any,
+  formData: any,
+  totalsRank: TotalsRank | null = null,
+) => {
   // Бар-чарт с сортировкой по факту применяет лимит раньше, к строкам оси в
   // extractSeries — там же порядок зеркалится по «Y-Axis Sort Ascending».
   // Повторно резать нельзя: при неуникальных значениях оси limitByAxis оставит
@@ -1536,23 +1875,23 @@ export const applyFactLimitsToOptions = (options: any, formData: any) => {
     if (limitBy === 'dimensions') {
       return syncLegendWithSeries({
         ...options,
-        series: limitSeriesByDimensions(options.series, limit),
+        series: limitSeriesByDimensions(options.series, limit, totalsRank),
       });
     }
     if (limitBy === 'axis_level_1' || limitBy === 'axis_level_2') {
-      return limitCustomBarByAxisLevel(options, limitBy, limit);
+      return limitCustomBarByAxisLevel(options, limitBy, limit, totalsRank);
     }
-    return limitByAxis(options, formData, limit);
+    return limitByAxis(options, formData, limit, totalsRank);
   }
 
   if (limitBy === 'dimensions') {
     return syncLegendWithSeries({
       ...options,
-      series: limitSeriesByDimensions(options.series, limit),
+      series: limitSeriesByDimensions(options.series, limit, totalsRank),
     });
   }
 
-  return limitByAxis(options, formData, limit);
+  return limitByAxis(options, formData, limit, totalsRank);
 };
 
 // --- Series processing ---

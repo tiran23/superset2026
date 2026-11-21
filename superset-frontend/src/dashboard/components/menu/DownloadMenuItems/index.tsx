@@ -53,6 +53,7 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
   const canDownloadExcel = findPermission('can_download_as_excel', 'Dashboard', roles);
   const canAiAnalysis = findPermission('can_ai_analysis', 'Dashboard', roles);
 
+  
   return (
     <Menu selectable={false}>
       {canDownloadCSV && (

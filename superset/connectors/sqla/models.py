@@ -25,6 +25,7 @@ import os
 import re
 import uuid
 import copy
+import time
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -62,7 +63,6 @@ from sqlalchemy.sql.selectable import Alias, TableClause
 from superset import app, db, is_feature_enabled, security_manager
 from superset.bi_facts.services.bi_fact_repository import BiFactRepository
 from superset.bi_facts.services.base_fact_resolver import BaseFactResolver
-from superset.custom_products.services.custom_products_repository import CustomProductsRepository
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.common.db_query_status import QueryStatus
 from superset.connectors.sqla.utils import (get_columns_description,
@@ -2034,6 +2034,7 @@ class SqlaTable(
         # Получаем информацию о временных таблицах, если есть
         temp_tables_info = getattr(self, '_temp_tables_info', {})
         temp_tables_created = []
+        start_time = time.perf_counter()
         
         try:
             # Если есть временные таблицы, создаем их в той же сессии перед выполнением SQL
@@ -2631,6 +2632,8 @@ class SqlaTable(
         По списку id достаёт кастомные продукты из PostgreSQL.
         Возвращает {id: {"name": name, "tags": [tag1, tag2, ...]}, ...}
         """
+        # локальный импорт: модели ядра не должны тянуть модуль КП при старте, иначе цикл
+        from superset.custom_products.services.custom_products_repository import CustomProductsRepository
 
         repo = CustomProductsRepository()
 
@@ -2679,6 +2682,9 @@ class SqlaTable(
 
         if not custom_product_ids:
             return None
+
+        # до try, чтобы ошибку импорта не проглотил warning ниже
+        from superset.custom_products.services.custom_products_repository import CustomProductsRepository
 
         try:
             versions = CustomProductsRepository().get_versions_by_ids(custom_product_ids)
@@ -3172,109 +3178,54 @@ class SqlaTable(
         
         return str(final_query.compile(compile_kwargs={"literal_binds": True}))
     
-    def _build_product_where_condition(self, product_group: list[dict], prod_hier_level: int) -> sa.ClauseElement: # JSON_DATASET
-        """
-        Build WHERE condition for a product group (OR within group).
-        """
-
-        conditions = []
-        final_prod_level = None
-
-        # итерируемся по словарям (признакам) групп продуктов
-        for group_dict in product_group:
-            prod_name = group_dict.get(PROD_NAME_COLUMN)
-            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
-            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
-        
-            index = prod_level # для отбора значения FULLDESC_SPLITTED среди 25 BREWERY/VLADIVOSTOK|-|25 BREWERY/VLADIVOSTOK|-|FLOT (25 BREWERY/VLADIVOSTOK)|-|SUPER PREMIUM
-
-            # для второй и последующих групп пропускаем элементы с prod_level == 1
-            if len(product_group) > 1 and prod_level == 1:
-                continue
-
-            # для первого и последнего уровня продукта, используем index = 1
-            if prod_level == 1 or prod_level_name == "ITEM":
-                index = 1
-            else:
-                index = index - 1
-
-            conditions.append(
-                text(f"{FULLDESC_SPLITTED_COLUMN}[{index}]") == literal(prod_name)
-            )
-            final_prod_level = group_dict[PROD_LEVEL_COLUMN]
-
-        # отсекаем потомков, оставляя только сам выбранный узел
-        if final_prod_level:
-            conditions.append(column(PROD_LEVEL_COLUMN.lower()) == final_prod_level)
-
-        # оставляем только продукты выбранной иерархии
-        if prod_hier_level:
-            conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
-    
-        combined =  sa.and_(*conditions)
-
-        return combined.self_group() # оборачиваем в () для OR условия
-    
     def _build_products_where_condition(self, product_groups: list[list[dict]]) -> sa.ClauseElement: # JSON_DATASET
         """
         Build WHERE condition for all product groups (OR between groups).
 
-        Одноуровневые группы (одно имя на одной позиции пути) с одинаковыми
-        index, prod_level и prod_hier_level собираются в один IN.
-        Многоуровневые группы (путь сразу по нескольким уровням, например
-        компания + производитель) остаются отдельными AND-ветками — их
-        нельзя схлопнуть, так как позиции пути связаны попарно.
+        Каждая группа — путь продукта: имена на позициях fulldesc_splitted.
+        Пути с одинаковыми prod_level, prod_hier_level и позициями собираются
+        в один IN по кортежу позиций, например:
+            (fulldesc_splitted[1], fulldesc_splitted[3]) IN (('A', 'X'), ('A', 'Y'))
+        Одна позиция — обычный IN по именам.
         """
 
         or_conditions = []
-        # {(index, prod_level, prod_hier_level): [prod_name, ...]}
-        grouped_names = {}
+        # {(prod_level, prod_hier_level, indexes): [(prod_name, ...), ...]}
+        grouped_paths = {}
 
         for product_group in product_groups:
             prod_hier_level = product_group[0].get(PROD_HIER_LEVEL_COLUMN)
 
-            # многоуровневые группы оставляем как есть. многоуровневая группа — это один продукт, определённый через путь сразу
-            # по нескольким уровням иерархии (например, компания И производитель).
-            if len(product_group) > 1:
-                or_conditions.append(
-                    self._build_product_where_condition(product_group, prod_hier_level)
-                )
+            # переиспользуем разбор группы для временной таблицы базовых продуктов:
+            # parts = [(index, prod_name), ...], prod_level — уровень последнего элемента группы
+            row = self._basic_product_group_to_defs_row(product_group, prod_hier_level)
+            if row is None:
                 continue
+            _, _, prod_level, parts = row
 
-            group_dict = product_group[0]
-            prod_name = group_dict.get(PROD_NAME_COLUMN)
-            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
-            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+            # позиции пути и имена на них, например (1, 3) и ('25 BREWERY', 'BUHTA')
+            indexes = tuple(index for index, _ in parts)
+            prod_names = tuple(prod_name for _, prod_name in parts)
 
-            # для первого и последнего уровня продукта, используем index = 1
-            if prod_level == 1 or prod_level_name == "ITEM":
-                index = 1
-            else:
-                index = prod_level - 1
+            # сохраняем пути продуктов одной формы: один уровень, одна иерархия, одни позиции
+            key = (prod_level, prod_hier_level, indexes)
+            if key not in grouped_paths:
+                grouped_paths[key] = []
+            grouped_paths[key].append(prod_names)
 
-            # сохраняем имена продуктов, которые находятся на одном уровне базового продукта
-            key = (index, prod_level, prod_hier_level)
-            if key not in grouped_names:
-                grouped_names[key] = []
-            grouped_names[key].append(prod_name)
-
-        # строим sql выражения для фильтрации базовых продуктов
-        for key, prod_names in grouped_names.items():
-            index, prod_level, prod_hier_level = key
+        # строим sql выражения: prod_level и prod_hier_level один раз на группу путей
+        for key, paths in grouped_paths.items():
+            prod_level, prod_hier_level, indexes = key
 
             conditions = []
-            # используем временные таблицы для большого кол-ва базовых продуктов
-            conditions.append(self._build_prod_names_in_condition(index, prod_names))
-            # conditions.append(
-            #     literal_column(f"{FULLDESC_SPLITTED_COLUMN}[{index}]").in_([literal(name) for name in prod_names])
-            # )
-            # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
-            # значит базовый продукт разворачивается в несколько реальных продуктов
+            # prod_level отсекает потомков, оставляя только узлы выбранного уровня
             conditions.append(column(PROD_LEVEL_COLUMN.lower()) == prod_level)
 
-            # оставляем только продукты выбранной иерархии
+            # фиксируем иерархию, которую выбрал пользователь
             if prod_hier_level:
                 conditions.append(column(PROD_HIER_LEVEL_COLUMN.lower()) == prod_hier_level)
+
+            conditions.append(self._build_prod_paths_in_condition(indexes, paths))
 
             combined = sa.and_(*conditions)
 
@@ -3282,27 +3233,56 @@ class SqlaTable(
 
         return sa.or_(*or_conditions)
 
-    def _build_prod_names_in_condition(self, index: int, prod_names: list) -> sa.ClauseElement: # JSON_DATASET
+    def _build_prod_paths_in_condition(
+        self,
+        indexes: tuple,
+        paths: list,
+        path_column: str = FULLDESC_SPLITTED_COLUMN,
+        temp_tables: dict | None = None,
+    ) -> sa.ClauseElement: # JSON_DATASET
         """
-        Build IN condition for product names on the given path position.
+        Build IN condition for product paths on the given path positions.
+
+        indexes — позиции в path_column, paths — имена на этих позициях:
+            indexes = (1, 3)
+            paths = [('25 BREWERY', 'BUHTA'), ('25 BREWERY', 'FLOT')]
+
+        path_column — колонка с разбитым путём продукта: fulldesc_splitted в датамарте
+        или splitByString(prod_name) в product_order.
+        temp_tables — куда зарегистрировать временную таблицу. По умолчанию
+        self._temp_tables_info, их создаёт query(). Проверка * передаёт свой словарь
+        и создаёт таблицы сама, в своём соединении.
         """
-        column_expr = literal_column(f"{FULLDESC_SPLITTED_COLUMN}[{index}]")
+        path_columns = [literal_column(f"{path_column}[{index}]") for index in indexes]
+
+        # одна позиция — обычный IN по именам, несколько — IN по кортежу позиций
+        if len(indexes) == 1:
+            column_expr = path_columns[0]
+            values = [path[0] for path in paths]
+        else:
+            column_expr = sa.tuple_(*path_columns)
+            values = paths
 
         # для небольших списков временная таблица не нужна
-        if len(prod_names) <= BASIC_PROD_NAMES_INLINE_LIMIT:
-            return column_expr.in_(prod_names)
+        if len(paths) <= BASIC_PROD_NAMES_INLINE_LIMIT:
+            return column_expr.in_(values)
 
-        # создаем временную таблицу с именами продуктов
-        table_name = f"tmp_basic_prod_names_{uuid.uuid4().hex[:8]}"
-        self._temp_tables_info[table_name] = {
-            "ddl": "prod_name String",
-            "col_names": "prod_name",
-            "rows": [(name,) for name in prod_names],
+        if temp_tables is None:
+            temp_tables = self._temp_tables_info
+
+        # создаем временную таблицу с путями продуктов: одна колонка на позицию пути
+        col_names = [f"p{i}" for i in range(1, len(indexes) + 1)]
+
+        table_name = f"tmp_basic_prod_paths_{uuid.uuid4().hex[:8]}"
+        temp_tables[table_name] = {
+            "ddl": ", ".join(f"{name} String" for name in col_names),
+            "col_names": ", ".join(col_names),
+            "rows": paths,
         }
 
-        names_table = sa.table(table_name, sa.column("prod_name"))
+        paths_table = sa.table(table_name, *[sa.column(name) for name in col_names])
 
-        return column_expr.in_(sa.select(names_table.c.prod_name))
+        return column_expr.in_(sa.select(*[paths_table.c[name] for name in col_names]))
     
     def _build_product_case_when(self, product_group: list[dict], prod_hier_level: int) -> tuple:
         """
@@ -3418,6 +3398,76 @@ class SqlaTable(
 
         return (label_separator.join(label_parts), int(prod_hier_level), final_prod_level, parts)
     
+    def _add_basic_prod_join_keys(self, defs_rows: list) -> tuple: # JSON_DATASET
+        """
+        Add JOIN key to rows of the basic product defs temp table.
+
+        Ключ — имена определения на позициях, общих для всех определений уровня,
+        склеенные через PROD_HIER_SEPARATOR, например:
+            позиции (1, 2, 3, 4) → 'BALTIKA|-|BALTIKA|-|BALTIKA 7|-|PREMIUM'
+        Последняя позиция пути одинакова у всех определений уровня,
+        поэтому общих позиций всегда хотя бы одна.
+
+        Возвращает (rows, join_indexes), где rows — строки с join_key в конце,
+        join_indexes — {(prod_hier_level, prod_level): [index, ...]}.
+        """
+
+        # {(prod_hier_level, prod_level): {index, ...}} — позиции, общие для всех определений уровня
+        join_indexes = {}
+
+        for _, prod_hier_level, prod_level, parts in defs_rows:
+            indexes = {index for index, _ in parts}
+
+            key = (prod_hier_level, prod_level)
+            if key not in join_indexes:
+                join_indexes[key] = indexes
+            else:
+                join_indexes[key] = join_indexes[key] & indexes
+
+        # позиции по возрастанию — в том же порядке ключ собирается на стороне датамарта
+        for key in join_indexes:
+            join_indexes[key] = sorted(join_indexes[key])
+
+        rows = []
+
+        for label, prod_hier_level, prod_level, parts in defs_rows:
+            # имена определения на общих позициях уровня
+            names_by_index = dict(parts)
+            indexes = join_indexes[(prod_hier_level, prod_level)]
+
+            join_key = PROD_HIER_SEPARATOR.join(names_by_index[index] for index in indexes)
+            rows.append((label, prod_hier_level, prod_level, parts, join_key))
+
+        return rows, join_indexes
+
+    def _build_basic_prod_join_key_expr(self, subquery_alias: str, join_indexes: dict) -> sa.ClauseElement: # JSON_DATASET
+        """
+        Build JOIN key on the datamart side: names on the common positions of the row's level.
+
+        Для каждой пары (prod_hier_level, prod_level) — своя ветка multiIf:
+            multiIf(base_defs.prod_hier_level = 1 AND base_defs.prod_level = 5,
+                    arrayStringConcat([base_defs.fulldesc_splitted[1], ..., base_defs.fulldesc_splitted[4]], '|-|'),
+                    '')
+        Веток столько, сколько уровней в выборе — размер не зависит от количества продуктов.
+        """
+
+        branches = []
+
+        for key, indexes in join_indexes.items():
+            prod_hier_level, prod_level = key
+
+            # имена строки на общих позициях её уровня
+            path_items = ", ".join(f"{subquery_alias}.fulldesc_splitted[{index}]" for index in indexes)
+
+            branches.append(
+                f"{subquery_alias}.prod_hier_level = {prod_hier_level} "
+                f"AND {subquery_alias}.prod_level = {prod_level}, "
+                f"arrayStringConcat([{path_items}], '{PROD_HIER_SEPARATOR}')"
+            )
+
+        # '' — для строк уровней без определений, они ни с чем не склеятся
+        return literal_column(f"multiIf({', '.join(branches)}, '')")
+    
     def _temp_table_value(self, value) -> str: # JSON_DATASET
         """Преобразует значение python в литерал ClickHouse для INSERT."""
         if value is None:
@@ -3479,6 +3529,8 @@ class SqlaTable(
                     AND prod_level = 5 AND hier_num = 1))
 
         """
+        start_time = time.perf_counter()
+        
         condition, temp_tables = self._build_basic_definition_condition(basic_definitions)
 
         if condition is None:
@@ -3511,14 +3563,14 @@ class SqlaTable(
         temp_tables_created = []
 
         try:
-            for table_name, prod_names in temp_tables.items():
+            for table_name, table_info in temp_tables.items():
                 # TEMPORARY TABLE автоматически удаляется при закрытии сессии
                 self._create_temp_table(
                     cursor,
                     table_name,
-                    ddl="prod_name String",
-                    col_names="prod_name",
-                    rows=[(name,) for name in prod_names],
+                    ddl=table_info["ddl"],
+                    col_names=table_info["col_names"],
+                    rows=table_info["rows"],
                 )
                 temp_tables_created.append(table_name)
             
@@ -3539,22 +3591,32 @@ class SqlaTable(
             except Exception:
                 pass
 
+        logger.info(
+            "TIMING _has_multi_product_basic_definition: %.0f ms, definitions: %s",
+            (time.perf_counter() - start_time) * 1000,
+            len(basic_definitions),
+        )
+        
         # если продуктов больше, чем определений, то определение содержит больше одного продукта
         return products_count > len(basic_definitions)
 
-    def _build_basic_definition_condition(self, basic_definitions: list) -> sa.ClauseElement | None: # JSON_DATASET
+    def _build_basic_definition_condition(self, basic_definitions: list) -> tuple: # JSON_DATASET
         """
         Build WHERE condition for all basic product definitions in product_order.
 
-        Одноуровневые определения собираются в один IN — так же, как в
-        _build_products_where_condition, но по splitByString(prod_name),
-        с prod_level и hier_num вместо prod_hier_level.
+        Та же логика, что и в _build_products_where_condition: пути одной формы
+        собираются в один IN по кортежу позиций, но по splitByString(prod_name)
+        и hier_num вместо fulldesc_splitted и prod_hier_level.
+
+        Возвращает (condition, temp_tables), где temp_tables —
+        {имя: {"ddl", "col_names", "rows"}} для таблиц, которые надо создать
+        перед выполнением запроса.
         """
 
         or_conditions = []
         temp_tables = {}
-        # {(index, prod_level, prod_hier_level): [prod_name, ...]}
-        grouped_names = {}
+        # {(prod_level, prod_hier_level, indexes): [(prod_name, ...), ...]}
+        grouped_paths = {}
         splitted_column = f"splitByString('{PROD_HIER_SEPARATOR}', {PROD_NAME_COLUMN.lower()})"
 
         for product_group in basic_definitions:
@@ -3564,124 +3626,52 @@ class SqlaTable(
 
             prod_hier_level = product_group[0].get(PROD_HIER_LEVEL_COLUMN)
 
-            # многоуровневые определения оставляем как есть
-            if len(product_group) > 1:
-                condition = self._build_basic_definition_group_condition(product_group, prod_hier_level)
-                if condition is not None:
-                    or_conditions.append(condition)
+            # переиспользуем разбор группы для временной таблицы базовых продуктов:
+            # parts = [(index, prod_name), ...], prod_level — уровень последнего элемента группы
+            row = self._basic_product_group_to_defs_row(product_group, prod_hier_level)
+            if row is None:
                 continue
+            _, _, prod_level, parts = row
 
-            group_dict = product_group[0]
-            prod_name = group_dict.get(PROD_NAME_COLUMN)
-            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
-            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
+            # позиции пути и имена на них
+            indexes = tuple(index for index, _ in parts)
+            prod_names = tuple(prod_name for _, prod_name in parts)
 
-            if prod_name is None or prod_level is None:
-                continue
+            # сохраняем пути продуктов одной формы: один уровень, одна иерархия, одни позиции
+            key = (prod_level, prod_hier_level, indexes)
+            if key not in grouped_paths:
+                grouped_paths[key] = []
+            grouped_paths[key].append(prod_names)
 
-            # для первого и последнего уровня продукта, используем index = 1
-            if prod_level == 1 or prod_level_name == "ITEM":
-                index = 1
-            else:
-                index = prod_level - 1
-
-            # сохраняем имена продуктов, которые находятся на одном уровне базового продукта
-            key = (index, prod_level, prod_hier_level)
-            if key not in grouped_names:
-                grouped_names[key] = []
-            grouped_names[key].append(prod_name)
-
-        # строим sql выражения для фильтрации базовых продуктов
-        for key, prod_names in grouped_names.items():
-            index, prod_level, prod_hier_level = key
-
-            column_expr = literal_column(f"{splitted_column}[{index}]")
-
-            # для небольших списков временная таблица не создаем
-            if len(prod_names) <= BASIC_PROD_NAMES_INLINE_LIMIT:
-                names_condition = column_expr.in_(prod_names)
-            else:
-                table_name = f"tmp_basic_prod_names_{uuid.uuid4().hex[:8]}"
-                temp_tables[table_name] = prod_names
-                names_table = sa.table(table_name, sa.column("prod_name"))
-                names_condition = column_expr.in_(sa.select(names_table.c.prod_name))
+        # строим sql выражения: prod_level и hier_num один раз на группу путей
+        for key, paths in grouped_paths.items():
+            prod_level, prod_hier_level, indexes = key
 
             conditions = []
-            conditions.append(names_condition)
-
-            # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
+            # ищем узлы ровно на выбранном уровне: если под одним путём их несколько,
             # значит базовый продукт разворачивается в несколько реальных продуктов
             conditions.append(column(PROD_LEVEL_COLUMN.lower()) == prod_level)
 
-            # оставляем только продукты выбранной иерархии
             if prod_hier_level:
                 conditions.append(column(HIER_NUM_COLUMN.lower()) == prod_hier_level)
+
+            conditions.append(
+                self._build_prod_paths_in_condition(
+                    indexes,
+                    paths,
+                    path_column=splitted_column,
+                    temp_tables=temp_tables,
+                )
+            )
 
             combined = sa.and_(*conditions)
 
             or_conditions.append(combined.self_group()) # оборачиваем в () для OR условия
 
         if not or_conditions:
-            return None
+            return None, {}
 
         return sa.or_(*or_conditions), temp_tables
-    
-    def _build_basic_definition_group_condition(
-        self,
-        product_group: list[dict],
-        prod_hier_level: int,
-    ) -> sa.ClauseElement | None: # JSON_DATASET
-        """
-        Build WHERE condition for subtree of one basic product definition in product_order.
-
-        prod_name хранит полный путь по иерархии через PROD_HIER_SEPARATOR,
-        поэтому характеристики сравниваем по позициям разбитого пути.
-        prod_level строго больше уровня определения — отбираем только потомков,
-        сам узел определения не считаем.
-        """
-
-        conditions = []
-        final_prod_level = None
-        splitted_column = f"splitByString('{PROD_HIER_SEPARATOR}', {PROD_NAME_COLUMN.lower()})"
-
-        # итерируемся по словарям (признакам) групп продуктов
-        for group_dict in product_group:
-            prod_name = group_dict.get(PROD_NAME_COLUMN)
-            prod_level = group_dict.get(PROD_LEVEL_COLUMN)
-            prod_level_name = group_dict.get(PROD_LEVEL_NAME_COLUMN)
-
-            if prod_name is None or prod_level is None:
-                continue
-
-            # для второй и последующих групп пропускаем элементы с prod_level == 1
-            if len(product_group) > 1 and prod_level == 1:
-                continue
-
-            # для первого и последнего уровня продукта, используем index = 1
-            if prod_level == 1 or prod_level_name == "ITEM":
-                index = 1
-            else:
-                index = prod_level - 1
-
-            conditions.append(
-                text(f"{splitted_column}[{index}]") == literal(prod_name)
-            )
-            final_prod_level = prod_level
-
-        if not conditions or final_prod_level is None:
-            return None
-
-        # ищем узлы ровно на выбранном уровне: если под одним именем их несколько,
-        # значит базовый продукт разворачивается в несколько реальных продуктов
-        conditions.append(column(PROD_LEVEL_COLUMN.lower()) == final_prod_level)
-
-        # оставляем только продукты выбранной иерархии
-        if prod_hier_level:
-            conditions.append(column(HIER_NUM_COLUMN.lower()) == prod_hier_level)
-
-        combined = sa.and_(*conditions)
-
-        return combined.self_group() # оборачиваем в () для OR условия
     
     def _build_custom_product_branch(
         self,
@@ -3817,6 +3807,7 @@ class SqlaTable(
         #   parts           — Array(Tuple(позиция, значение)), путь в иерархии
         #                     например: [(1, 'Total Beer'), (2, 'Beer')]
         #                     используется в arrayAll для проверки совпадения пути
+        #   join_key        — имена на позициях, общих для всех определений уровня, ключ JOIN
         hier_table_alias = hier_table_alias or subquery_alias.replace("base_", "")  # base_defs → defs, base_defs100 → defs100
         prod_hier = sa.table(
             basic_prod_hier_table,
@@ -3824,12 +3815,20 @@ class SqlaTable(
             sa.column("prod_hier_level"),
             sa.column("prod_level"),
             sa.column("parts"),
+            sa.column("join_key"),
         ).alias(hier_table_alias)
 
+        # позиции ключа JOIN по уровням — сохранены вместе с temp table в _apply_*
+        join_indexes = self._temp_tables_info[basic_prod_hier_table].get("join_indexes")
+
         # LEFT JOIN base_req_subquery с таблицей иерархий по уровням продукта
+        # последний элемент fulldesc_splitted — имя узла строки датамарта.
+        # без этого условия каждая строка склеивается со всеми определениями своего уровня,
+        # а arrayAll отбрасывает лишние пары уже после склейки
         join_condition = sa.and_(
             base_req_subquery.c.prod_hier_level == prod_hier.c.prod_hier_level,
             base_req_subquery.c.prod_level == prod_hier.c.prod_level,
+            self._build_basic_prod_join_key_expr(subquery_alias, join_indexes) == prod_hier.c.join_key,
         )
         join_clause = base_req_subquery.join(prod_hier, join_condition, isouter=True)
 
@@ -3838,6 +3837,10 @@ class SqlaTable(
         # arrayAll — каждая часть пути в fulldesc_splitted совпадает с parts
         hierarchy_filter = sa.and_(
             prod_hier.c.label.isnot(None),
+            # проверяем, что строка датамарта подходит под определение: для каждой пары
+            # из parts = [(4, 'SUPER PREMIUM'), (6, 'CAN (0.41L-0.6L)')] на позиции p.1
+            # в fulldesc_splitted стоит имя p.2. то же самое, что условие:
+            # fulldesc_splitted[4] = 'SUPER PREMIUM' AND fulldesc_splitted[6] = 'CAN (0.41L-0.6L)'
             text(
                 f"arrayAll(p -> {subquery_alias}.fulldesc_splitted[p.1] = p.2, {hier_table_alias}.parts)"
             ),
@@ -4859,12 +4862,16 @@ class SqlaTable(
         if not defs_rows:
             return select_columns
 
+        # добавляем ключ JOIN по общим позициям уровня
+        defs_rows, join_indexes = self._add_basic_prod_join_keys(defs_rows)
+
         # создаем временную таблицу для базовых продуктов
         table_name = f"tmp_basic_prod_defs_{uuid.uuid4().hex[:8]}"
         self._temp_tables_info[table_name] = {
-            "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String))",
-            "col_names": "label, prod_hier_level, prod_level, parts",
+            "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String)), join_key String",
+            "col_names": "label, prod_hier_level, prod_level, parts, join_key",
             "rows": defs_rows,
+            "join_indexes": join_indexes, # позиции ключа JOIN по уровням, их читает _build_basic_product_branch
         }
 
         # добавляем label для базовых продуктов
@@ -4917,13 +4924,16 @@ class SqlaTable(
                 continue
             defs_rows.append(row)
             labels.append(row[0])
-
+        
         if defs_rows:
+            defs_rows, join_indexes = self._add_basic_prod_join_keys(defs_rows)
+
             table_name = f"tmp_basic_prod_defs_{uuid.uuid4().hex[:8]}"
             self._temp_tables_info[table_name] = {
-                "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String))",
-                "col_names": "label, prod_hier_level, prod_level, parts",
+                "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String)), join_key String",
+                "col_names": "label, prod_hier_level, prod_level, parts, join_key",
                 "rows": defs_rows,
+                "join_indexes": join_indexes,
             }
             # передаем в pre_agg_config
             pre_agg_config.then_concat_parts_product = labels
@@ -4940,11 +4950,14 @@ class SqlaTable(
             labels_100.append(row[0])
 
         if defs_rows_100:
+            defs_rows_100, join_indexes_100 = self._add_basic_prod_join_keys(defs_rows_100)
+
             table_name_100 = f"tmp_basic_prod_defs_100_{uuid.uuid4().hex[:8]}"
             self._temp_tables_info[table_name_100] = {
-                "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String))",
-                "col_names": "label, prod_hier_level, prod_level, parts",
+                "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String)), join_key String",
+                "col_names": "label, prod_hier_level, prod_level, parts, join_key",
                 "rows": defs_rows_100,
+                "join_indexes": join_indexes_100,
             }
             # передаем в pre_agg_config        
             pre_agg_config.then_concat_parts_product_100 = labels_100
@@ -4988,11 +5001,15 @@ class SqlaTable(
         if not defs_rows:
             return select_columns
 
+        # добавляем ключ JOIN по общим позициям уровня
+        defs_rows, join_indexes = self._add_basic_prod_join_keys(defs_rows)
+
         table_name = f"tmp_basic_prod_defs_100_{uuid.uuid4().hex[:8]}"
         self._temp_tables_info[table_name] = {
-            "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String))",
-            "col_names": "label, prod_hier_level, prod_level, parts",
+            "ddl": "label String, prod_hier_level UInt16, prod_level UInt16, parts Array(Tuple(UInt16, String)), join_key String",
+            "col_names": "label, prod_hier_level, prod_level, parts, join_key",
             "rows": defs_rows,
+            "join_indexes": join_indexes,
         }
 
         pre_agg_config.then_concat_parts_product_100 = labels

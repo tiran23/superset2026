@@ -26,7 +26,7 @@ def df_replace_string(
     string_to_replace: str = EXCEL_EXPORT_DEFAULT_REPLACE,
     string_to_replace_with: str = EXCEL_EXPORT_DEFAULT_REPLACE_WITH
 ) -> DataFrame:
-
+    
     for column in df.select_dtypes(include=["object"]).columns:
         if column in columns_to_replace_in:
             df[column] = df[column].str.replace(string_to_replace, string_to_replace_with)
@@ -53,7 +53,7 @@ def df_format_column(
                     format_column,
                     args=(string_to_replace, string_to_replace_with, string_format_type, string_format_level)
                 )
-
+    
     return df
 
 
@@ -62,7 +62,7 @@ def df_remove_all_after_string(
     columns_to_replace_in: list[str],
     remove_after: str = EXCEL_EXPORT_DEFAULT_REMOVE
 ) -> DataFrame:
-
+    
     remove_after = remove_after.replace('|', '\|')
     regex_pattern = r'(.*)({}.*)'.format(remove_after)
     replacement = lambda x: x.group(1)
@@ -127,3 +127,4 @@ def pre_process_data_df(df: DataFrame, viz_type: str, viz_params: VizParams) -> 
         )
 
     return df
+

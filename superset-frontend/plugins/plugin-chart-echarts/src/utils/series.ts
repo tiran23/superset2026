@@ -29,13 +29,18 @@ import {
   formatFulldesc,
   GenericDataType,
   LegendState,
+  limitIndicesKeepingTotals,
+  limitKeepingTotals,
   normalizeTimestamp,
   NumberFormats,
   NumberFormatter,
+  pinTotalsFirst,
+  reverseKeepingTotals,
   sortBySelector,
   SupersetTheme,
   t,
   TimeFormatter,
+  TotalsRank,
   ValueFormatter,
 } from '@superset-ui/core';
 import { format, LegendComponentOption, SeriesOption } from 'echarts';
@@ -234,6 +239,7 @@ export function sortAndFilterSeries(
   sortSeriesAscending?: boolean,
   selectedSelectors?: any,
   yAxis?: string,
+  totalsRank?: TotalsRank | null,
 ): string[] {
   const seriesNames = Object.keys(rows[0])
     .filter(key => key !== xAxis)
@@ -257,11 +263,14 @@ export function sortAndFilterSeries(
       formdeName: formatFulldesc(name, { type: 'full' }),
     }));
 
-    const sorted = findInCols(mappedNames, selectedSelectors).map(
+    const sorted = findInCols(mappedNames, selectedSelectors, 'full').map(
       el => el.name,
     );
 
-    return sortSeriesAscending ? sorted : sorted.reverse();
+    // 100%-серии первыми; «Sort Series Ascending» разворачивает только остальные
+    return sortSeriesAscending
+      ? pinTotalsFirst(sorted, totalsRank)
+      : reverseKeepingTotals(sorted, totalsRank);
   }
   switch (sortSeriesType) {
     case SortSeriesType.Sum:
@@ -283,11 +292,14 @@ export function sortAndFilterSeries(
 
   const sortedValues = seriesNames.map(aggregator);
 
-  return orderBy(
-    sortedValues,
-    ['value'],
-    [sortSeriesAscending ? 'asc' : 'desc'],
-  ).map(({ name }) => name);
+  return pinTotalsFirst(
+    orderBy(
+      sortedValues,
+      ['value'],
+      [sortSeriesAscending ? 'asc' : 'desc'],
+    ).map(({ name }) => name),
+    totalsRank,
+  );
 }
 
 export function sortRows(
@@ -405,6 +417,10 @@ export function sortDataByCustomRule(
     xAxis?: string;
     selectedSelectors?: any;
     useSortByFact?: boolean;
+    totalsRank?: TotalsRank | null;
+    // колонка, по которой опознаются 100% на оси, если ось подменена
+    // (x_axis_substitute); по умолчанию — сама ось
+    totalsKey?: string;
   },
 ): Array<{ row: DataRecord; totalStackedValue: number }> {
   const {
@@ -415,6 +431,8 @@ export function sortDataByCustomRule(
     xAxis = DTTM_ALIAS,
     selectedSelectors,
     useSortByFact,
+    totalsRank,
+    totalsKey = xAxis,
   } = opts;
 
   // Если флаг выключен, возвращаем данные без изменений
@@ -422,9 +440,34 @@ export function sortDataByCustomRule(
     return sortedRows;
   }
 
+  // 100% на оси не участвуют в сортировке и стоят первыми, а «X/Y-Axis Sort
+  // Ascending» зеркалит итоговый порядок целиком — вместе с ними
+  const rowTotalsRank = totalsRank
+    ? ({ row }: { row: DataRecord }) =>
+        totalsRank(
+          totalsKey === xAxis ? row[xAxis] : [row[xAxis], row[totalsKey]],
+        )
+    : null;
+  const placeTotals = (
+    rows: Array<{ row: DataRecord; totalStackedValue: number }>,
+  ) => {
+    if (!rowTotalsRank) {
+      return rows;
+    }
+    const totals = pinTotalsFirst(
+      rows.filter(item => rowTotalsRank(item) !== -1),
+      rowTotalsRank,
+    );
+    const rest = rows.filter(item => rowTotalsRank(item) === -1);
+    return customSortAscending
+      ? [...totals, ...rest]
+      : [...rest, ...totals.reverse()];
+  };
+
   // Сортировка по селекторам
   if (customSortBy === 'selectors' && selectedSelectors) {
-    return customSortAscending ? sortedRows : sortedRows.reverse();
+    const pinned = pinTotalsFirst(sortedRows, rowTotalsRank);
+    return customSortAscending ? pinned : [...pinned].reverse();
     // Определяем, какой массив селекторов использовать
     // Проверяем, какой из массивов повторяет все значения по оси X
     const xAxisValues = sortedRows.map(({ row }) => String(row[xAxis] || ''));
@@ -513,35 +556,39 @@ export function sortDataByCustomRule(
 
   // Сортировка по метрике
   if (customSortBy === 'metric' && customSortMetric) {
-    return orderBy(
-      sortedRows,
-      [
-        ({ row }) => {
-          const value = row[customSortMetric];
-          return typeof value === 'number' ? value : 0;
-        },
-      ],
-      [customSortAscending ? 'asc' : 'desc'],
+    return placeTotals(
+      orderBy(
+        sortedRows,
+        [
+          ({ row }) => {
+            const value = row[customSortMetric];
+            return typeof value === 'number' ? value : 0;
+          },
+        ],
+        [customSortAscending ? 'asc' : 'desc'],
+      ),
     );
   }
 
   // Сортировка по оси X
   if (customSortBy === 'xAxis') {
-    return orderBy(
-      sortedRows,
-      [
-        ({ row }) => {
-          const value = row[xAxis];
-          if (typeof value === 'string') {
-            return value.toLowerCase();
-          }
-          if (typeof value === 'number') {
-            return value;
-          }
-          return String(value || '');
-        },
-      ],
-      [customSortAscending ? 'asc' : 'desc'],
+    return placeTotals(
+      orderBy(
+        sortedRows,
+        [
+          ({ row }) => {
+            const value = row[xAxis];
+            if (typeof value === 'string') {
+              return value.toLowerCase();
+            }
+            if (typeof value === 'number') {
+              return value;
+            }
+            return String(value || '');
+          },
+        ],
+        [customSortAscending ? 'asc' : 'desc'],
+      ),
     );
   }
 
@@ -571,16 +618,26 @@ export function getFactLimitedIndices(
   axisValues: unknown[],
   factRowLimit?: number | null,
   hasExplicitAxisData = false,
+  totalsRankAt?: ((index: number) => number) | null,
 ): number[] | null {
   if (!factRowLimit || factRowLimit <= 0) {
     return null;
   }
 
+  // 100% на оси всегда проходят лимит и занимают первые из N мест
+  const keptPositions = limitIndicesKeepingTotals(
+    axisValues.length,
+    factRowLimit,
+    totalsRankAt,
+  );
+
   if (!hasExplicitAxisData) {
-    return axisValues.slice(0, factRowLimit).map((_value, index) => index);
+    return keptPositions;
   }
 
-  const allowed = new Set<unknown>(axisValues.slice(0, factRowLimit));
+  const allowed = new Set<unknown>(
+    keptPositions.map(index => axisValues[index]),
+  );
   const indices: number[] = [];
   axisValues.forEach((value, index) => {
     if (allowed.has(value)) {
@@ -640,9 +697,12 @@ export function extractSeries(
     enableCustomSort?: boolean;
     useSortByFact?: boolean;
     factLimitedIndices?: number[] | null;
+    totalsRank?: TotalsRank | null;
+    totalsKey?: string;
+    axisRowLimit?: number | null;
   } = {},
   selectedSelectors: any,
-): [SeriesOption[], number[], number | undefined] {
+): [SeriesOption[], number[], number | undefined, number[]] {
   const {
     fillNeighborValue,
     xAxis = DTTM_ALIAS,
@@ -654,15 +714,16 @@ export function extractSeries(
     isHorizontal = false,
     sortSeriesType,
     sortSeriesAscending,
-    xAxisSortSeries,
     xAxisSort,
     xAxisSortAsc,
-    xAxisSortSeriesAscending,
     enableCustomSort,
     useSortByFact,
     factLimitedIndices,
+    totalsRank,
+    totalsKey,
+    axisRowLimit,
   } = opts;
-  if (data.length === 0) return [[], [], undefined];
+  if (data.length === 0) return [[], [], undefined, []];
   const rows: DataRecord[] = data.map(datum => ({
     ...datum,
     [xAxis]: datum[xAxis],
@@ -675,6 +736,7 @@ export function extractSeries(
     sortSeriesAscending,
     selectedSelectors,
     yAxis,
+    totalsRank,
   );
   let sortedRows: Array<{ row: DataRecord; totalStackedValue: number }> =
     rows.map((row, idx) => ({
@@ -719,6 +781,8 @@ export function extractSeries(
     xAxis,
     selectedSelectors,
     useSortByFact,
+    totalsRank,
+    totalsKey,
   });
 
   // при сортировке по факту режем ось по факт-лимиту и зеркалим порядок
@@ -727,13 +791,34 @@ export function extractSeries(
     xAxisSortAsc,
   });
 
+  // Лимит по оси без сортировки по факту: режем строки уже в итоговом порядке
+  // (после сортировки и зеркала), оставляя 100% как одно из N. Делаем это здесь,
+  // а не в applyFactLimitsToOptions: подписи стека читают итоги и пороги по
+  // dataIndex, и при вырезе не первых N позиций они уехали бы на соседей.
+  const axisRowLimited = Boolean(axisRowLimit) && !factLimitedIndices;
+  if (axisRowLimited) {
+    sortedRows = limitKeepingTotals(
+      sortedRows,
+      axisRowLimit as number,
+      totalsRank
+        ? ({ row }) =>
+            totalsRank(
+              totalsKey && totalsKey !== xAxis
+                ? [row[xAxis], row[totalsKey]]
+                : row[xAxis],
+            )
+        : null,
+    );
+  }
+
   // «Сосед» для fillNeighborValue — это соседняя точка в итоговом порядке оси.
   // Факт-лимит порядок и длину меняет гарантированно, поэтому
   // для него берём итоговые строки; в остальных случаях — прежняя ссылка,
   // чтобы не задеть поведение других графиков.
-  const neighborRows = factLimitedIndices
-    ? sortedRows.map(({ row }) => row)
-    : rows;
+  const neighborRows =
+    factLimitedIndices || axisRowLimited
+      ? sortedRows.map(({ row }) => row)
+      : rows;
 
   let minPositiveValue: number | undefined;
   const finalSeries = sortedSeries.map(name => ({
@@ -770,10 +855,15 @@ export function extractSeries(
       .filter(obs => !removeNulls || (obs[0] !== null && obs[1] !== null))
       .map(obs => (isHorizontal ? [obs[1], obs[0]] : obs)),
   }));
+  // Итоговый порядок строк в индексах исходных данных: по нему выравниваются
+  // позиционные массивы, которые не проходят через extractSeries
+  // (thresholdValues в Timeseries)
+  const rowIndex = new Map(rows.map((row, index) => [row, index]));
   return [
     finalSeries,
     sortedRows.map(({ totalStackedValue }) => totalStackedValue),
     minPositiveValue,
+    sortedRows.map(({ row }) => rowIndex.get(row) ?? -1),
   ];
 }
 

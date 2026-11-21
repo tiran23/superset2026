@@ -18,7 +18,9 @@
  */
 import {
   ChartProps,
+  createTotalsMatcher,
   DataRecord,
+  ensureIsArray,
   extractTimegrain,
   findInCols,
   formatFulldesc,
@@ -28,6 +30,7 @@ import {
   getTimeFormatterForGranularity,
   getXAxisCategoryFormatter,
   QueryFormData,
+  reverseRowsKeepingTotals,
   smartDateFormatter,
   TimeFormats,
   getFactLimit,
@@ -96,7 +99,12 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       selectedMarkets: ['Ubisoft'],
     },
   } = chartProps;
-  const { data, colnames, coltypes } = queriesData[0];
+  const { colnames, coltypes } = queriesData[0];
+  // Never mutate queriesData in place — ChartRenderer reuses the same cloned
+  // payload across re-renders (context menu, etc.), and data.push() would
+  // accumulate phantom pivot columns on every transformProps call.
+  const sourceData = queriesData[0].data || [];
+  let data = sourceData;
   const { data: noPeriodData = [] } = queriesData[1] || {};
 
   const addNullData = formData.addNullData || false;
@@ -109,6 +117,11 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     fd.additionalProductLevels ?? fd.additional_product_levels,
   )
     ? fd.additionalProductLevels ?? fd.additional_product_levels
+    : [];
+  const additionalSoftChars: string[] = Array.isArray(
+    fd.additionalSoftChars ?? fd.additional_soft_chars,
+  )
+    ? fd.additionalSoftChars ?? fd.additional_soft_chars
     : [];
 
   const sortKeys = {
@@ -199,24 +212,51 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   // }
 
   if (addNullData) {
+    // BYOD can place product/market on either axis — resolve by sqlExpression,
+    // not by assuming rows[0]=product and columns[0]=market.
+    const allGroupby = [
+      ...ensureIsArray(formData.groupbyRows),
+      ...ensureIsArray(formData.groupbyColumns),
+    ];
+    const labelFor = (
+      predicate: (sql: string) => boolean,
+      fallback: string,
+    ) => {
+      const match = allGroupby.find(
+        (col: any) =>
+          typeof col?.sqlExpression === 'string' &&
+          predicate(col.sqlExpression),
+      );
+      return match?.label || match || fallback;
+    };
     const coordinateKeys = {
-      product:
-        formData.groupbyRows[0]?.label || formData.groupbyRows[0] || 'prod_tag',
-      market:
-        formData.groupbyColumns[0]?.label ||
-        formData.groupbyColumns[0] ||
-        'mkt_tag',
+      product: labelFor(
+        sql => sql.includes(PROD_NAME) || sql.includes('prod_tag'),
+        formData.groupbyRows?.[0]?.label ||
+          formData.groupbyRows?.[0] ||
+          'prod_tag',
+      ),
+      market: labelFor(
+        sql => sql.includes(MKT_NAME) || sql.includes('mkt_tag'),
+        formData.groupbyColumns?.[0]?.label ||
+          formData.groupbyColumns?.[0] ||
+          'mkt_tag',
+      ),
       periodTypes: {
         current: '_CUR',
         previous: '_COMP',
       },
     };
 
-    if (data.length) {
+    if (sourceData.length) {
+      // Copy so pushes never mutate ChartRenderer's mutableQueriesResponse.
+      data = [...sourceData];
       const currentItemsMap = new Map<string, true>();
       const keys = Object.keys(data[0]);
       const attributeKeys = showProductAttributeColumns
-        ? additionalProductLevels.filter(level => keys.includes(level))
+        ? [...additionalProductLevels, ...additionalSoftChars].filter(level =>
+            keys.includes(level),
+          )
         : [];
       const zeroItemBase = Object.fromEntries(
         keys
@@ -278,7 +318,9 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         });
       });
 
-      addititons.forEach(addition => data.push(addition));
+      if (addititons.length) {
+        data = data.concat(addititons);
+      }
     }
   }
   const {
@@ -371,24 +413,55 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
     );
   const metricColorFormatters = getColorFormatters(conditionalFormatting, data);
 
+  // 100% рынок/продукт в строках сводной: Sort Descending разворачивает только
+  // обычные строки, факт-лимит всегда их оставляет. Сортировка по колонке
+  // (автосортировка, настройка колонок, клик) сортирует их наравне со всеми
+  const totalsRank =
+    createTotalsMatcher({ formData: rawFormData })?.rank ?? null;
+  const groupbyRowLabels = (groupbyRows || []).map((row: any) =>
+    typeof row === 'string' ? row : row?.label,
+  );
+  const rowTotalsKeys = totalsRank
+    ? [sortKeys.market, sortKeys.product].filter(key =>
+        groupbyRowLabels.includes(key),
+      )
+    : [];
+  const rowTotalsRank =
+    totalsRank && rowTotalsKeys.length
+      ? (record: DataRecord) =>
+          totalsRank(rowTotalsKeys.map(key => record[key]))
+      : null;
+
   let newData = findInCols(data, selectedSelectors);
   if (orderDesc) {
-    newData = [...data].reverse();
+    newData = reverseRowsKeepingTotals(
+      data,
+      rowTotalsKeys,
+      rowTotalsRank ? totalsRank : null,
+    );
   }
 
   const extendedGroupbyRows =
-    showProductAttributeColumns && additionalProductLevels.length > 0
-      ? [...(groupbyRows || []), ...additionalProductLevels]
+    showProductAttributeColumns &&
+    additionalProductLevels.length + additionalSoftChars.length > 0
+      ? [
+          ...(groupbyRows || []),
+          ...additionalProductLevels,
+          ...additionalSoftChars,
+        ]
       : groupbyRows;
 
-  if (showProductAttributeColumns && additionalProductLevels.length > 0) {
+  if (
+    showProductAttributeColumns &&
+    additionalProductLevels.length + additionalSoftChars.length > 0
+  ) {
     const normalizeLevelValue = (v: any) =>
       v == null ? '' : formatFulldesc(String(v), { type: 'short' });
 
     [data, newData].forEach(arr => {
       if (!Array.isArray(arr)) return;
       arr.forEach((row: any) => {
-        additionalProductLevels.forEach(level => {
+        [...additionalProductLevels, ...additionalSoftChars].forEach(level => {
           if (level in row) {
             row[level] = normalizeLevelValue(row[level]);
           } else {
@@ -478,5 +551,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
       ),
     ),
     factRowLimit: getFactLimit(formData),
+    totalsRank: rowTotalsRank ? totalsRank : null,
+    rowTotalsRank,
   };
 }

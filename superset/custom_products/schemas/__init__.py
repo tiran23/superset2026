@@ -6,6 +6,7 @@ from superset.custom_products.schemas.requests import (
     CustomProductsShareAllSchema,
     CustomProductsShareIntSchema,
     CustomProductsCopyTypeSchema,
+    CustomProductsListBodySchema,
 )
 from superset.custom_products.schemas.response import (
     CustomProductsResponseSchema,
@@ -14,6 +15,8 @@ from superset.custom_products.schemas.response import (
     CustomProductsDeleteResponseSchema,
     CustomProductsErrorSchema,
     CustomProductsShareResponseSchema,
+    CustomProductsListItemSchema,
+    CustomProductsListPageSchema,
 )
 
 __all__ = [
@@ -30,4 +33,7 @@ __all__ = [
     "CustomProductsShareResponseSchema",
     "CustomProductsShareIntSchema",
     "CustomProductsCopyTypeSchema",
+    "CustomProductsListBodySchema",
+    "CustomProductsListItemSchema",
+    "CustomProductsListPageSchema",
 ]

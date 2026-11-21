@@ -144,21 +144,17 @@ except ImportError:
 
 SECRET_KEY = "1Jg37Cwy0y8t9W5D8H+t9vQ9iFUhSNDrwlmwHyNHHyVoeOJLxMtG/iwK"
 
+from keycloak_security_manager import OIDCSecurityManager
+from flask_appbuilder.security.manager import AUTH_OID
+
 # Блок авторизации keycloak
-# при дев режиме условие
-DEV_KEYCLOAK_AUTH = os.getenv("KEYCLOAK_AUTH", "production") == "dev"
-
-if not DEV_KEYCLOAK_AUTH:
-    from flask_appbuilder.security.manager import AUTH_OID
-    from keycloak_security_manager import OIDCSecurityManager
-
-    AUTH_TYPE = AUTH_OID
-    SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
-    OIDC_CLIENT_SECRETS = "/app/docker/pythonpath_dev/client_secret.json"
-    OIDC_ID_TOKEN_COOKIE_SECURE = False
-    OIDC_OPENID_REALM: "code9_demo_1"
-    OIDC_INTROSPECTION_AUTH_METHOD: "client_secret_post"
-    CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
+AUTH_TYPE = AUTH_OID
+SECRET_KEY: "134jf0329fj3092u098f09ds8fj!@##!"
+OIDC_CLIENT_SECRETS =  '/app/docker/pythonpath_dev/client_secret.json'
+OIDC_ID_TOKEN_COOKIE_SECURE = False
+OIDC_OPENID_REALM: 'code9_demo_1'
+OIDC_INTROSPECTION_AUTH_METHOD: 'client_secret_post'
+CUSTOM_SECURITY_MANAGER = OIDCSecurityManager
 # Блок авторизации keycloak
 
 

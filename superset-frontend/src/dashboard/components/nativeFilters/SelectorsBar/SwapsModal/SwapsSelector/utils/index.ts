@@ -1,4 +1,11 @@
 import { ExternalCode } from 'src/dashboard/reducers/customizeSlice';
+import { resolveSortByFactOnFormData } from 'src/dashboard/features/facts/resolveSortByFact';
+import {
+  FactColumn,
+  FactGroup,
+  FactsState,
+  SwapData,
+} from 'src/dashboard/features/facts/types';
 
 /**
  * Ключи `formData`, в которых находится объект/массив значений с `label`
@@ -98,7 +105,7 @@ export const factsApplier = (formData: any, facts: FactsState) => {
 
   const foundChartSwap = chartSwaps.find(s => +s.sliceId === formData.slice_id);
   if (!foundChartSwap) {
-    return nextFormData;
+    return resolveSortByFactOnFormData(nextFormData, chartSwaps);
   }
 
   const touchedFormDataKeys = Array.from(
@@ -121,7 +128,7 @@ export const factsApplier = (formData: any, facts: FactsState) => {
     );
   });
 
-  return nextFormData;
+  return resolveSortByFactOnFormData(nextFormData, chartSwaps);
 };
 
 const prepareColumnObject = (

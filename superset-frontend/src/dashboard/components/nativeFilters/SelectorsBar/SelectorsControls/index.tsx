@@ -18,7 +18,7 @@ import { SelectWithCustomDropdown } from '../../components/SelectWithCustomDropd
 import { theme } from '../../../../../preamble';
 import { Tooltip } from '../../../../../components/Tooltip';
 import SpinLoader from '../../components/SpinLoader';
-import { useFindScrollbarWidth } from '../hooks/useFindScrollBarWidth';
+import { useScrollbarWidth } from '../hooks/useScrollBarWidth';
 
 const Wrapper = styled.div`
   display: flex;
@@ -137,7 +137,7 @@ const SelectorQuantityTip = ({ quantity }) => {
 };
 
 const SelectorsControls = ({ selectors, updateSelected }) => {
-  const scrollRef = useFindScrollbarWidth();
+  const scrollRef = useScrollbarWidth();
   const [layoutOpen, setLayoutOpen] = useState(false);
   const lastNOptions = useSelector(
     state => state.customizeOptions.lastNOptions,

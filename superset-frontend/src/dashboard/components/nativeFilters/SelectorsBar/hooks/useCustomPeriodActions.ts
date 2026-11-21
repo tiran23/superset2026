@@ -37,7 +37,8 @@ const firstAvailable = (options: PeriodOption[]) =>
 // an array, so narrow it before reading `value`.
 const optionValue = (selected: SelectorOption | SelectorOption[]) =>
   (Array.isArray(selected) ? selected[0] : selected)?.value as
-    string | undefined;
+    | string
+    | undefined;
 
 /**
  * Apply/delete actions for the custom periods listed in the "my periods" mode

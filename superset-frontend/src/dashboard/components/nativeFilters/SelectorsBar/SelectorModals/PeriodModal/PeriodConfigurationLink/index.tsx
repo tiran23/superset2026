@@ -30,6 +30,7 @@ import {
   periodGranularity,
   selectorModalType,
 } from 'src/dashboard/components/nativeFilters/constants';
+import { PeriodOption } from 'src/dashboard/features/selectors/types';
 import { useModalState } from '../../../hooks/useModalState';
 import { useCustomPeriodActions } from '../../../hooks/useCustomPeriodActions';
 import PeriodConfigModal from '../PeriodConfigModal/PeriodConfigModal';
@@ -171,6 +172,14 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
     ],
   );
 
+  const handleApply = useCallback(
+    (option: PeriodOption) => {
+      applyPeriod(option);
+      close();
+    },
+    [applyPeriod, close],
+  );
+
   return (
     <>
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
@@ -190,7 +199,7 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
         isOpen={isOpen}
         onSave={submit}
         onCancel={close}
-        onApply={applyPeriod}
+        onApply={handleApply}
         onDelete={deletePeriod}
       />
     </>

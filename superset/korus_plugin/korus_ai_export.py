@@ -99,7 +99,9 @@ def _selector_items(
     out: dict[str, list[tuple[str | None, str]]] = {}
     for selector_name, selector in (selected_selectors or {}).items():
         items = (selector or {}).get("items") or []
-        out[selector_name] = [(item.get("key"), item["label"]) for item in items]
+        out[selector_name] = [
+            (item.get("key"), clean_string(item["label"])) for item in items
+        ]
     return out
 
 

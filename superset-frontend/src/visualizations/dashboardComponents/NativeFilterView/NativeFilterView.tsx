@@ -23,6 +23,7 @@ import { useSelector } from 'react-redux';
 import moment from 'moment';
 import { RootState } from 'src/dashboard/types';
 import { NATIVE_FILTER_VIEW_FONT_MAX } from 'src/dashboard/util/constants';
+import { buildFactFilterText } from 'src/dashboard/util/factFilterText';
 import Filter, { FilterProps } from './Filter';
 import useFootnoteFontFit from './useFootnoteFontFit';
 
@@ -415,11 +416,20 @@ const selectorConfigs: Array<{
 
 const SelectedSelectors: React.FC<{
   selectors: RootState['selectors']['selectors'];
-  starNote?: React.ReactNode;
-}> = ({ selectors, starNote }) => {
+  notes?: React.ReactNode;
+}> = ({ selectors, notes }) => {
   const selectedLabels: React.ReactNode[] = selectorConfigs
     .map(cfg => {
       const selector = selectors?.[cfg.key];
+      // Рынок/Продукт с несколькими выбранными значениями в виджет не выводим
+      const selectedOptions = selector?.initialSelectedOptions;
+      if (
+        (cfg.key === 'market' || cfg.key === 'product') &&
+        Array.isArray(selectedOptions) &&
+        selectedOptions.length > 1
+      ) {
+        return null;
+      }
       const value = getSelectedOptionLabels(selector, cfg.key, selectors);
       return selector?.showInDashboardLegend && value ? (
         <>
@@ -430,7 +440,7 @@ const SelectedSelectors: React.FC<{
     })
     .filter(Boolean);
 
-  if (!selectedLabels.length) return starNote ? <div>{starNote}</div> : null;
+  if (!selectedLabels.length) return notes ? <div>{notes}</div> : null;
 
   return (
     <div>
@@ -438,7 +448,7 @@ const SelectedSelectors: React.FC<{
         {selectedLabels.map((item, idx) => (
           <span key={idx}>{item}</span>
         ))}
-        {starNote}
+        {notes}
       </SelectorList>
     </div>
   );
@@ -507,8 +517,16 @@ const NativeFilterView = ({
     (state: RootState) => state.selectors.selectors,
   );
   const charts = useSelector((state: RootState) => state.charts);
+  const { factFilters, periodNameMapping } = useSelector(
+    (state: RootState) => state.customizeOptions,
+  );
   const { nativeFilters, dataMask } = dashboardData;
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const factFilterText = useMemo(
+    () => buildFactFilterText({ factFilters, periodNameMapping, selectors }),
+    [factFilters, periodNameMapping, selectors],
+  );
 
   const contentKey = useMemo(
     () =>
@@ -517,8 +535,9 @@ const NativeFilterView = ({
         filters: nativeFilters?.filters,
         selectors,
         heightPx,
+        factFilterText,
       }),
-    [dataMask, nativeFilters?.filters, selectors, heightPx],
+    [dataMask, nativeFilters?.filters, selectors, heightPx, factFilterText],
   );
 
   const fit = useFootnoteFontFit(
@@ -549,12 +568,22 @@ const NativeFilterView = ({
       <NativeFiltersList nativeFilters={nativeFilters} dataMask={dataMask} />
       <SelectedSelectors
         selectors={selectors}
-        starNote={
-          hasStarredFacts ? (
-            <FactStarNote>
-              <FactStar>*</FactStar>
-              {t('This fact is calculated as an estimate')}
-            </FactStarNote>
+        notes={
+          hasStarredFacts || factFilterText ? (
+            <>
+              {hasStarredFacts && (
+                <FactStarNote>
+                  <FactStar>*</FactStar>
+                  {t('This fact is calculated as an estimate')}
+                </FactStarNote>
+              )}
+              {factFilterText && (
+                <span>
+                  <SelectorName>Фильтр продуктов:</SelectorName>
+                  <SelectorLabel>{factFilterText}</SelectorLabel>
+                </span>
+              )}
+            </>
           ) : undefined
         }
       />

@@ -42,6 +42,11 @@ import {
   factsApplier,
   externalCodesApplier,
 } from '../components/nativeFilters/SelectorsBar/SwapsModal/SwapsSelector';
+import {
+  applyByodLayoutToFormData,
+  isByodLayoutActive,
+} from '../features/byod';
+import { resolveAddOthersInResult } from '../reducers/customizeSlice';
 
 const EMPTY_OBJECT = {};
 
@@ -58,6 +63,7 @@ function mapStateToProps(
     facts,
     selectors,
     orders,
+    user,
   },
   ownProps,
 ) {
@@ -111,6 +117,7 @@ function mapStateToProps(
     extraControls,
     labelColors,
     sharedLabelColors,
+    colorBinding: customizeOptions?.colorBinding,
   });
 
   formData.dashboardId = dashboardInfo.id;
@@ -159,18 +166,32 @@ function mapStateToProps(
   formData.additional_product_levels = formData.show_product_attribute_columns
     ? (customizeOptions?.additionalProductLevels ?? [])
     : [];
-  formData.additional_product_attributes =
-    formData.show_product_attribute_columns
-      ? (customizeOptions?.productAttributes ?? [])
-      : [];
+  formData.additional_product_attributes = formData.show_product_attribute_columns
+    ? (customizeOptions?.productAttributes ?? [])
+    : [];
+  formData.additional_soft_chars = formData.show_product_attribute_columns
+    ? (customizeOptions?.additionalSoftChars ?? [])
+    : [];
 
   let newFormData = formData;
   if (selectors.selectors?.facts?.isActive) {
     newFormData = factsApplier(formData, facts);
   }
+  if (isByodLayoutActive(customizeOptions?.byodLayout, user?.roles)) {
+    newFormData = applyByodLayoutToFormData(
+      newFormData,
+      customizeOptions.byodLayout,
+      id,
+    );
+  }
   newFormData = externalCodesApplier(
     newFormData,
     customizeOptions.externalCodes || [],
+  );
+  // Исходный флаг чарта не трогаем: выключение Others — настройка дашборда.
+  newFormData.addOthersInResult = resolveAddOthersInResult(
+    chart.form_data?.addOthersInResult,
+    customizeOptions?.othersEnabled,
   );
 
   return {

@@ -1,12 +1,25 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { Comparator } from '@superset-ui/chart-controls';
 import { SupersetClient } from '@superset-ui/core';
+import {
+  ByodLayoutState,
+  createEmptyByodLayout,
+} from '../features/byod';
+import {
+  AxisAlignGroup,
+  AxisAlignGroupRuntime,
+  AxisMetrics,
+} from 'src/dashboard/features/axisAlign/types';
+import { computeSharedAxisSettings } from 'src/dashboard/features/axisAlign/utils';
 
 export type LevelType = 'full' | 'short' | 'custom';
 export type ConditionType = 'and' | 'or' | 'all';
 export type MarketSelectionType = 'all' | '100' | 'custom';
 export type PeriodSelectionType =
-  'all' | 'period' | 'comparison' | 'comparison_prev';
+  | 'all'
+  | 'period'
+  | 'comparison'
+  | 'comparison_prev';
 
 export interface FactFilters {
   useFilters: boolean;
@@ -452,6 +465,7 @@ const mockPeriodNameMapping: PeriodNameMappingOption[] = [
   },
 ];
 
+
 // добавляем ext_code type
 export type ExternalCode = {
   ext_code: string;
@@ -547,6 +561,20 @@ export type ProductAttributeRow = Record<string, string | null> & {
   hier_num: number;
 };
 
+export const COLOR_BINDING_SELECTOR_TYPE = 'color_binding';
+
+export type ColorBindingSource = 'market' | 'product';
+
+export type ColorBindingConfig = {
+  enabled: boolean;
+  source: ColorBindingSource;
+};
+
+export const DEFAULT_COLOR_BINDING: ColorBindingConfig = {
+  enabled: false,
+  source: 'product',
+};
+
 export type CustomizeStateType = {
   lastNOptions: LastNOptionsType;
   tempLastNOptions: LastNOptionsType;
@@ -561,6 +589,23 @@ export type CustomizeStateType = {
   additionalProductLevels: string[];
   tempAdditionalProductLevels: string[];
   productAttributes: ProductAttributeRow[];
+  byodLayout: ByodLayoutState;
+  tempByodLayout: ByodLayoutState;
+  additionalSoftChars: string[];
+  tempAdditionalSoftChars: string[];
+  /**
+   * Dashboard-wide Others switch. Charts keep their own `addOthersInResult`;
+   * `false` hides Others on every chart where it is configured.
+   * The checkbox edits `tempOthersEnabled` until Customize Apply.
+   */
+  othersEnabled: boolean;
+  tempOthersEnabled: boolean;
+  /** Persisted axis-align groups (from dashboard metadata) */
+  axisAlignGroups: AxisAlignGroup[];
+  /** Entity color binding, persisted in selector_configuration */
+  colorBinding: ColorBindingConfig;
+  /** Ephemeral coordination state while charts load */
+  axisAlignRuntime: Record<string, AxisAlignGroupRuntime>;
 };
 
 const initialLastNConfig: LastNOptionsType = {
@@ -631,6 +676,57 @@ const initialProductGroupOptions: ProductGroupOption = {
   ],
 };
 
+const createEmptyAxisAlignRuntime = (
+  generation = 1,
+): AxisAlignGroupRuntime => ({
+  generation,
+  status: 'idle',
+  metricsByChartId: {},
+  failedChartIds: [],
+  skippedChartIds: [],
+});
+
+const tryFinalizeAxisAlignGroup = (
+  state: CustomizeStateType,
+  groupId: string,
+) => {
+  const group = state.axisAlignGroups.find(g => g.id === groupId);
+  const runtime = state.axisAlignRuntime[groupId];
+  if (!group || !runtime || runtime.status !== 'collecting') return;
+
+  const expectedIds = group.chartIds
+    .map(Number)
+    .filter(id => !runtime.skippedChartIds.includes(id));
+
+  if (!expectedIds.length) {
+    runtime.status = 'fallback';
+    runtime.shared = undefined;
+    return;
+  }
+
+  if (runtime.failedChartIds.some(id => expectedIds.includes(id))) {
+    runtime.status = 'fallback';
+    runtime.shared = undefined;
+    return;
+  }
+
+  const allReported = expectedIds.every(id => runtime.metricsByChartId[id]);
+  if (!allReported) return;
+
+  const shared = computeSharedAxisSettings(
+    expectedIds.map(id => runtime.metricsByChartId[id]),
+    { syncYAxis: Boolean(group.syncYAxis) },
+  );
+  if (!shared) {
+    runtime.status = 'fallback';
+    runtime.shared = undefined;
+    return;
+  }
+
+  runtime.shared = shared;
+  runtime.status = 'ready';
+};
+
 const initialState: CustomizeStateType = {
   lastNOptions: initialLastNConfig,
   tempLastNOptions: initialLastNConfig,
@@ -645,7 +741,24 @@ const initialState: CustomizeStateType = {
   additionalProductLevels: [],
   tempAdditionalProductLevels: [],
   productAttributes: [],
+  byodLayout: createEmptyByodLayout(),
+  tempByodLayout: createEmptyByodLayout(),
+  additionalSoftChars: [],
+  tempAdditionalSoftChars: [],
+  othersEnabled: true,
+  tempOthersEnabled: true,
+  axisAlignGroups: [],
+  axisAlignRuntime: {},
+  colorBinding: { ...DEFAULT_COLOR_BINDING },
 };
+
+/** Missing or `true` keeps the chart setting; `false` turns Others off. */
+export function resolveAddOthersInResult(
+  chartAddOthersInResult: unknown,
+  othersEnabled: boolean | undefined,
+): boolean {
+  return Boolean(chartAddOthersInResult) && othersEnabled !== false;
+}
 
 export const getExternalCodes = createAsyncThunk<{
   externalCodes: ExternalCode[];
@@ -684,17 +797,19 @@ export const fetchProductAttributes = createAsyncThunk<
   {
     products: { prod_tag: string; hier_num: number }[];
     levels: string[];
+    soft_chars: string[];
     rls_restriction: object;
   }
 >(
   'customize/fetchProductAttributes',
-  async ({ products, levels, rls_restriction }) => {
-    if (!levels.length || !products.length) return { attributes: [] };
+  async ({ products, levels, soft_chars, rls_restriction }) => {
+    if (!levels.length && !soft_chars.length || !products.length) 
+      return { attributes: [] };
     try {
       const res = await SupersetClient.post({
         endpoint: '/api/v1/chart/product_attributes',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ products, levels, rls_restriction }),
+        body: JSON.stringify({ products, levels, soft_chars, rls_restriction }),
       });
       return { attributes: res.json.result ?? [] };
     } catch {
@@ -738,6 +853,9 @@ export const customizeSlice = createSlice({
         JSON.stringify(state.tempCustomChartSettings),
       );
       state.additionalProductLevels = [...state.tempAdditionalProductLevels];
+      state.byodLayout = JSON.parse(JSON.stringify(state.tempByodLayout));
+      state.additionalSoftChars = [...state.tempAdditionalSoftChars];
+      state.othersEnabled = state.tempOthersEnabled;
     },
     addExternalCodes: (
       state: CustomizeStateType,
@@ -751,6 +869,9 @@ export const customizeSlice = createSlice({
         JSON.stringify(state.customChartSettings),
       );
       state.tempAdditionalProductLevels = [...state.additionalProductLevels];
+      state.tempAdditionalSoftChars = [...state.additionalSoftChars];
+      state.tempByodLayout = JSON.parse(JSON.stringify(state.byodLayout));
+      state.tempOthersEnabled = state.othersEnabled;
     },
     setProductGroupOptions: (
       state: CustomizeStateType,
@@ -846,12 +967,65 @@ export const customizeSlice = createSlice({
       state.additionalProductLevels = [];
       state.tempAdditionalProductLevels = [];
       state.productAttributes = [];
+      state.additionalSoftChars = [];
+      state.tempAdditionalSoftChars = [];
     },
     setProductAttributes: (
       state: CustomizeStateType,
       action: PayloadAction<ProductAttributeRow[]>,
     ) => {
       state.productAttributes = action.payload;
+    },
+    setByodEnabled: (
+      state: CustomizeStateType,
+      action: PayloadAction<boolean>,
+    ) => {
+      state.byodLayout.enabled = action.payload;
+      state.tempByodLayout.enabled = action.payload;
+    },
+    setTempByodLayout: (
+      state: CustomizeStateType,
+      action: PayloadAction<ByodLayoutState>,
+    ) => {
+      state.tempByodLayout = action.payload;
+    },
+    setByodLayout: (
+      state: CustomizeStateType,
+      action: PayloadAction<ByodLayoutState>,
+    ) => {
+      state.byodLayout = action.payload;
+      state.tempByodLayout = JSON.parse(JSON.stringify(action.payload));
+    },
+    restoreByodLayout: (
+      state: CustomizeStateType,
+      action: PayloadAction<ByodLayoutState>,
+    ) => {
+      const nextLayout = {
+        ...action.payload,
+        enabled: state.byodLayout.enabled,
+      };
+      state.byodLayout = nextLayout;
+      state.tempByodLayout = JSON.parse(JSON.stringify(nextLayout));
+    },
+    setTempAdditionalSoftChars: (
+      state: CustomizeStateType,
+      action: PayloadAction<string[]>,
+    ) => {
+      state.tempAdditionalSoftChars = action.payload;
+    },
+    setTempOthersEnabled: (
+      state: CustomizeStateType,
+      action: PayloadAction<boolean>,
+    ) => {
+      state.tempOthersEnabled = action.payload;
+    },
+    restoreOthersEnabled: (
+      state: CustomizeStateType,
+      action: PayloadAction<boolean | undefined>,
+    ) => {
+      const enabled = action.payload !== false;
+      state.othersEnabled = enabled;
+      state.tempOthersEnabled = enabled;
     },
     setChartSetting: (
       state: CustomizeStateType,
@@ -885,6 +1059,101 @@ export const customizeSlice = createSlice({
         state.tempCustomChartSettings.push(entry);
         state.customChartSettings.push({ ...entry });
       }
+    },
+    setColorBinding: (
+      state: CustomizeStateType,
+      action: PayloadAction<ColorBindingConfig>,
+    ) => {
+      state.colorBinding = action.payload;
+    },
+    setAxisAlignGroups: (
+      state: CustomizeStateType,
+      action: PayloadAction<AxisAlignGroup[]>,
+    ) => {
+      state.axisAlignGroups = action.payload;
+      const nextRuntime: Record<string, AxisAlignGroupRuntime> = {};
+      action.payload.forEach(group => {
+        nextRuntime[group.id] = createEmptyAxisAlignRuntime();
+      });
+      state.axisAlignRuntime = nextRuntime;
+    },
+    beginAxisAlignCollection: (
+      state: CustomizeStateType,
+      action: PayloadAction<{ groupId: string; force?: boolean }>,
+    ) => {
+      const { groupId, force } = action.payload;
+      const prev = state.axisAlignRuntime[groupId];
+      // Concurrent bootstrap from sibling charts should not reset collection
+      if (prev?.status === 'collecting' && !force) return;
+      const generation = (prev?.generation || 0) + 1;
+      state.axisAlignRuntime[groupId] = {
+        ...createEmptyAxisAlignRuntime(generation),
+        status: 'collecting',
+        collectingStartedAt: Date.now(),
+      };
+    },
+    reportAxisAlignMetrics: (
+      state: CustomizeStateType,
+      action: PayloadAction<{
+        groupId: string;
+        chartId: number;
+        generation: number;
+        metrics: AxisMetrics;
+      }>,
+    ) => {
+      const { groupId, chartId, generation, metrics } = action.payload;
+      const runtime = state.axisAlignRuntime[groupId];
+      if (!runtime || runtime.generation !== generation) return;
+      if (runtime.status !== 'collecting') return;
+
+      const id = Number(chartId);
+      if (metrics.skipped) {
+        if (!runtime.skippedChartIds.includes(id)) {
+          runtime.skippedChartIds.push(id);
+        }
+        delete runtime.metricsByChartId[id];
+      } else {
+        runtime.metricsByChartId[id] = metrics;
+        runtime.skippedChartIds = runtime.skippedChartIds.filter(x => x !== id);
+      }
+
+      tryFinalizeAxisAlignGroup(state, groupId);
+    },
+    markAxisAlignChartFailed: (
+      state: CustomizeStateType,
+      action: PayloadAction<{
+        groupId: string;
+        chartId: number;
+        generation?: number;
+      }>,
+    ) => {
+      const { groupId, chartId, generation } = action.payload;
+      const runtime = state.axisAlignRuntime[groupId];
+      if (!runtime) return;
+      if (generation != null && runtime.generation !== generation) return;
+      if (runtime.status !== 'collecting' && runtime.status !== 'idle') return;
+
+      const id = Number(chartId);
+      if (!runtime.failedChartIds.includes(id)) {
+        runtime.failedChartIds.push(id);
+      }
+      if (runtime.status === 'idle') {
+        runtime.status = 'collecting';
+        runtime.collectingStartedAt = Date.now();
+      }
+      tryFinalizeAxisAlignGroup(state, groupId);
+    },
+    fallbackAxisAlignGroup: (
+      state: CustomizeStateType,
+      action: PayloadAction<{ groupId: string; generation?: number }>,
+    ) => {
+      const { groupId, generation } = action.payload;
+      const runtime = state.axisAlignRuntime[groupId];
+      if (!runtime) return;
+      if (generation != null && runtime.generation !== generation) return;
+      if (runtime.status === 'ready' || runtime.status === 'fallback') return;
+      runtime.status = 'fallback';
+      runtime.shared = undefined;
     },
   },
   extraReducers: builder => {
@@ -923,6 +1192,9 @@ export const {
   setGroupOptionsFlag,
   setChartSetting,
   setTempAdditionalProductLevels,
+  setTempAdditionalSoftChars,
+  setTempOthersEnabled,
+  restoreOthersEnabled,
   setProductAttributes,
   resetAdditionalProductData,
   setFactFilterSettings,
@@ -932,5 +1204,15 @@ export const {
   setFilteredProdTags,
   setFactFilterDisabled,
   restoreFactFilters,
+  setByodEnabled,
+  setTempByodLayout,
+  setByodLayout,
+  restoreByodLayout,
+  setColorBinding,
+  setAxisAlignGroups,
+  beginAxisAlignCollection,
+  reportAxisAlignMetrics,
+  markAxisAlignChartFailed,
+  fallbackAxisAlignGroup,
 } = customizeSlice.actions;
 export default customizeSlice.reducer;

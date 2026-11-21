@@ -321,6 +321,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     columnIndexConfig: any[];
     showProductAttributeColumns?: boolean;
     additionalProductLevels?: string[];
+    additionalSoftChars?: string[];
     tableValueFormatter: (value: number) => string;
     tableTooltipFormatter?: (value: number) => string;
     sliceId?: number;
@@ -358,6 +359,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     columnIndexConfig,
     showProductAttributeColumns = false,
     additionalProductLevels = [],
+    additionalSoftChars = [],
     tableValueFormatter,
     tableTooltipFormatter,
     sliceId,
@@ -367,7 +369,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const logicalIndexByRaw = useMemo(() => {
     const additionalLevelSet = new Set(
-      showProductAttributeColumns ? additionalProductLevels : [],
+      showProductAttributeColumns
+        ? [...additionalProductLevels, ...additionalSoftChars]
+        : [],
     );
     let logical = 0;
     return columnsMeta.map(col => {
@@ -378,7 +382,12 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       logical += 1;
       return current;
     });
-  }, [columnsMeta, showProductAttributeColumns, additionalProductLevels]);
+  }, [
+    columnsMeta,
+    showProductAttributeColumns,
+    additionalProductLevels,
+    additionalSoftChars,
+  ]);
 
   const timestampFormatter = useCallback(
     value => getTimeFormatterForGranularity(timeGrain)(value),
@@ -571,7 +580,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       const columnIndexConfigItem =
         logicalIndex < 0
           ? undefined
-          : columnIndexConfig.find(config => config.columnIndex === logicalIndex);
+          : columnIndexConfig.find(
+              config => config.columnIndex === logicalIndex,
+            );
       const columnWidth = Number.isNaN(Number(config.columnWidth))
         ? config.columnWidth
         : Number(config.columnWidth);
@@ -1058,7 +1069,10 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     () =>
       columnsMeta
         .map(getColumnConfigs)
-        .filter((_, index) => !columnsToDrop.includes(logicalIndexByRaw[index] ?? index)),
+        .filter(
+          (_, index) =>
+            !columnsToDrop.includes(logicalIndexByRaw[index] ?? index),
+        ),
     [columnsMeta, getColumnConfigs, columnsToDrop, logicalIndexByRaw],
   );
   const defaultSortBy = useMemo(() => {

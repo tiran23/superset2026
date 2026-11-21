@@ -1,3 +1,9 @@
+import {
+  createTotalsMatcher,
+  PIN_TOTALS_VIZ_TYPES,
+  pinTotalsFirst,
+  unwrapSortByFactColumn,
+} from '@superset-ui/core';
 import { CoordinateKeys } from './types';
 import { formPeriods } from './simpleHelpers';
 
@@ -44,7 +50,9 @@ export const sortData = (
   mappedPeriodValues?: any[] | undefined,
 ) => {
   const sortByFact =
-    (formData.use_sort_by_fact && formData.sort_by_fact) || false;
+    (formData.use_sort_by_fact &&
+      unwrapSortByFactColumn(formData.sort_by_fact)) ||
+    false;
   const sortByFactDesc = formData.sort_by_fact_desc || false;
   if (sortByFact) {
     const mappedFact =
@@ -60,19 +68,33 @@ export const sortData = (
 
     const hasGroupBy = Boolean(formData.groupby);
 
-    // Когда нет дименшена (измерения)
-    if (!hasGroupBy) {
-      return data.sort((a: any, b: any) =>
-        sortByFactDesc
-          ? b[mappedFact] - a[mappedFact]
-          : a[mappedFact] - b[mappedFact],
-      );
-    }
-
     const xAxisKey =
       formData.x_axis && typeof formData.x_axis === 'object'
         ? formData.x_axis.label
         : formData.x_axis;
+
+    // 100% рынок/продукт не участвуют в сортировке и идут первыми:
+    // по категории оси X, а без оси — по рынку/продукту строки
+    const totals = createTotalsMatcher({ formData });
+    const totalsRankOf = totals
+      ? (item: any) =>
+          xAxisKey
+            ? totals.rank(item?.[xAxisKey])
+            : totals.rank([item?.[colLabel.market], item?.[colLabel.product]])
+      : null;
+
+    // Когда нет измерения
+    if (!hasGroupBy) {
+      return pinTotalsFirst(
+        data.sort((a: any, b: any) =>
+          sortByFactDesc
+            ? b[mappedFact] - a[mappedFact]
+            : a[mappedFact] - b[mappedFact],
+        ),
+        totalsRankOf,
+      );
+    }
+
     const xAxisAggMap = new Map<string, number>();
     data.forEach((item: any) => {
       const xAxisValue = item[xAxisKey];
@@ -83,11 +105,14 @@ export const sortData = (
       );
     });
 
-    return data.sort((a: any, b: any) => {
-      const aAgg = xAxisAggMap.get(a[xAxisKey]) || 0;
-      const bAgg = xAxisAggMap.get(b[xAxisKey]) || 0;
-      return sortByFactDesc ? bAgg - aAgg : aAgg - bAgg;
-    });
+    return pinTotalsFirst(
+      data.sort((a: any, b: any) => {
+        const aAgg = xAxisAggMap.get(a[xAxisKey]) || 0;
+        const bAgg = xAxisAggMap.get(b[xAxisKey]) || 0;
+        return sortByFactDesc ? bAgg - aAgg : aAgg - bAgg;
+      }),
+      totalsRankOf,
+    );
   }
 
   const groupByPeriod = formData.group_by_period || false;
@@ -176,10 +201,17 @@ export const sortData = (
           )
         : selectedMarketsLabels),
     ],
+    // в режиме сегментов порядок продуктов задают сегменты, но 100% продукт
+    // (если строки с ним есть) у графиков с закреплением всё равно идёт первым
     selectedProducts: groupsEnabled
-      ? formData.customizeOptions.productGroupOptions.groups.map(
-          (g: any) => g.name,
-        )
+      ? [
+          ...(add100Product && PIN_TOTALS_VIZ_TYPES.has(formData.viz_type)
+            ? selectedProductsLabels100
+            : []),
+          ...formData.customizeOptions.productGroupOptions.groups.map(
+            (g: any) => g.name,
+          ),
+        ]
       : [
           ...(add100Product ? selectedProductsLabels100 : []),
           ...(add100Product

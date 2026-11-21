@@ -4,6 +4,7 @@
  */
 import { applyHundredPercentSelectorFallback } from '@superset-ui/core';
 import { getProductDataTag } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
+import { getClampedSelectorOptionsForByod } from 'src/dashboard/features/byod';
 
 const CUSTOM_PRODUCT_PREFIX = 'custom-';
 const getCustomProductId = (option: any) =>
@@ -54,9 +55,13 @@ function extractKeyLabels(
   if (!opts) return [];
   const getLabel = (o: any) => (useTitle ? o.title || o.label : o.label);
   if (Array.isArray(opts)) {
-    return opts.map((o: any) => ({ key: o.value, label: getLabel(o) }));
+    return opts.map((o: any) => ({
+      key: getProductDataTag(o),
+      label: getLabel(o),
+    }));
   }
-  return [{ key: opts.value, label: getLabel(opts) }];
+  // ключ как prod_tag в данных: по нему бэк сортирует строки выгрузки
+  return [{ key: getProductDataTag(opts), label: getLabel(opts) }];
 }
 
 export interface SelectorValues {
@@ -94,6 +99,31 @@ export default function extractSelectorValues(
   customizeOptions: any = {},
 ): SelectorValues {
   const selectors = selectorsState.selectors || {};
+  const byodLayout = customizeOptions.byodLayout;
+  const marketSelectedOptions = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'market',
+    selectors.market?.selectedOptions,
+    selectors.market?.dashboardQuantity ?? 1,
+  );
+  const marketAllSelectedOptions = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'market',
+    selectors.marketAll?.selectedOptions,
+    selectors.marketAll?.dashboardQuantity ?? 1,
+  );
+  const productSelectedOptionsClamped = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'product',
+    selectors.product?.selectedOptions,
+    selectors.product?.dashboardQuantity ?? 1,
+  );
+  const productAllSelectedOptionsClamped = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'product',
+    selectors.productAll?.selectedOptions,
+    selectors.productAll?.dashboardQuantity ?? 1,
+  );
 
   const periodSelector = selectors.period;
   const periodSelectorValue = periodSelector?.isActive
@@ -140,8 +170,14 @@ export default function extractSelectorValues(
     };
   }
 
-  const selectedMarket = extractOptionValues(selectors.market);
-  const selected100Markets = extractOptionValues(selectors.marketAll);
+  const selectedMarket = extractOptionValues({
+    ...selectors.market,
+    selectedOptions: marketSelectedOptions,
+  });
+  const selected100Markets = extractOptionValues({
+    ...selectors.marketAll,
+    selectedOptions: marketAllSelectedOptions,
+  });
 
   // если включены кастомные фильтры фотавляем только те что проходят по условиям
   const isFiltersUsed =
@@ -152,15 +188,16 @@ export default function extractSelectorValues(
 
   const productOpts = selectors.product?.isActive
     ? isFiltersUsed
-      ? selectors.product.selectedOptions.filter(option =>
-          customizeOptions.factFilters.filteredProdTags.includes(
-            getProductDataTag(option),
-          ),
+      ? toProductOptionsArray(productSelectedOptionsClamped).filter(
+          (option: any) =>
+            customizeOptions.factFilters.filteredProdTags.includes(
+              getProductDataTag(option),
+            ),
         )
-      : selectors.product.selectedOptions
+      : productSelectedOptionsClamped
     : null;
   const product100Opts = selectors.productAll?.isActive
-    ? selectors.productAll.selectedOptions
+    ? productAllSelectedOptionsClamped
     : null;
 
   const CUSTOM_PRODUCT_PREFIX = 'custom-';
@@ -215,10 +252,30 @@ export default function extractSelectorValues(
   });
 
   const selectedSelectors = {
-    products: { items: extractKeyLabels(selectors.product, true) },
-    products_100: { items: extractKeyLabels(selectors.productAll, true) },
-    markets: { items: extractKeyLabels(selectors.market) },
-    markets_100: { items: extractKeyLabels(selectors.marketAll) },
+    products: {
+      items: extractKeyLabels(
+        { ...selectors.product, selectedOptions: productOpts },
+        true,
+      ),
+    },
+    products_100: {
+      items: extractKeyLabels(
+        { ...selectors.productAll, selectedOptions: product100Opts },
+        true,
+      ),
+    },
+    markets: {
+      items: extractKeyLabels({
+        ...selectors.market,
+        selectedOptions: marketSelectedOptions,
+      }),
+    },
+    markets_100: {
+      items: extractKeyLabels({
+        ...selectors.marketAll,
+        selectedOptions: marketAllSelectedOptions,
+      }),
+    },
   };
 
   // подписи для заголовка графика — правила как в ChartHolder.tsx
@@ -229,22 +286,22 @@ export default function extractSelectorValues(
       : option?.fullTitle || option?.label;
 
   const headerProductOptions = isFiltersUsed
-    ? toArray(selectors.product?.selectedOptions).filter((option: any) =>
+    ? toArray(productSelectedOptionsClamped).filter((option: any) =>
         customizeOptions.factFilters.filteredProdTags.includes(
           getProductDataTag(option),
         ),
       )
-    : toArray(selectors.product?.selectedOptions);
+    : toArray(productSelectedOptionsClamped);
 
-  const selectedMarketLabels = toArray(selectors.market?.selectedOptions).map(
+  const selectedMarketLabels = toArray(marketSelectedOptions).map(
     (option: any) => option?.label,
   );
-  const selected100MarketLabels = toArray(
-    selectors.marketAll?.selectedOptions,
-  ).map((option: any) => option?.label);
+  const selected100MarketLabels = toArray(marketAllSelectedOptions).map(
+    (option: any) => option?.label,
+  );
   const selectedProductLabels = headerProductOptions.map(productHeaderLabel);
   const selected100ProductLabels = toArray(
-    selectors.productAll?.selectedOptions,
+    productAllSelectedOptionsClamped,
   ).map(productHeaderLabel);
 
   return {

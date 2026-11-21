@@ -54,7 +54,7 @@ import {
 import { OrdersSelection } from './OrdersSelection';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 import { SelectionSetsSelection } from './SelectionSetsSelection';
-import { theme } from '../../preamble';
+import { MY_SAVES_PATH } from '../mySaves/constants';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -108,6 +108,24 @@ const styledChildMenu = (theme: SupersetTheme) => css`
 `;
 
 const { SubMenu } = Menu;
+
+// Фронтовый маршрут открываем без перезагрузки. Остальное — страницы FAB, а
+// также любые ссылки из standalone-шапки на них: маршрутов там нет, и Link
+// сменил бы только адрес, не открыв страницу
+const MenuLink = ({
+  url,
+  isFrontendRoute,
+  children,
+}: {
+  url?: string;
+  isFrontendRoute: RightMenuProps['isFrontendRoute'];
+  children: React.ReactNode;
+}) =>
+  isFrontendRoute(url) ? (
+    <Link to={url || ''}>{children}</Link>
+  ) : (
+    <a href={url}>{children}</a>
+  );
 
 const RightMenu = ({
   align,
@@ -417,23 +435,13 @@ const RightMenu = ({
                   roles,
                 ) && (
                   <Menu.Item key={menu.label}>
-                    {isFrontendRoute(menu.url) ? (
-                      <Link to={menu.url || ''}>
-                        <i
-                          data-test={`menu-item-${menu.label}`}
-                          className={`fa ${menu.icon}`}
-                        />{' '}
-                        {menu.label}
-                      </Link>
-                    ) : (
-                      <a href={menu.url}>
-                        <i
-                          data-test={`menu-item-${menu.label}`}
-                          className={`fa ${menu.icon}`}
-                        />{' '}
-                        {menu.label}
-                      </a>
-                    )}
+                    <MenuLink url={menu.url} isFrontendRoute={isFrontendRoute}>
+                      <i
+                        data-test={`menu-item-${menu.label}`}
+                        className={`fa ${menu.icon}`}
+                      />{' '}
+                      {menu.label}
+                    </MenuLink>
                   </Menu.Item>
                 )
               );
@@ -458,11 +466,12 @@ const RightMenu = ({
                   );
                   return (
                     <Menu.Item key={`${child.label}`}>
-                      {isFrontendRoute(child.url) ? (
-                        <Link to={child.url || ''}>{menuItemDisplay}</Link>
-                      ) : (
-                        <a href={child.url}>{menuItemDisplay}</a>
-                      )}
+                      <MenuLink
+                        url={child.url}
+                        isFrontendRoute={isFrontendRoute}
+                      >
+                        {menuItemDisplay}
+                      </MenuLink>
                     </Menu.Item>
                   );
                 }
@@ -477,6 +486,11 @@ const RightMenu = ({
           {!navbarRight.user_is_anonymous && [
             <Menu.Divider key="user-divider" />,
             <Menu.ItemGroup key="user-section" title={t('User')}>
+              <Menu.Item key="my-saves">
+                <MenuLink url={MY_SAVES_PATH} isFrontendRoute={isFrontendRoute}>
+                  {t('My saves')}
+                </MenuLink>
+              </Menu.Item>
               {navbarRight.user_info_url && (
                 <Menu.Item key="info">
                   <a href={navbarRight.user_info_url}>{t('Info')}</a>
@@ -491,7 +505,12 @@ const RightMenu = ({
             <Menu.Divider key="version-info-divider" />,
             <Menu.ItemGroup key="about-section" title={t('About')}>
               <Menu.Item key="release-notes">
-                <Link to="/release-notes">{t('Version history')}</Link>
+                <MenuLink
+                  url="/release-notes/"
+                  isFrontendRoute={isFrontendRoute}
+                >
+                  {t('Version history')}
+                </MenuLink>
               </Menu.Item>
               <div className="about-section">
                 {navbarRight.show_watermark && (

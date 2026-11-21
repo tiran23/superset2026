@@ -16,22 +16,47 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, {FC} from 'react';
-import Button, {OnClickHandler} from 'src/components/Button';
-import {t} from '@superset-ui/core';
-import {theme} from 'src/preamble';
-import {CancelConfirmationAlert} from './CancelConfirmationAlert';
+import React, { FC, useEffect } from 'react';
+import Button, { OnClickHandler } from 'src/components/Button';
+import { addAlpha, styled, t } from '@superset-ui/core';
+import { theme } from 'src/preamble';
+import { CancelConfirmationAlert } from './CancelConfirmationAlert';
+
+// Above `.ant-modal-close` (z-index 10) and the constructor's own floating
+// panels (e.g. the product filter panel at z-index 1000), but inside the
+// modal's own stacking context (`.ant-modal-wrap`, z-index 1000).
+const BACKDROP_Z_INDEX = 1001;
+
+// `.ant-modal-content` is the only positioned ancestor here, so `inset: 0`
+// covers the whole modal — header, body and footer — whatever part of the
+// footer this ends up rendered in.
+const AlertBackdrop = styled.div`
+  position: absolute;
+  inset: 0;
+  z-index: ${BACKDROP_Z_INDEX};
+  background-color: ${({ theme }) =>
+    addAlpha(theme.colors.grayscale.dark1, 0.4)};
+`;
+
+const AlertContainer = styled.div`
+  position: relative;
+  z-index: ${BACKDROP_Z_INDEX + 1};
+  flex: 1;
+`;
 
 type FooterProps = {
   onCancel: OnClickHandler;
   handleSave: OnClickHandler;
   onConfirmCancel: OnClickHandler;
-  onDismiss: OnClickHandler;
+  onDismiss: () => void;
   saveAlertVisible: boolean;
   canSave?: boolean;
   applyTitle?: string;
   previewAvailable?: boolean;
   onPreview?: OnClickHandler;
+  // Dim the whole modal around the unsaved-changes alert, and let a click on
+  // the dimmed area or Esc dismiss it (same as 'Keep editing').
+  dimBackground?: boolean;
   disabled?: boolean;
 };
 
@@ -45,10 +70,28 @@ const Footer: FC<FooterProps> = ({
   applyTitle = 'Save',
   previewAvailable = false,
   onPreview,
+  dimBackground = false,
   disabled = false,
 }) => {
+  const dismissOnEsc = saveAlertVisible && dimBackground;
+
+  useEffect(() => {
+    if (!dismissOnEsc) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.stopPropagation();
+      onDismiss();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [dismissOnEsc, onDismiss]);
+
   if (saveAlertVisible) {
-    return (
+    const alert = (
       <CancelConfirmationAlert
         key="cancel-confirm"
         title={t('There are unsaved changes.')}
@@ -57,6 +100,22 @@ const Footer: FC<FooterProps> = ({
       >
         {t('Are you sure you want to cancel?')}
       </CancelConfirmationAlert>
+    );
+
+    if (!dimBackground) {
+      return alert;
+    }
+
+    return (
+      <>
+        <AlertBackdrop
+          key="cancel-confirm-backdrop"
+          role="presentation"
+          data-test="cancel-confirm-backdrop"
+          onClick={onDismiss}
+        />
+        <AlertContainer key="cancel-confirm-container">{alert}</AlertContainer>
+      </>
     );
   }
 

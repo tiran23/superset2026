@@ -32,16 +32,22 @@ export function applyNullData(
 
   const showProductAttributeColumns = Boolean(
     formData.showProductAttributeColumns ??
-    formData.show_product_attribute_columns,
+      formData.show_product_attribute_columns,
   );
   const levels =
     formData.additionalProductLevels ?? formData.additional_product_levels;
   const additionalProductLevels: string[] = Array.isArray(levels) ? levels : [];
+  // плавающие характеристики приходят отдельным списком, но ведут себя так же
+  const softChars =
+    formData.additionalSoftChars ?? formData.additional_soft_chars;
+  const additionalSoftChars: string[] = Array.isArray(softChars) ? softChars : [];
 
   const currentItemsMap = new Map<string, true>();
   const keys = Object.keys(data[0]);
   const attributeKeys = showProductAttributeColumns
-    ? additionalProductLevels.filter(level => keys.includes(level))
+    ? [...additionalProductLevels, ...additionalSoftChars].filter(level =>
+        keys.includes(level),
+      )
     : [];
   const zeroItemBase = Object.fromEntries(
     keys

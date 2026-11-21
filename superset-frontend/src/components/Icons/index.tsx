@@ -94,6 +94,8 @@ const IconFileNames = [
   'file',
   'filter',
   'filter_small',
+  'filter-icon',
+  'filter-reset-icon',
   'folder',
   'full',
   'function_x',

@@ -128,6 +128,28 @@ class ChartRenderer extends React.Component {
   }
 
   shouldComponentUpdate(nextProps, nextState) {
+    this.hasQueryResponseChange =
+      nextProps.queriesResponse !== this.props.queriesResponse;
+    if (this.hasQueryResponseChange) {
+      this.mutableQueriesResponse = cloneDeep(nextProps.queriesResponse);
+    }
+
+    // Entering/leaving loading (or alert) must re-render so SuperChart can
+    // unmount. Otherwise pivot PureComponent state (collapsed cols, sort,
+    // cached settings) survives under the overlay and shows stale columns
+    // after BYOD / selector / fact quantity changes.
+    // Re-clone when becoming ready again so in-place plugin mutations from the
+    // previous success render (addNullData pushes, etc.) cannot leak back in.
+    if (nextProps.chartStatus !== this.props.chartStatus) {
+      if (
+        nextProps.queriesResponse &&
+        ['success', 'rendered'].indexOf(nextProps.chartStatus) > -1
+      ) {
+        this.mutableQueriesResponse = cloneDeep(nextProps.queriesResponse);
+      }
+      return true;
+    }
+
     const resultsReady =
       nextProps.queriesResponse &&
       ['success', 'rendered'].indexOf(nextProps.chartStatus) > -1 &&
@@ -136,12 +158,6 @@ class ChartRenderer extends React.Component {
     if (resultsReady) {
       if (!isEqual(this.state, nextState)) {
         return true;
-      }
-      this.hasQueryResponseChange =
-        nextProps.queriesResponse !== this.props.queriesResponse;
-
-      if (this.hasQueryResponseChange) {
-        this.mutableQueriesResponse = cloneDeep(nextProps.queriesResponse);
       }
 
       return (
@@ -157,6 +173,7 @@ class ChartRenderer extends React.Component {
         nextProps.sharedLabelColors !== this.props.sharedLabelColors ||
         nextProps.formData.color_scheme !== this.props.formData.color_scheme ||
         nextProps.formData.stack !== this.props.formData.stack ||
+        nextProps.formData.__axisAlignKey !== this.props.formData.__axisAlignKey ||
         nextProps.cacheBusterProp !== this.props.cacheBusterProp ||
         nextProps.emitCrossFilters !== this.props.emitCrossFilters
       );

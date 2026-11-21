@@ -261,6 +261,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_warm_up_cache",
         # AI-анализ не раздаём ролям автоматически: право навешивает МУП
         "can_ai_analysis",
+        # BYOD (настройка макета дашборда) тоже раздаёт МУП
+        "can_build_your_own_dashboard",
     }
 
     READ_ONLY_PERMISSION = {
@@ -815,6 +817,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         self.add_permission_view_menu("can_sqllab", "Superset")
         self.add_permission_view_menu("can_view_query", "Dashboard")
         self.add_permission_view_menu("can_view_chart_as_table", "Dashboard")
+        self.add_permission_view_menu("can_build_your_own_dashboard", "Dashboard")
         for action in (
             "can_download_as_csv",
             "can_download_as_excel",

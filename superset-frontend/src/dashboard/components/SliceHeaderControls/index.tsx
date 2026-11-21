@@ -289,6 +289,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
   const canViewTable = useSelector((state: RootState) =>
     findPermission('can_view_chart_as_table', 'Dashboard', state.user?.roles),
   );
+
   const canDownloadChartCSV = useSelector((state: RootState) =>
     findPermission('can_download_as_csv', 'Chart', state.user?.roles),
   );
@@ -301,6 +302,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
   const canDownloadChartPdf = useSelector((state: RootState) =>
     findPermission('can_download_as_pdf', 'Chart', state.user?.roles),
   );
+
   const refreshChart = () => {
     if (props.updatedDttm) {
       props.forceRefresh(props.slice.slice_id, props.dashboardId);
@@ -358,20 +360,20 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         // eslint-disable-next-line no-unused-expressions
         props.exportFullXLSX?.(props.slice.slice_id);
         break;
-      case MENU_KEYS.EXPORT_XLSX:
-        // eslint-disable-next-line no-unused-expressions
-        props.exportXLSX?.(props.slice.slice_id);
-        break;
       case MENU_KEYS.DOWNLOAD_AS_IMAGE:
         downloadWithMenuHide(downloadAsImage, LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE);
         break;
       case MENU_KEYS.DOWNLOAD_AS_PDF:
-        downloadWithMenuHide(downloadAsPdf, LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF);
+        downloadWithMenuHide(downloadAsPdf, LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF);      
         break;
       case MENU_KEYS.CROSS_FILTER_SCOPING: {
         openScopingModal();
         break;
       }
+      case MENU_KEYS.EXPORT_XLSX:{
+        // eslint-disable-next-line no-unused-expressions
+        props.exportXLSX?.(props.slice.slice_id);
+        break;}
       default:
         break;
     }
@@ -554,7 +556,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
 
           {isFeatureEnabled(FeatureFlag.AllowFullCsvExport) && isTable && (
             <>
-              {canDownloadChartCSV && (
+              {canDownloadChartCSV && (          
                 <Menu.Item
                   key={MENU_KEYS.EXPORT_FULL_CSV}
                   icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
@@ -588,7 +590,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
             >
               {t('Download as PDF')}
             </Menu.Item>
-          )}
+          )}                
         </Menu.SubMenu>
       )}
     </Menu>

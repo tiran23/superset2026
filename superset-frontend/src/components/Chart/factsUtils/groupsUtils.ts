@@ -367,7 +367,11 @@ const groupData = (
     allKeys.forEach(key => {
       if (groupByColumns.includes(key)) return;
       if (hasPrefix(key)) {
-        aggregated[key] = rows[0][key];
+        // Тоталы (_TP, _TP_TM) одинаковы внутри группы и не суммируются.
+        // У добавленных строк ключ заранее зануляется, поэтому rows[0]
+        // может быть 0 при том, что у остальных строк лежит общий тотал.
+        const sharedRow = rows.find(row => row[key]);
+        aggregated[key] = sharedRow ? sharedRow[key] : rows[0][key];
         return;
       }
       const values = rows

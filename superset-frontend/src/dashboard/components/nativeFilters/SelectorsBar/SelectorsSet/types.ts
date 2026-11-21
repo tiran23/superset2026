@@ -55,6 +55,15 @@ export type UserSelectorsSet = {
   values_preview?: string[];
 };
 
+/**
+ * Выбранная выборка. В списке нет значения, а при восстановлении по id —
+ * метаданных списка, поэтому гарантированы только id и name
+ */
+export type UserSelectorsSetWithValue = Pick<UserSelectorsSet, 'id' | 'name'> &
+  Partial<UserSelectorsSet> & {
+    selectors_value?: any;
+  };
+
 export type GetSelectorsSetsResponse = {
   result: UserSelectorsSet[];
   can_create: boolean;
@@ -105,15 +114,11 @@ export interface DeleteSelectorsSetResponse {
 }
 
 export interface ShareSelectorsSetResponse {
-  updated_ids: number[];
+  shared_ids: number[];
   errors?: {
     error_message: string;
     id: number;
   }[];
-}
-
-export interface GetIsExternalUserResponse {
-  is_external: boolean;
 }
 
 export type SetModalType =

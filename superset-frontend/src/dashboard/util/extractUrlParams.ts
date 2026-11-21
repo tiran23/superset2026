@@ -18,8 +18,14 @@
  */
 import querystring from 'query-string';
 import { JsonObject } from '@superset-ui/core';
+import { URL_PARAMS } from 'src/constants';
 
-const reservedQueryParams = new Set(['standalone', 'edit']);
+// apply_set — служебный параметр дашборда, в запросы графиков не нужен
+const reservedQueryParams = new Set([
+  'standalone',
+  'edit',
+  URL_PARAMS.applySet.name,
+]);
 
 export type UrlParamType = 'reserved' | 'regular' | 'all';
 

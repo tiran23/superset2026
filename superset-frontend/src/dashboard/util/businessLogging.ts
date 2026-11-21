@@ -34,9 +34,7 @@ export const buildSelectorsSnapshot = (selectors: any) => {
   const pickValues = (key: string) => {
     const selector = selectors?.[key];
     if (!selector?.isActive) return [];
-    return toValues(
-      selector.selectedOptions ?? selector.initialSelectedOptions,
-    );
+    return toValues(selector.selectedOptions ?? selector.initialSelectedOptions);
   };
 
   const markets = pickValues('market');

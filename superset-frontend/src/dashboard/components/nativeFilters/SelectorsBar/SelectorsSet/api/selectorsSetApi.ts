@@ -4,7 +4,6 @@ import {
   CreateSelectorsSet,
   CreateSelectorsSetResponse,
   DeleteSelectorsSetResponse,
-  GetIsExternalUserResponse,
   GetSelectorsSetsResponse,
   GetSelectorsSetValueResponse,
   SelectionApiType,
@@ -52,6 +51,20 @@ export const getAllSets = async (
   } catch (err) {
     const clientError = await getClientErrorObject(err);
     throw new Error(clientError.message || 'Failed to fetch sets');
+  }
+};
+
+export const getSet = async (
+  id: number,
+): Promise<GetSelectorsSetValueResponse> => {
+  try {
+    const response = await SupersetClient.get({
+      endpoint: `/api/v1/user_selectors/${id}`,
+    });
+    return response.json?.result;
+  } catch (err) {
+    const clientError = await getClientErrorObject(err);
+    throw new Error(clientError.message || 'Failed to fetch set');
   }
 };
 
@@ -290,6 +303,20 @@ export const getSelectionSetValue = async (
   }
 };
 
+export const getSelectionSet = async (
+  id: number,
+): Promise<GetSelectorsSetValueResponse> => {
+  try {
+    const response = await SupersetClient.get({
+      endpoint: `/api/v1/user_custom_selectors/${id}`,
+    });
+    return response.json?.result;
+  } catch (err) {
+    const clientError = await getClientErrorObject(err);
+    throw new Error(clientError.message || 'Failed to fetch selection');
+  }
+};
+
 export const createSelectionSet = async (
   setData: CreateSelectorsSet,
 ): Promise<CreateSelectorsSetResponse> => {
@@ -446,16 +473,3 @@ export const deepCopySelectionSet = async (
     throw new Error(clientError.message || 'Failed to deep copy selection');
   }
 };
-
-export const checkIsExternalUser =
-  async (): Promise<GetIsExternalUserResponse> => {
-    try {
-      const response = await SupersetClient.get({
-        endpoint: '/api/v1/me/is_external/',
-      });
-      return response.json?.result;
-    } catch (err) {
-      const clientError = await getClientErrorObject(err);
-      throw new Error(clientError.message || 'Failed to fetch user status');
-    }
-  };

@@ -409,6 +409,13 @@ function PeriodConfigModal({
     resetForm();
   };
 
+  // Applying a period from the "my periods" list closes the modal (the parent
+  // owns `isOpen`), so the creation form is reset the same way saving does.
+  const handleApply = (option: PeriodOption) => {
+    onApply(option);
+    resetForm();
+  };
+
   const handleConfirmCancel = () => {
     setSaveAlertVisible(false);
     resetForm();
@@ -653,6 +660,7 @@ function PeriodConfigModal({
           <FooterActions isHidden={showMyPeriods && !saveAlertVisible}>
             <Footer
               applyTitle="Apply"
+              dimBackground
               onDismiss={() => setSaveAlertVisible(false)}
               onCancel={handleCancel}
               handleSave={() => {
@@ -688,7 +696,7 @@ function PeriodConfigModal({
                 options={customOptions}
                 selectedValue={selectedValue}
                 isWeekMode={isWeekMode}
-                onApply={onApply}
+                onApply={handleApply}
                 onDelete={onDelete}
               />
             ) : (

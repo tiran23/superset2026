@@ -46,4 +46,39 @@ describe('ChartRenderer', () => {
       testControl: 'bar',
     });
   });
+
+  it('should re-render when chartStatus becomes loading so SuperChart can unmount', () => {
+    const wrapper = shallow(
+      <ChartRenderer
+        {...requiredProps}
+        chartStatus="success"
+        queriesResponse={[{ data: [] }]}
+      />,
+    );
+    expect(wrapper.find(SuperChart)).toExist();
+
+    wrapper.setProps({ chartStatus: 'loading' });
+    expect(wrapper.find(SuperChart)).not.toExist();
+  });
+
+  it('should remount SuperChart with a fresh queriesData clone after loading', () => {
+    const queriesResponse = [{ data: [{ a: 1 }] }];
+    const wrapper = shallow(
+      <ChartRenderer
+        {...requiredProps}
+        chartStatus="success"
+        queriesResponse={queriesResponse}
+      />,
+    );
+    const firstQueriesData = wrapper.find(SuperChart).prop('queriesData');
+    // Simulate plugin mutation of the clone ChartRenderer hands to SuperChart
+    firstQueriesData[0].data.push({ a: 2 });
+
+    wrapper.setProps({ chartStatus: 'loading' });
+    wrapper.setProps({ chartStatus: 'success', queriesResponse });
+
+    const nextQueriesData = wrapper.find(SuperChart).prop('queriesData');
+    expect(nextQueriesData[0].data).toHaveLength(1);
+    expect(nextQueriesData).not.toBe(firstQueriesData);
+  });
 });

@@ -84,21 +84,14 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   showValue: false,
   onlyTotal: false,
   stackedValueLabelsMode: 'segments',
+  dynamicTotalHide: false,
   percentageThreshold: 0,
   orientation: OrientationType.Vertical,
   sort_series_type: 'name',
   sort_series_ascending: true,
   stackByDimension: false,
-  compactMarketGroups: false,
-  compactMarketGroupsPct: 2,
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
   'When using other than adaptive formatting, labels may overlap',
 );
-
-// примерно подобранны дефолты для гридов в компакт режиме
-export const DEFAULTS = {
-  leftPadding: 3,
-  rightPadding: 2,
-};

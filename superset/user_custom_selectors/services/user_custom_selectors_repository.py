@@ -1,20 +1,43 @@
 import logging
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import or_
+from sqlalchemy import and_, case, or_
+from sqlalchemy.sql.selectable import Subquery
+from flask_appbuilder.security.sqla.models import User
 from flask_sqlalchemy import BaseQuery
 
 from superset.extensions import db
-from superset.korus_plugin.custom_models import UserCustomSelectors
+from superset.korus_plugin.custom_models import UserCustomSelectors, Company, Order
 from superset.user_custom_selectors.constants import (
     QueryParams,
     RepositorySession,
     RepositoryUpdateData,
     UserCustomSelectorsList,
     UserCustomSelectorsOptional,
+    UserCustomSelectorsValueType,
 )
+from superset.user_saves.services.filter_params import (
+    FIELD_DATE,
+    FIELD_ENUM,
+    FIELD_FLAG,
+    FIELD_TEXT,
+    FilterFields,
+    build_filter_condition,
+)
+from superset.user_saves.services.list_query import fetch_page, search_condition
+from superset.user_saves.services.saves_access import SavesAccess
 
 logger = logging.getLogger(__name__)
+
+USER_SAVES_SEARCH_LABELS = ["name", "order_name", "company_name", "owner_username"]
+
+VALUE_TYPE_ORDER = [
+    UserCustomSelectorsValueType.PRODUCT,
+    UserCustomSelectorsValueType.PRODUCT_100,
+    UserCustomSelectorsValueType.MARKET,
+    UserCustomSelectorsValueType.MARKET_100,
+    UserCustomSelectorsValueType.PERIOD,
+]
 
 
 class UserCustomSelectorsRepository:
@@ -214,3 +237,100 @@ class UserCustomSelectorsRepository:
             .filter_by(name=name, owner_id=owner_id)
             .exists()
         ).scalar()
+
+    def get_user_saves_page(
+        self,
+        user_id: int,
+        access: SavesAccess,
+        search_string: str,
+        filter_params: Optional[dict[str, Any]],
+        order_by: str,
+        page_number: int,
+        page_size: int,
+    ) -> dict[str, Any]:
+        """
+        Page of user custom selectors for "My saves": own ones and shared ones from
+        available orders, with names of related entities and availability flags.
+
+        Raises:
+            FilterParamsError: invalid filter_params
+        """
+        is_mine = UserCustomSelectors.owner_id == user_id
+        order_available = access.order_available(UserCustomSelectors.order_id)
+        company_available = access.company_available(UserCustomSelectors.company_id)
+
+        subquery = (
+            self.session.query(
+                UserCustomSelectors.id.label("id"),
+                UserCustomSelectors.name.label("name"),
+                UserCustomSelectors.updated_at.label("updated_at"),
+                UserCustomSelectors.is_shared.label("is_shared"),
+                UserCustomSelectors.is_shared_internal.label("is_shared_internal"),
+                or_(
+                    UserCustomSelectors.is_shared, UserCustomSelectors.is_shared_internal
+                ).label("is_any_shared"),
+                is_mine.label("is_mine"),
+                access.owner_display_name(User.username, UserCustomSelectors.owner_id).label(
+                    "owner_username"
+                ),
+                UserCustomSelectors.value_type.label("value_type"),
+                # порядок как у чипов на странице, а не как в enum базы
+                case(
+                    {value_type: index for index, value_type in enumerate(VALUE_TYPE_ORDER)},
+                    value=UserCustomSelectors.value_type,
+                ).label("value_type_order"),
+                UserCustomSelectors.order_id.label("order_id"),
+                Order.name.label("order_name"),
+                UserCustomSelectors.company_id.label("company_id"),
+                Company.name.label("company_name"),
+                order_available.label("order_available"),
+                company_available.label("company_available"),
+                and_(order_available, company_available).label("available"),
+            )
+            .join(User, User.id == UserCustomSelectors.owner_id)
+            .join(Order, Order.id == UserCustomSelectors.order_id)
+            .join(Company, Company.id == UserCustomSelectors.company_id)
+            .filter(
+                or_(
+                    is_mine,
+                    and_(
+                        access.shared_visible(
+                            UserCustomSelectors.is_shared, UserCustomSelectors.is_shared_internal
+                        ),
+                        order_available,
+                    ),
+                )
+            )
+            .subquery()
+        )
+
+        query = self.session.query(subquery)
+
+        search = search_condition(subquery, USER_SAVES_SEARCH_LABELS, search_string)
+        if search is not None:
+            query = query.filter(search)
+
+        condition = build_filter_condition(filter_params, self._user_saves_filter_fields(subquery))
+        if condition is not None:
+            query = query.filter(condition)
+
+        return fetch_page(query, subquery, order_by, page_number, page_size)
+
+    @staticmethod
+    def _user_saves_filter_fields(subquery: Subquery) -> FilterFields:
+        return {
+            "name": (subquery.c.name, FIELD_TEXT),
+            "order": (subquery.c.order_name, FIELD_TEXT),
+            "company": (subquery.c.company_name, FIELD_TEXT),
+            "owner": (subquery.c.owner_username, FIELD_TEXT),
+            "value_type": (
+                subquery.c.value_type,
+                FIELD_ENUM,
+                {value_type.value: value_type for value_type in UserCustomSelectorsValueType},
+            ),
+            "updated_at": (subquery.c.updated_at, FIELD_DATE),
+            "is_mine": (subquery.c.is_mine, FIELD_FLAG),
+            "is_shared": (subquery.c.is_shared, FIELD_FLAG),
+            "is_shared_internal": (subquery.c.is_shared_internal, FIELD_FLAG),
+            "available": (subquery.c.available, FIELD_FLAG),
+        }

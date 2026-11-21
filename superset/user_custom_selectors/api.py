@@ -23,14 +23,19 @@ from superset.user_custom_selectors.schemas import (
     UserCustomSelectorsShareResponseSchema,
     UserCustomSelectorsErrorSchema,
     UserCustomSelectorsCopyTypeSchema,
+    UserCustomSelectorsListBodySchema,
+    UserCustomSelectorsListPageSchema,
 )
+from superset.user_saves.schemas import UserSavesListQuerySchema
+from superset.user_saves.services.filter_params import FilterParamsError
 
 
 logger = logging.getLogger(__name__)
 
 
 class UserCustomSelectorsRestApi(BaseSupersetApi, UserCustomSelectorsHelpers):
-    method_permission_name = MODEL_API_RW_METHOD_PERMISSION_MAP
+    # общую мапу не трогаем, post_list только для этого класса
+    method_permission_name = {**MODEL_API_RW_METHOD_PERMISSION_MAP, "post_list": "read"}
     allow_browser_login = True
     class_permission_name = "UserCustomSelectorList"
     resource_name = "user_custom_selectors"
@@ -48,6 +53,8 @@ class UserCustomSelectorsRestApi(BaseSupersetApi, UserCustomSelectorsHelpers):
         UserCustomSelectorsShareResponseSchema,
         UserCustomSelectorsErrorSchema,
         UserCustomSelectorsCopyTypeSchema,
+        UserCustomSelectorsListBodySchema,
+        UserCustomSelectorsListPageSchema,
     )
 
     def __init__(self, *args, **kwargs):
@@ -64,6 +71,9 @@ class UserCustomSelectorsRestApi(BaseSupersetApi, UserCustomSelectorsHelpers):
         self.share_int_schema = UserCustomSelectorsShareIntSchema()
         self.share_response_schema = UserCustomSelectorsShareResponseSchema()
         self.copy_type_schema = UserCustomSelectorsCopyTypeSchema()
+        self.user_saves_query_schema = UserSavesListQuerySchema()
+        self.user_saves_body_schema = UserCustomSelectorsListBodySchema()
+        self.user_saves_response_schema = UserCustomSelectorsListPageSchema()
 
     @expose("/", methods=("POST",))
     @protect()
@@ -380,7 +390,85 @@ class UserCustomSelectorsRestApi(BaseSupersetApi, UserCustomSelectorsHelpers):
         except Exception as e:
             logger.error("Error getting list of user custom selectors: %s", str(e), exc_info=True)
             return self.response(500, message="Error getting list of user custom selectors")
-    
+
+    @expose("/list/", methods=("POST",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.post_list",
+        log_to_statsd=False,
+    )
+    def post_list(self) -> Response:
+        """Get page of user custom selectors for "My saves" page
+        ---
+        post:
+          summary: Get page of user custom selectors for "My saves" page
+          description: >-
+            Own user custom selectors and shared ones from available orders,
+            with search, filter tree, quick filter by value types, sorting and pagination.
+          security:
+            - jwt: []
+          parameters:
+            - in: query
+              name: search_string
+              required: false
+              schema:
+                type: string
+              description: Substring in name, order, company or author
+            - in: query
+              name: page_number
+              required: false
+              schema:
+                type: integer
+                default: 0
+            - in: query
+              name: page_size
+              required: false
+              schema:
+                type: integer
+                default: 50
+          requestBody:
+            required: false
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/UserCustomSelectorsListBodySchema'
+          responses:
+            200:
+              description: Success
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/UserCustomSelectorsListPageSchema'
+            401:
+              $ref: '#/components/responses/401'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            query_params = self.user_saves_query_schema.load(request.args)
+            body = self.user_saves_body_schema.load(request.get_json(silent=True) or {})
+            results = self.get_user_saves(g.user.id, query_params, body)
+            return self.response(200, result=self.user_saves_response_schema.dump(results))
+
+        except ValidationError as e:
+            logger.error("Validation error in post list of user custom selectors: %s", e.normalized_messages())
+            return self.response(422, message=e.normalized_messages())
+
+        except FilterParamsError as e:
+            logger.error("Filter params error in post list of user custom selectors: %s", e.message)
+            return self.response(422, message=e.message)
+
+        except Exception as e:
+            logger.error("Error in post list of user custom selectors: %s", str(e), exc_info=True)
+            return self.response(500, message="Error getting page of user custom selectors")
+
     @expose("/<int:id>", methods=("GET",))
     @protect()
     @safe

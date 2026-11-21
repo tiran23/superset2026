@@ -35,7 +35,7 @@ import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { ChartState } from '../explore/types';
 import { InitialState } from './features/selectors/types';
 import { OrdersStateType } from './reducers/ordersSlice';
-import { SelectionSetsState } from './reducers/selectionSetsSlice';
+import { SelectionSetsSliceState } from './reducers/selectionSetsSlice';
 import { CustomizeStateType } from './reducers/customizeSlice';
 import { FactsState } from './features/facts/types';
 
@@ -173,7 +173,7 @@ export type RootState = {
   nativeFilters: NativeFiltersState;
   user: UserWithPermissionsAndRoles;
   orders: OrdersStateType;
-  selectionSets: SelectionSetsState;
+  selectionSets: SelectionSetsSliceState;
   customizeOptions: CustomizeStateType;
   facts: FactsState;
 };

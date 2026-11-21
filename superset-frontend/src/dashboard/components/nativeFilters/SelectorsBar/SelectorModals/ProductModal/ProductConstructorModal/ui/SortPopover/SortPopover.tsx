@@ -19,6 +19,7 @@ import { useMarketPeriodOptions } from 'src/dashboard/components/nativeFilters/S
 import {
   prepareOptionsForSelector,
   prepareTreeItems,
+  prepareRatingFacts,
 } from '../../../../../RatingPopover/utils';
 import { ObjectRawOption, RawOption } from '../../../../../RatingPopover/types';
 import {
@@ -27,8 +28,6 @@ import {
   getDefaultSortData,
   LABEL_WIDTH,
   SELECT_WIDTH,
-  SORT_FACT_EXT_CODES,
-  SORT_FACT_LABELS,
 } from './const';
 import { getSortFromStorage, saveSort } from './sortStorage';
 import { SortData } from './types';
@@ -44,11 +43,25 @@ interface SortPopoverProps {
 }
 
 const Header = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: ${({ theme }) => theme.gridUnit * 3}px;
   font-size: ${({ theme }) => theme.typography.sizes.l}px;
   font-weight: ${({ theme }) => theme.typography.weights.medium};
   background: ${({ theme }) => theme.colors.grayscale.light4};
   border-bottom: 1px solid ${({ theme }) => theme.colors.grayscale.light3};
   padding: ${({ theme }) => theme.gridUnit * 4}px;
+`;
+
+const StyledCloseIcon = styled(Icons.Close)`
+  color: ${({ theme }) => theme.colors.grayscale.light1};
+  cursor: pointer;
+  transition: color 0.3s;
+  padding-top: ${({ theme }) => theme.gridUnit}px;
+  &:hover {
+    color: ${({ theme }) => theme.colors.grayscale.base};
+  }
 `;
 
 const Body = styled.div`
@@ -145,13 +158,15 @@ const SortPopoverInner = forwardRef<SortPopoverHandle, SortPopoverProps>(
     const restoredContextRef = useRef<string | null>(null);
     const snapshotRef = useRef<SortData | null>(null);
 
+    // читаем все факты из redux
+    const factsByOrder = useSelector(
+      state => state.customizeOptions.factsByOrder,
+    );
+
+    // базовые факты с name_rating, отсортированные по display_order_rating
     const measures: ObjectRawOption[] = useMemo(
-      () =>
-        SORT_FACT_EXT_CODES.map(code => ({
-          label: t(SORT_FACT_LABELS[code]),
-          value: code,
-        })),
-      [],
+      () => prepareRatingFacts(Array.isArray(factsByOrder) ? factsByOrder : []),
+      [factsByOrder], // следим за изменением factsByOrder
     );
 
     const markets = useMemo(
@@ -184,6 +199,21 @@ const SortPopoverInner = forwardRef<SortPopoverHandle, SortPopoverProps>(
       restoredContextRef.current = contextId;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [contextId]);
+
+    // подставляем первый доступный факт, если выбранного нет в списке
+    useEffect(() => {
+      if (!measures.length) {
+        return;
+      }
+      setData(
+        (
+          prev, // считаем новое значение на основе предыдущего
+        ) =>
+          measures.some(m => m.value === prev.measure) // если среди выбранный факт m.value есть среди measures
+            ? prev
+            : { ...prev, measure: String(measures[0].value) }, // если нет, подставляем первый доступный
+      );
+    }, [measures]); // следим за измненением measures, чтобы перерисоваться
 
     useEffect(() => {
       const periodKey = (periods[0] as any)?.value;
@@ -289,7 +319,14 @@ const SortPopoverInner = forwardRef<SortPopoverHandle, SortPopoverProps>(
         disabled={disabled}
         overlay={
           opened ? (
-            <AntdCard title={<Header>{t('Sort products')}</Header>}>
+            <AntdCard
+              title={
+                <Header>
+                  {t('Sort products')}
+                  <StyledCloseIcon iconSize="l" onClick={handleCancel} />
+                </Header>
+              }
+            >
               <Body>
                 <Row>
                   <Label disabled={data.byAlphabet}>{t('by measure')}</Label>
@@ -353,7 +390,7 @@ const SortPopoverInner = forwardRef<SortPopoverHandle, SortPopoverProps>(
       >
         <Tooltip title={t('Sort')}>
           <StyledSortButton
-            onClick={handleOpen}
+            onClick={opened ? handleCancel : handleOpen}
             disabled={disabled}
             aria-label="SortSelection"
           >

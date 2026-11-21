@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { t } from '@superset-ui/core';
 import { message } from 'antd';
 import {
+  getSelectionSet,
   getSelectionSets,
   getSelectionSetValue,
 } from '../components/nativeFilters/SelectorsBar/SelectorsSet/api/selectorsSetApi';
@@ -9,20 +10,25 @@ import {
   SelectionApiType,
   SelectionModeType,
   UserSelectorsSet,
+  UserSelectorsSetWithValue,
 } from '../components/nativeFilters/SelectorsBar/SelectorsSet/types';
 import {
   selectionTypeMap,
   setSelectionMode,
 } from '../components/nativeFilters/constants';
 import { RootState } from '../../views/store';
-import { getSelectionsFromStorage } from './utils/utils';
+import {
+  getSelectionsFromStorage,
+  getSelectionsRestoreKey,
+  SelectionsKeyArgs,
+} from './utils/utils';
 
 export type SelectionSetState = {
   options: {
     mySets: UserSelectorsSet[];
     sharedSets: UserSelectorsSet[];
   };
-  selectedValue: UserSelectorsSet | null;
+  selectedValue: UserSelectorsSetWithValue | null;
   loading: boolean;
   error: string | null;
 };
@@ -35,6 +41,17 @@ export type SelectionSetsState = {
   [setSelectionMode.period]: SelectionSetState;
 };
 
+// Восстановление выборок из localStorage для ключа пользователь:компания:ордер.
+// Дашборд собирает селекторы только после него, иначе выборка теряется
+export type SelectionsRestoreState = {
+  key: string | null;
+  status: 'idle' | 'pending' | 'done';
+};
+
+export type SelectionSetsSliceState = SelectionSetsState & {
+  restore: SelectionsRestoreState;
+};
+
 const initialSelectionState: SelectionSetState = {
   options: {
     mySets: [],
@@ -45,12 +62,13 @@ const initialSelectionState: SelectionSetState = {
   error: null,
 };
 
-const initialState: SelectionSetsState = {
+const initialState: SelectionSetsSliceState = {
   [setSelectionMode.market]: initialSelectionState,
   [setSelectionMode.marketAll]: initialSelectionState,
   [setSelectionMode.product]: initialSelectionState,
   [setSelectionMode.productAll]: initialSelectionState,
   [setSelectionMode.period]: initialSelectionState,
+  restore: { key: null, status: 'idle' },
 };
 
 type FetchArgs = {
@@ -73,7 +91,7 @@ export const fetchSelectionSets = createAsyncThunk<
 });
 
 export const fetchAndSetSelection = createAsyncThunk<
-  UserSelectorsSet,
+  UserSelectorsSetWithValue,
   { selectionId: number; selectionType: SelectionModeType }
 >(
   'selectionSets/fetchAndSetSelection',
@@ -97,9 +115,26 @@ export const fetchAndSetSelection = createAsyncThunk<
   },
 );
 
+export const restoreSelection = createAsyncThunk<
+  UserSelectorsSetWithValue,
+  SelectionsKeyArgs & { selectionType: SelectionModeType; selectionId: number }
+>('selectionSets/restoreSelection', async ({ selectionId, userId }) => {
+  const set = await getSelectionSet(selectionId);
+  return {
+    id: set.id,
+    name: set.name,
+    updated_at: set.updated_at,
+    value_type: set.value_type,
+    is_mine: set.owner_id === userId,
+    is_shared: set.is_shared,
+    is_shared_internal: set.is_shared_internal,
+    selectors_value: set.selectors_value,
+  };
+});
+
 export const restoreSelectionsFromStorage = createAsyncThunk<
   void,
-  { userId: number; companyId: number; orderId: number }
+  SelectionsKeyArgs
 >(
   'selectionSets/restoreFromStorage',
   async ({ userId, companyId, orderId }, { dispatch }) => {
@@ -110,18 +145,35 @@ export const restoreSelectionsFromStorage = createAsyncThunk<
     ) as [SelectionModeType, number][];
 
     await Promise.all(
-      entries.map(([selectionType]) =>
-        dispatch(fetchSelectionSets({ companyId, orderId, selectionType })),
-      ),
-    );
-
-    await Promise.all(
       entries.map(([selectionType, selectionId]) =>
-        dispatch(fetchAndSetSelection({ selectionType, selectionId })),
+        dispatch(
+          restoreSelection({
+            userId,
+            companyId,
+            orderId,
+            selectionType,
+            selectionId,
+          }),
+        ),
       ),
     );
   },
 );
+
+// Результаты устаревшего восстановления (ордер успели сменить) не в счёт
+const isCurrentRestore = (
+  state: SelectionSetsSliceState,
+  args: SelectionsKeyArgs,
+) => state.restore.key === getSelectionsRestoreKey(args);
+
+const finishRestore = (
+  state: SelectionSetsSliceState,
+  args: SelectionsKeyArgs,
+) => {
+  if (isCurrentRestore(state, args)) {
+    state.restore.status = 'done';
+  }
+};
 
 export const selectionSetsSlice = createSlice({
   name: 'selectionSets',
@@ -166,17 +218,25 @@ export const selectionSetsSlice = createSlice({
         const { selectionType } = action.meta.arg;
         const { mySets, sharedSets } = action.payload;
         const selectionState = state[selectionType];
+        const { selectedValue } = selectionState;
 
         selectionState.loading = false;
         selectionState.options = { mySets, sharedSets };
 
-        const preservedSelection = selectionState.selectedValue
+        const preservedSelection = selectedValue
           ? [...mySets, ...sharedSets].find(
-              option => option.id === selectionState.selectedValue?.id,
+              option => option.id === selectedValue.id,
             )
           : null;
 
-        selectionState.selectedValue = preservedSelection ?? null;
+        // В списке выборки приходят без selectors_value: значение,
+        // загруженное fetchAndSetSelection, переносим, иначе оно теряется
+        selectionState.selectedValue = preservedSelection
+          ? {
+              ...preservedSelection,
+              selectors_value: selectedValue?.selectors_value,
+            }
+          : null;
       })
       .addCase(fetchSelectionSets.rejected, (state, action) => {
         const { selectionType } = action.meta.arg;
@@ -193,6 +253,34 @@ export const selectionSetsSlice = createSlice({
       })
       .addCase(fetchAndSetSelection.rejected, () => {
         message.warning(t('Failed to load saved selection value'), 3);
+      })
+      .addCase(restoreSelection.pending, (state, action) => {
+        state[action.meta.arg.selectionType].loading = true;
+      })
+      .addCase(restoreSelection.fulfilled, (state, action) => {
+        const selectionState = state[action.meta.arg.selectionType];
+        selectionState.loading = false;
+        if (isCurrentRestore(state, action.meta.arg)) {
+          selectionState.selectedValue = action.payload;
+        }
+      })
+      .addCase(restoreSelection.rejected, (state, action) => {
+        state[action.meta.arg.selectionType].loading = false;
+        if (isCurrentRestore(state, action.meta.arg)) {
+          message.warning(t('Failed to load saved selection value'), 3);
+        }
+      })
+      .addCase(restoreSelectionsFromStorage.pending, (state, action) => {
+        state.restore = {
+          key: getSelectionsRestoreKey(action.meta.arg),
+          status: 'pending',
+        };
+      })
+      .addCase(restoreSelectionsFromStorage.fulfilled, (state, action) => {
+        finishRestore(state, action.meta.arg);
+      })
+      .addCase(restoreSelectionsFromStorage.rejected, (state, action) => {
+        finishRestore(state, action.meta.arg);
       });
   },
 });

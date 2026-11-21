@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from superset.constants import EXCEL_EXPORT_DEFAULT_REMOVE
 from superset.korus_plugin.excel.excel_typing import FormData, VizParams
 from superset.korus_plugin.excel.export_context import ExportContext
 from superset.korus_plugin.excel.helpers import (
@@ -16,7 +17,7 @@ from superset.korus_plugin.excel.processors.fact_limits import (
 )
 
 if TYPE_CHECKING:
-    from pandas import DataFrame
+    from pandas import DataFrame, Series
 
 # структурная заглушка на случай, когда экспорт вызван без korus_export_info
 _EMPTY_EXPORT_INFO = {
@@ -25,6 +26,13 @@ _EMPTY_EXPORT_INFO = {
         "products": {"items": [{"key": "", "label": ""}]},
     }
 }
+
+
+def _items_with_totals_first(selectors: dict, name: str) -> list[dict[str, str]]:
+    # 100% элементы первыми, как в общей сортировке (headers.py)
+    totals = selectors.get(f"{name}_100", {}).get("items", [])
+    total_keys = {item["key"] for item in totals}
+    return totals + [item for item in selectors.get(name, {}).get("items", []) if item["key"] not in total_keys]
 
 
 def _process_viz_params_bar_custom_stack(form_data: FormData, context: ExportContext) -> VizParams:
@@ -85,8 +93,11 @@ def _process_viz_params_bar_custom_stack(form_data: FormData, context: ExportCon
     if stackDimensionSubstitute:
         result["stackDimensionSubstitute"] = stackDimensionSubstitute
 
+    market_items = _items_with_totals_first(_korus_export_info["selected_selectors"], "markets")
+    product_items = _items_with_totals_first(_korus_export_info["selected_selectors"], "products")
+
     column_map_key = "key" if stackDimensionSubstitute else "label"
-    result["excelDataframeSorting"]["columnSort"] = build_map(_korus_export_info["selected_selectors"]["markets"]["items"], column_map_key)
+    result["excelDataframeSorting"]["columnSort"] = build_map(market_items, column_map_key)
 
     # dimensionSubstitute -> product
     dimensionSubstitute = form_data.get("dimensionSubstitute", None)
@@ -94,7 +105,11 @@ def _process_viz_params_bar_custom_stack(form_data: FormData, context: ExportCon
         result["dimensionSubstitute"] = dimensionSubstitute
 
     index_map_key = "key" if dimensionSubstitute else "label"
-    result["excelDataframeSorting"]["indexSort"] = build_map(_korus_export_info["selected_selectors"]["products"]["items"], index_map_key)
+    result["excelDataframeSorting"]["indexSort"] = build_map(product_items, index_map_key)
+
+    # карты по тегу: значения вида "fulldesc|<--|prod_tag" сопоставляем по key
+    result["indexSortByKey"] = build_map(product_items, "key")
+    result["columnSortByKey"] = build_map(market_items, "key")
 
     useFacts = form_data.get("useFacts", False)
     if useFacts:
@@ -106,6 +121,12 @@ def _process_viz_params_bar_custom_stack(form_data: FormData, context: ExportCon
     result["factLimitBy"] = extract_fact_limit_by(form_data, default="dimensions")
 
     return result
+
+
+def _selector_positions(values: Series, label_map: dict[str, int], key_map: dict[str, int]) -> Series:
+    # тег после "|<--|" надёжнее имени: имя форматируется уже после сортировки
+    by_key = values.str.partition(EXCEL_EXPORT_DEFAULT_REMOVE)[2].map(key_map)
+    return by_key.fillna(values.map(label_map)).fillna(9999999)
 
 
 def _process_viz_type_bar_custom_stack(df: DataFrame, viz_params: VizParams) -> DataFrame:
@@ -136,23 +157,25 @@ def _process_viz_type_bar_custom_stack(df: DataFrame, viz_params: VizParams) -> 
     index_sort_column = group_column_2_sub if group_column_2_sub else group_column_2
     column_sort_column = group_column_1_sub if group_column_1_sub else group_column_1
 
-    # ограничение количества элементов (Fact limits) до сортировки:
-    # dimensions = серии-стеки, axis_level_1 = периоды, axis_level_2 = группы оси
+    # добавим колонки сортировки
+    long_df[index_sort_name] = _selector_positions(long_df[index_sort_column], index_sort_map, viz_params["indexSortByKey"])
+    long_df[column_sort_name] = _selector_positions(long_df[column_sort_column], column_sort_map, viz_params["columnSortByKey"])
+    long_df[period_sort_name] = long_df[period_column].map(period_sort_map).fillna(9999999)
+
+    # ограничение количества элементов (Fact limits) по итоговому порядку: 100% стоят
+    # первыми и всегда проходят. dimensions = серии-стеки, axis_level_1 = периоды, axis_level_2 = группы оси
     fact_limit = viz_params["factLimit"]
     if fact_limit:
         fact_limit_by = viz_params["factLimitBy"]
         if fact_limit_by == "axis_level_1":
-            fact_limit_column = period_column
+            fact_limit_column, fact_limit_sort = period_column, period_sort_name
         elif fact_limit_by == "axis_level_2":
-            fact_limit_column = column_sort_column
+            fact_limit_column, fact_limit_sort = column_sort_column, column_sort_name
         else:
-            fact_limit_column = index_sort_column
-        long_df = limit_long_df_by_column(long_df, fact_limit_column, fact_limit)
-
-    # добавим колонки сортировки и производим сортировку
-    long_df[index_sort_name] = long_df[index_sort_column].map(index_sort_map).fillna(9999999)
-    long_df[column_sort_name] = long_df[column_sort_column].map(column_sort_map).fillna(9999999)
-    long_df[period_sort_name] = long_df[period_column].map(period_sort_map).fillna(9999999)
+            fact_limit_column, fact_limit_sort = index_sort_column, index_sort_name
+        long_df = limit_long_df_by_column(
+            long_df.sort_values(fact_limit_sort, kind="stable"), fact_limit_column, fact_limit
+        )
 
     long_df = long_df.sort_values(by=[index_sort_name, column_sort_name, period_sort_name], ascending=True)
 
@@ -183,3 +206,4 @@ def _process_viz_type_bar_custom_stack(df: DataFrame, viz_params: VizParams) -> 
     long_df = long_df.droplevel(drop_column_list, axis='columns')
 
     return long_df
+

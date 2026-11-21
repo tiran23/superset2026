@@ -1,5 +1,8 @@
 from marshmallow import fields, Schema, EXCLUDE, validate
 
+from superset.user_saves.constants import DEFAULT_ORDER_BY, USER_SELECTORS_ORDER_BY
+from superset.user_saves.schemas import UserSavesListBodySchema
+
 
 class UserSelectorsCreateSchema(Schema):
     """Schema for creating a favourite"""
@@ -51,6 +54,14 @@ class UserSelectorsGetListQuerySchema(Schema):
     dashboard_id = fields.Integer(required=False, allow_none=True, missing=None)
     order_id = fields.Integer(required=False, allow_none=True, missing=None)
     company_id = fields.Integer(required=False, allow_none=True, missing=None)
+
+class UserSelectorsListBodySchema(UserSavesListBodySchema):
+    """Body of "My saves" list for user selectors"""
+    order_by = fields.String(
+        required=False,
+        missing=DEFAULT_ORDER_BY,
+        validate=validate.OneOf(USER_SELECTORS_ORDER_BY),
+    )
 
 class UserSelectorsCopyTypeSchema(Schema):
     """Schema for copy/deep_copy request body"""

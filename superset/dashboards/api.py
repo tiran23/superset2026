@@ -859,7 +859,7 @@ class DashboardRestApi(BaseSupersetModelRestApi):
             # Возвращаем файл
             response = Response(image_data, mimetype=mime_type)
             response.headers["Content-Disposition"] = "inline"
-            response.headers["Cache-Control"] = "public, max-age=86400"
+            response.headers["Cache-Control"] = "private, max-age=86400"
             return response
         except Exception as ex:
             logger.exception("Error serving custom dashboard image")

@@ -147,6 +147,8 @@ export const calculateColumnsValues = (
   // Ниже набор пользовательских флагов, которые включают/отключают этапы
   // трансформации. Храним их в локальных константах для читаемости.
   const hidePrevInResult = formData.hide_prev_in_result || false;
+  const hideComparisonPrevInResult =
+    formData.hide_comparison_prev_in_result || false;
   const needFullfill = formData.need_fullfill || false;
   const needTransferPrevToCur = formData.need_transfer_prev_to_cur || false;
   const dropPrevInTransfer = formData.drop_prev_in_transfer || false;
@@ -714,6 +716,20 @@ export const calculateColumnsValues = (
     }
   }
 
+  // Скрываем comparison_period_prev строки из выдачи, если включен флаг.
+  if (hideComparisonPrevInResult) {
+    if (formData.useGroups && state.selectors?.groupsEnabled) {
+      filteredItems.forEach(item => {
+        if (comparisonPeriodPrevListSet.has(item[coordinateKeys.period])) {
+          item.needToDrop = true;
+        }
+      });
+    } else {
+      filteredItems = filteredItems.filter(
+        item => !comparisonPeriodPrevListSet.has(item[coordinateKeys.period]),
+      );
+    }
+  }
   // Если "показывать null-факты" выключено - заменяем null на 0
   // только в ключах периодных значений (_CUR/_COMP).
   if (!formData.show_null_facts) {

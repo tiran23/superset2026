@@ -24,6 +24,7 @@ const initialState: FactsState = {
   hasMissingBaseFacts: false,
   groupSwaps: [],
   tempGroupSwaps: [],
+  hoveredSliceIds: [],
 };
 
 export const factsSlice = createSlice({
@@ -127,6 +128,9 @@ export const factsSlice = createSlice({
     setShowTitleFlag: (state, action: PayloadAction<boolean>) => {
       state.showSliceTitle = action.payload;
     },
+    setHoveredSwapSlices: (state, action: PayloadAction<number[]>) => {
+      state.hoveredSliceIds = action.payload;
+    },
   },
 });
 
@@ -141,6 +145,7 @@ export const {
   setUseGroupSwaps,
   selectTempGroupSwap,
   setHasMissingBaseFacts,
+  setHoveredSwapSlices,
 } = factsSlice.actions;
 
 export default factsSlice.reducer;

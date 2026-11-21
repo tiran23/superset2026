@@ -18,7 +18,11 @@
  */
 import { t } from '@superset-ui/core';
 import { InitialState } from 'src/dashboard/features/selectors/types';
-import { FactFilter } from 'src/dashboard/reducers/customizeSlice';
+import {
+  ColorBindingConfig,
+  ColorBindingSource,
+  DEFAULT_COLOR_BINDING,
+} from 'src/dashboard/reducers/customizeSlice';
 
 export type SelectorRowConfig = {
   isActive: boolean;
@@ -52,6 +56,9 @@ export type ModalConfig = {
   groupsEnabled: boolean;
   showSliceTitle: boolean;
   factsFiltersEnabled: boolean;
+  byodEnabled: boolean;
+  colorBindingEnabled: boolean;
+  colorBindingSource: ColorBindingSource;
 };
 
 export type SelectorKey = keyof Pick<
@@ -87,7 +94,10 @@ export type Action =
   | { type: 'SET_ONLY_ADVANCED'; value: boolean }
   | { type: 'SET_SHOW_SLICE_TITLE'; value: boolean }
   | { type: 'RESET'; config: ModalConfig }
-  | { type: 'SET_FACTS_FILTERS_ENABLED'; value: boolean };
+  | { type: 'SET_FACTS_FILTERS_ENABLED'; value: boolean }
+  | { type: 'SET_BYOD_ENABLED'; value: boolean }
+  | { type: 'SET_COLOR_BINDING_ENABLED'; value: boolean }
+  | { type: 'SET_COLOR_BINDING_SOURCE'; value: ColorBindingSource };
 
 export function reducer(state: ModalConfig, action: Action): ModalConfig {
   switch (action.type) {
@@ -150,6 +160,18 @@ export function reducer(state: ModalConfig, action: Action): ModalConfig {
     case 'SET_FACTS_FILTERS_ENABLED': {
       return { ...state, factsFiltersEnabled: action.value };
     }
+    case 'SET_BYOD_ENABLED': {
+      return {
+        ...state,
+        byodEnabled: action.value,
+      };
+    }
+    case 'SET_COLOR_BINDING_ENABLED': {
+      return { ...state, colorBindingEnabled: action.value };
+    }
+    case 'SET_COLOR_BINDING_SOURCE': {
+      return { ...state, colorBindingSource: action.value };
+    }
     case 'RESET': {
       return action.config;
     }
@@ -187,6 +209,8 @@ export function toModalConfig(
   groupsEnabled: boolean,
   showSliceTitle: boolean,
   factsFiltersEnabled: boolean,
+  byodEnabled: boolean,
+  colorBinding: ColorBindingConfig = DEFAULT_COLOR_BINDING,
 ): ModalConfig {
   return {
     market: {
@@ -227,5 +251,8 @@ export function toModalConfig(
     groupsEnabled,
     showSliceTitle,
     factsFiltersEnabled,
+    byodEnabled,
+    colorBindingEnabled: colorBinding.enabled,
+    colorBindingSource: colorBinding.source,
   };
 }

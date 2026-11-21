@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
 import requests
 from flask import g, request, Response
@@ -24,12 +25,11 @@ import copy
 
 logger = logging.getLogger(__name__)
 
-# Гейтвей AI-анализа в Yandex Cloud: принимает конверт с почтой и данными
-# дашборда, отвечает сразу, PDF пользователю присылает сам
-AI_GATEWAY_URL = (
-    "https://d5d2e4tmajd9rq31m1kk.xxg4zr82.apigw.yandexcloud.net/v1/dashboard-analyses"
-)
-AI_GATEWAY_API_KEY = "bia_static-test_fWKzqhdiw-ZB56OGFXDkboMJdcAaa114"
+# Гейтвей AI-анализа в Yandex Cloud: адрес и ключ приезжают из Vault,
+AI_GATEWAY_HOST = os.environ.get("AI_GATEWAY_URL", "").rstrip("/")
+AI_GATEWAY_PATH = "/v1/dashboard-analyses"
+AI_GATEWAY_URL = f"{AI_GATEWAY_HOST}{AI_GATEWAY_PATH}" if AI_GATEWAY_HOST else ""
+AI_GATEWAY_API_KEY = os.environ.get("AI_GATEWAY_API_KEY", "")
 AI_GATEWAY_TIMEOUT = 30
 
 
@@ -268,6 +268,10 @@ class KorusDashboardRestApi(BaseSupersetApi):
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
+
+        if not AI_GATEWAY_URL or not AI_GATEWAY_API_KEY:
+            logger.error("AI gateway is not configured: check Vault secrets")
+            return self.response(502, message="AI-сервис не настроен")
 
         try:
             gateway_response = requests.post(

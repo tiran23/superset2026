@@ -10,7 +10,7 @@ const findScrollParent = (el: HTMLElement): HTMLElement => {
   return el;
 };
 
-export const useFindScrollbarWidth = () => {
+export const useScrollbarWidth = () => {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

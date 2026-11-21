@@ -293,12 +293,6 @@ FACTS_COLUMNS_MAPPING = {
     "kgl": "E",
 }
 
-# Факты, доступные для сортировки в конструкторе продукта (ext_code из
-# bi_fact_list). Временный белый список: когда в справочнике появится флаг
-# доступности факта для сортировки, источником правды станет он, а эта
-# константа и её зеркало на фронте (SORT_FACT_EXT_CODES) уйдут.
-SORTING_FACTS = {"V", "U", "E"}
-
 SELECTOR_COLUMNS = {
         "Period_order": ["per_tag"],
         "Period_order names": ["per_name"],
@@ -505,8 +499,8 @@ BI_FACTS_COLUMNS_FOR_JSON = [
     "source_data_column", "show_estimation_mark",
     "name_rating", "display_order_rating",
 ]
-EXPORT_IMPORT_BI_FACTS_VERSION = "1.0.2"
 EXPORT_IMPORT_FACT_FOLDERS_VERSION = "1.0.0"
+EXPORT_IMPORT_BI_FACTS_VERSION = "1.0.2"
 IMPORT_STATUS_MAPPING = {
     "CHECKED": "checked",
     "IMPORTED": "imported",
@@ -557,6 +551,7 @@ PRODUCT_SELECTOR_NAME = "Product" # имя селектора продуктов
 PROD_NAME_MOD = "prod_name_mod" # колонка с измененным именем продукта
 PROD_LEVEL_NAME_MOD = "prod_level_name_mod" # колонка с измененным именем уровня продукта
 CHARS_SELECTOR_NAME = "prod_chars"  # имя селектора плавающих характеристик продуктов
+ITEM_LEVEL_NAME = "ITEM" # название последнго уровеня в иерархии продуктов
 
 # уникальная колонка в virtual_table_data для маркировки типа периода
 VIRTUAL_TABLE_PERIOD_TYPE_COLUMN = "korus_period_type"
@@ -565,6 +560,7 @@ VIRTUAL_TABLE_PERIOD_TYPE_COMPARISON = "comparison_period"
 VIRTUAL_TABLE_PERIOD_TYPE_UNKNOWN = "unknown_period"
 
 CHAR_SOFT_EMPTY = "SOFT CHAR WO GROUP"  # Заменитель для пустых значений в характеристиках продуктов
+CHAR_SOFT_NA = "NA"
 
 TABLE_COLUMN_TYPE_MAPPING = {
     "iddb": "INT64",

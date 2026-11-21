@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Union
+from typing import Any, Optional, Union
 import copy
 
 from superset import security_manager
@@ -16,6 +16,8 @@ from superset.user_selectors.constants import ShareType
 from superset.user_custom_selectors.services import UserCustomSelectorsRepository
 from superset.korus_plugin.custom_models import UserCustomSelectors, CustomProducts
 from superset.korus_plugin.exceptions import NotFoundError, ForbiddenError
+from superset.user_saves.constants import build_actions
+from superset.user_saves.services.saves_access import SavesAccess
 from superset.user_custom_selectors.constants import (
     AccessiblePairs,
     UserCustomSelectorCreateData,
@@ -253,6 +255,54 @@ class UserCustomSelectorsHelpers:
         finally_result["available_custom_count"] = max(0, limit_custom - created_custom)
 
         return finally_result
+
+    def get_user_saves(
+        self, user_id: UserId, query_params: dict[str, Any], body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """
+        Page of user custom selectors for "My saves" page with counters and limit.
+
+        Raises:
+            FilterParamsError: invalid filter_params
+        """
+        page = self.user_custom_selectors_repository.get_user_saves_page(
+            user_id=user_id,
+            access=SavesAccess(),
+            search_string=query_params["search_string"],
+            filter_params=body["filter_params"],
+            order_by=body["order_by"],
+            page_number=query_params["page_number"],
+            page_size=query_params["page_size"],
+        )
+        _, created_count = self.__can_create_user_selector(user_id)
+
+        return {
+            "count": page["count"],
+            "selectable_ids": page["selectable_ids"],
+            "created_count": created_count,
+            "limit": self.__get_limit_user_custom_selectors_owned(user_id),
+            "result": [self._build_user_saves_item(row) for row in page["rows"]],
+        }
+
+    @staticmethod
+    def _build_user_saves_item(row: Any) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "name": row.name,
+            "updated_at": row.updated_at,
+            "owner_username": row.owner_username,
+            "is_mine": row.is_mine,
+            "is_shared": row.is_shared,
+            "is_shared_internal": row.is_shared_internal,
+            "value_type": row.value_type.value,
+            "order": {"id": row.order_id, "name": row.order_name, "available": row.order_available},
+            "company": {
+                "id": row.company_id,
+                "name": row.company_name,
+                "available": row.company_available,
+            },
+            "actions": build_actions(row.is_mine, row.available, can_open=False),
+        }
 
     def _validate_get_query_params(self, query_params: QueryParams) -> None:
         """

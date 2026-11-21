@@ -16,6 +16,8 @@ const BiFactsTableWrapper = styled.div`
     overflow: visible;
     text-overflow: clip;
     vertical-align: top;
+    user-select: text;
+    -webkit-user-select: text;
   }
 `;
 
@@ -24,6 +26,8 @@ const WrappedCellText = styled.span`
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
 `;
 
 const renderWrappedText = (value?: React.ReactNode) => {

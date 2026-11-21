@@ -1,3 +1,4 @@
+import { resolveSortByFactOnFormData } from './resolveSortByFact';
 import { FactColumn, FactGroup, FactsState, SwapData } from './types';
 
 /**
@@ -51,9 +52,8 @@ function applySwapHandler(
 ): Record<string, any> {
   const nextFormData: Record<string, any> = { ...formData };
 
-  // В плейсхолдере может быть выбрано несколько фактов (dashboardCount > 1)
   const selectedValues = swaps
-    .flatMap(s => {
+        .flatMap(s => {
       const availableValues = [s.defaultValue, ...s.swapValues];
 
       return (s.selectedSwapIds ?? []).map(id =>
@@ -155,7 +155,7 @@ export const factsApplier = (formData: any, facts: FactsState) => {
 
   const foundChartSwap = chartSwaps.find(s => +s.sliceId === formData.slice_id);
   if (!foundChartSwap) {
-    return nextFormData;
+    return resolveSortByFactOnFormData(nextFormData, chartSwaps);
   }
 
   const touchedFormDataKeys = Array.from(
@@ -178,5 +178,5 @@ export const factsApplier = (formData: any, facts: FactsState) => {
     );
   });
 
-  return nextFormData;
+  return resolveSortByFactOnFormData(nextFormData, chartSwaps);
 };

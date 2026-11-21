@@ -7,6 +7,7 @@ from flask import g, Response, request
 from flask_appbuilder.api import expose, safe, rison
 from flask_login import login_required
 from flask_jwt_extended.exceptions import NoAuthorizationError
+import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session
@@ -37,7 +38,7 @@ from .schemas import (UserCompaniesResponseSchema,
 from superset import appbuilder, security_manager, db
 from ..constants import PRODUCT_SELECTOR_NAME, TARGET_DATASOURCE_COLUMNS_ADV, \
     TARGET_DATASOURCE, DATASOURCE_TYPE, PERIOD_MAPPING_SELECTOR, SELECTOR_DATASOURCES, \
-    CUSTOM_PERIOD_SEPARATOR, SORTING_FACTS
+    CUSTOM_PERIOD_SEPARATOR, SOFT_CHARS_ORDER_TABLE
 from ..daos.datasource import Datasource, DatasourceDAO
 from ..daos.exceptions import DatasourceTypeNotSupportedError, DatasourceNotFound
 from ..exceptions import SupersetSecurityException, SupersetException
@@ -583,26 +584,31 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
             if payload is None:
                 return self.response(400, message="Invalid request: JSON body required")
             rls_restriction = payload.get('rls_restriction', None)
-            prod_hier_level = payload.get('prod_hier_level', None)
             prod_tags = payload.get('prod_tags', [])
 
             if not isinstance(rls_restriction, dict):
                 return self.response(400, message="Missing or invalid 'rls_restriction'")
 
-            if prod_hier_level is None:
-                return self.response(400, message="Missing 'prod_hier_level'")
+            if not prod_tags:
+                return self.response(200, result={})
 
-            from superset.constants import CHARS_SELECTOR_NAME
-            datasource, database = KorusUtils.get_selectable_by_name(CHARS_SELECTOR_NAME)
+            prod_db, schema = KorusUtils.get_product_order_db()
 
-            if isinstance(datasource, Response):
-                return datasource
+            soft_tbl = sa.table(SOFT_CHARS_ORDER_TABLE)
+            soft_tbl.schema = schema
+
+            chars_ds = sa.select(
+                sa.column("order_id"),
+                sa.column("prod_tag"),
+                sa.column("char_name"),
+                sa.column("char_val_name"),
+            ).select_from(soft_tbl)
 
             result = KorusUtils.get_available_chars(
-                char_ds=datasource,
-                char_db=database,
+                char_ds=chars_ds,
+                char_db=prod_db,
                 rls_restriction=rls_restriction,
-                prod_hier_level=prod_hier_level,
+                prod_hier_level=None,
                 prod_tags=prod_tags,
             )
             return KorusUtils.json_response(result, status=200)
@@ -885,7 +891,10 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
                   properties:
                     fact:
                       type: string
-                      description: ext_code факта из bi_fact_list ('V' | 'U' | 'E')
+                      description: |
+                        ext_code базового факта из справочника bi_fact_list
+                        (fact_type = "Базовый"). Допустимые значения зависят
+                        от выбранного ордера — см. /api/v1/bi_facts/by-order.
                     selected_market:
                       type: string
                       description: mkt_tag выбранного рынка
@@ -951,7 +960,7 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
             200:
               description: Values fetched for the requested positions
             400:
-              description: Invalid request or unsupported fact
+              description: Invalid request, unsupported fact, or fact not available for sorting
             403:
               description: Permission denied
             404:
@@ -974,12 +983,6 @@ class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
                 return self.response(400, message=f"Missing required field: {field}")
 
         fact = json_body["fact"]
-        if fact not in SORTING_FACTS:
-            return self.response(
-                400,
-                message=f"Invalid value for 'fact': {fact}. "
-                f"Allowed values: {', '.join(sorted(SORTING_FACTS))}",
-            )
 
         mode = json_body.get("mode", "advanced")
         if mode not in ("basic", "advanced"):
@@ -1576,7 +1579,9 @@ class BooksRestApi(BaseSupersetApi):
                     if _desc:
                         dashboard_description, _has_image = _desc
                         if _has_image:
-                            dashboard_image_url = f"/api/v1/dashboard/{dash_obj.id}/custom_image/"
+                            dashboard_image_url = Dashboard.custom_image_url(
+                                dash_obj.id, dash_obj.changed_on
+                            )
 
                     chapter_dict['dashboards'].append({
                         'id': dash_obj.id,
@@ -1684,7 +1689,9 @@ class BooksRestApi(BaseSupersetApi):
                 if desc_record:
                     dashboard_description = desc_record.description
                     if desc_record.image:
-                        dashboard_image_url = f"/api/v1/dashboard/{dash_obj.id}/custom_image/"
+                        dashboard_image_url = Dashboard.custom_image_url(
+                            dash_obj.id, dash_obj.changed_on
+                        )
 
                 dashboards_data.append({
                     'id': dash_obj.id,

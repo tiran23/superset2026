@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState, useEffect } from 'react';
 import { ResizeCallback, ResizeStartCallback } from 're-resizable';
 import cx from 'classnames';
 import { useSelector } from 'react-redux';
@@ -24,6 +24,7 @@ import { applyHundredPercentSelectorFallback, css } from '@superset-ui/core';
 import { DashboardLayout, LayoutItem, RootState } from 'src/dashboard/types';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import Chart from 'src/dashboard/containers/Chart';
+import { findAxisAlignGroup } from 'src/dashboard/features/axisAlign';
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
 import { Draggable } from 'src/dashboard/components/dnd/DragDroppable';
 import ChartHeightModeControls, {
@@ -49,6 +50,10 @@ import {
   GRID_MIN_COLUMN_COUNT,
   GRID_MIN_ROW_UNITS,
 } from 'src/dashboard/util/constants';
+import {
+  getClampedSelectorOptionsForByod,
+  isByodLayoutActive,
+} from 'src/dashboard/features/byod';
 import { periodValueType, periodGranularity } from '../nativeFilters/constants';
 import { formatFulldesc } from '../nativeFilters/FilterBar/utils';
 import { getProductDataTag } from '../nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
@@ -316,6 +321,28 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const customizeOptions = useSelector(
     (state: RootState) => state.customizeOptions,
   );
+  const canByod = useSelector((state: RootState) =>
+    isByodLayoutActive(state.customizeOptions?.byodLayout, state.user?.roles),
+  );
+  const byodLayout = canByod ? customizeOptions.byodLayout : null;
+
+  const axisAlignGroupEpoch = useSelector((state: RootState) => {
+    const chartId = Number(component.meta.chartId);
+    const group = findAxisAlignGroup(
+      state.customizeOptions.axisAlignGroups || [],
+      chartId,
+    );
+    if (!group) {
+      return '';
+    }
+    const statuses = group.chartIds
+      .map(id => state.charts[Number(id)]?.chartStatus ?? 'none')
+      .join('|');
+    const runtime = state.customizeOptions.axisAlignRuntime?.[group.id];
+    return `${group.id}:${statuses}:${runtime?.status ?? 'idle'}:${
+      runtime?.generation ?? 0
+    }`;
+  });
 
   // Получаем конфигурацию графика для проверки фиксированных периодов
   const chartConfig = useSelector(
@@ -370,26 +397,55 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   }
 
   const isMarketSelectorActive = selectors.market.isActive;
+  const marketSelectedOptions = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'market',
+    selectors.market.selectedOptions,
+    selectors.market.dashboardQuantity ?? 1,
+  );
+  const marketAllSelectedOptions = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'market',
+    selectors.marketAll.selectedOptions,
+    selectors.marketAll.dashboardQuantity ?? 1,
+  );
+  const productSelectedOptionsClamped = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'product',
+    selectors.product.selectedOptions,
+    selectors.product.dashboardQuantity ?? 1,
+  );
+  const productAllSelectedOptionsClamped = getClampedSelectorOptionsForByod(
+    byodLayout,
+    'product',
+    selectors.productAll.selectedOptions,
+    selectors.productAll.dashboardQuantity ?? 1,
+  );
   const marketSelectorValue = isMarketSelectorActive
-    ? Array.isArray(selectors.market.selectedOptions)
-      ? selectors.market.selectedOptions.map(opt => opt.value)
-      : selectors.market.selectedOptions?.value || 'No selector'
+    ? Array.isArray(marketSelectedOptions)
+      ? marketSelectedOptions.map(opt => opt.value)
+      : marketSelectedOptions?.value || 'No selector'
     : 'No selector';
   const selectedMarket = !Array.isArray(marketSelectorValue)
     ? [marketSelectorValue]
     : marketSelectorValue;
 
+  const productOptionsForFilter = Array.isArray(productSelectedOptionsClamped)
+    ? productSelectedOptionsClamped
+    : productSelectedOptionsClamped
+      ? [productSelectedOptionsClamped]
+      : [];
   const filteredSelectedProducts =
     customizeOptions.factFilters.useFilters &&
     !customizeOptions.factFilters.filtersDisabled &&
     customizeOptions.factFilters.tempFilters.length > 0 &&
     customizeOptions.factFilters.filteredProdTags.length > 0
-      ? selectors.product.selectedOptions.filter(option =>
+      ? productOptionsForFilter.filter(option =>
           customizeOptions.factFilters.filteredProdTags.includes(
             getProductDataTag(option),
           ),
         )
-      : selectors.product.selectedOptions;
+      : productSelectedOptionsClamped;
 
   // `customData` is not preserved once the selection is persisted/restored.
   const CUSTOM_PRODUCT_PREFIX = 'custom-';
@@ -426,13 +482,14 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     productMode !== 'basic'
       ? ['No selector']
       : Array.isArray(productSelectedOptions)
-        ? productSelectedOptions?.map(option =>
-            option?.containedProducts?.map(prod => ({
-              PROD_NAME: prod.name,
-              PROD_LEVEL: prod.level,
-              PROD_LEVEL_NAME: prod.type,
-              PROD_HIER_LEVEL: option.hierarchyId,
-            })),
+        ? productSelectedOptions?.map(
+            option =>
+              option?.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: option.hierarchyId,
+              })),
           )
         : productSelectedOptions
           ? [
@@ -486,9 +543,9 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
 
   const isMarket100SelectorActive = selectors.marketAll.isActive;
   const market100SelectorValue = isMarket100SelectorActive
-    ? Array.isArray(selectors.marketAll.selectedOptions)
-      ? selectors.marketAll.selectedOptions.map(opt => opt.value)
-      : selectors.marketAll.selectedOptions?.value || 'No selector'
+    ? Array.isArray(marketAllSelectedOptions)
+      ? marketAllSelectedOptions.map(opt => opt.value)
+      : marketAllSelectedOptions?.value || 'No selector'
     : 'No selector';
   const selected100Markets = !Array.isArray(market100SelectorValue)
     ? [market100SelectorValue]
@@ -496,7 +553,7 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
 
   const isProduct100SelectorActive = selectors.productAll.isActive;
   const product100SelectedOptions = isProduct100SelectorActive
-    ? selectors.productAll.selectedOptions
+    ? productAllSelectedOptionsClamped
     : null;
   const product100SelectedArray = Array.isArray(product100SelectedOptions)
     ? product100SelectedOptions
@@ -524,13 +581,14 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     product100Mode !== 'basic'
       ? ['No selector']
       : Array.isArray(product100SelectedOptions)
-        ? product100SelectedOptions?.map(option =>
-            option?.containedProducts?.map(prod => ({
-              PROD_NAME: prod.name,
-              PROD_LEVEL: prod.level,
-              PROD_LEVEL_NAME: prod.type,
-              PROD_HIER_LEVEL: option.hierarchyId,
-            })),
+        ? product100SelectedOptions?.map(
+            option =>
+              option?.containedProducts?.map(prod => ({
+                PROD_NAME: prod.name,
+                PROD_LEVEL: prod.level,
+                PROD_LEVEL_NAME: prod.type,
+                PROD_HIER_LEVEL: option.hierarchyId,
+              })),
           )
         : product100SelectedOptions
           ? [
@@ -574,14 +632,12 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
     //   :
     'No selector';
 
-  const selectedMarketsLabels = Array.isArray(selectors.market.selectedOptions)
-    ? selectors.market.selectedOptions.map((el: any) => el.label)
-    : [selectors.market.selectedOptions?.label];
-  const selectedMarketsLabels100 = Array.isArray(
-    selectors.marketAll.selectedOptions,
-  )
-    ? selectors.marketAll.selectedOptions.map((el: any) => el.label)
-    : [selectors.marketAll.selectedOptions?.label];
+  const selectedMarketsLabels = Array.isArray(marketSelectedOptions)
+    ? marketSelectedOptions.map((el: any) => el.label)
+    : [marketSelectedOptions?.label];
+  const selectedMarketsLabels100 = Array.isArray(marketAllSelectedOptions)
+    ? marketAllSelectedOptions.map((el: any) => el.label)
+    : [marketAllSelectedOptions?.label];
 
   const selectedProductsLabels = Array.isArray(filteredSelectedProducts)
     ? filteredSelectedProducts.map((el: any) =>
@@ -598,19 +654,19 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
       ];
 
   const selectedProductsLabels100 = Array.isArray(
-    selectors.productAll.selectedOptions,
+    productAllSelectedOptionsClamped,
   )
-    ? selectors.productAll.selectedOptions.map((el: any) =>
+    ? productAllSelectedOptionsClamped.map((el: any) =>
         el.productMode === 'basic'
           ? el.label || el.fullTitle
           : el.fullTitle || el.label,
       )
     : [
-        selectors.productAll.selectedOptions?.productMode === 'basic'
-          ? selectors.productAll.selectedOptions?.label ||
-            selectors.productAll.selectedOptions?.fullTitle
-          : selectors.productAll.selectedOptions?.fullTitle ||
-            selectors.productAll.selectedOptions?.label,
+        productAllSelectedOptionsClamped?.productMode === 'basic'
+          ? productAllSelectedOptionsClamped?.label ||
+            productAllSelectedOptionsClamped?.fullTitle
+          : productAllSelectedOptionsClamped?.fullTitle ||
+            productAllSelectedOptionsClamped?.label,
       ];
 
   const useTotalProductTotalMarket =
@@ -666,30 +722,31 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const rlsRestrictions = { column: 'order_id', value: selectedOrder?.value };
 
   const fullSelectedMarkets = isMarketSelectorActive
-    ? Array.isArray(selectors.market.selectedOptions)
-      ? selectors.market.selectedOptions.map(opt => ({
+    ? Array.isArray(marketSelectedOptions)
+      ? marketSelectedOptions.map(opt => ({
           key: opt.value,
           label: formatFulldesc(opt.label, { type: 'full' }),
         }))
       : [
           {
-            key: selectors.market.selectedOptions?.value,
-            label: formatFulldesc(selectors.market.selectedOptions?.label, {
+            key: marketSelectedOptions?.value,
+            label: formatFulldesc(marketSelectedOptions?.label, {
               type: 'full',
             }),
           },
         ]
     : [];
 
+  // ключ как prod_tag в данных: по нему бэк сортирует строки выгрузки
   const fullSelectedProducts = Array.isArray(productSelectedOptions)
     ? productSelectedOptions?.map(opt => ({
-        key: opt.value,
+        key: getProductDataTag(opt),
         label: formatFulldesc(opt.title, lastNOptions.chartLevel),
       }))
     : productSelectedOptions
       ? [
           {
-            key: productSelectedOptions.value,
+            key: getProductDataTag(productSelectedOptions),
             label: formatFulldesc(
               productSelectedOptions.title,
               lastNOptions.chartLevel,
@@ -699,15 +756,15 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
       : [];
 
   const fullSelected100Markets = isMarket100SelectorActive
-    ? Array.isArray(selectors.marketAll.selectedOptions)
-      ? selectors.marketAll.selectedOptions.map(opt => ({
+    ? Array.isArray(marketAllSelectedOptions)
+      ? marketAllSelectedOptions.map(opt => ({
           key: opt.value,
           label: formatFulldesc(opt.label, { type: 'full' }),
         }))
       : [
           {
-            key: selectors.marketAll.selectedOptions?.value,
-            label: formatFulldesc(selectors.marketAll.selectedOptions?.label, {
+            key: marketAllSelectedOptions?.value,
+            label: formatFulldesc(marketAllSelectedOptions?.label, {
               type: 'full',
             }),
           },
@@ -716,13 +773,13 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
 
   const fullSelected100Products = Array.isArray(product100SelectedOptions)
     ? product100SelectedOptions?.map(opt => ({
-        key: opt.value,
+        key: getProductDataTag(opt),
         label: formatFulldesc(opt.title, { type: 'full' }),
       }))
     : product100SelectedOptions
       ? [
           {
-            key: product100SelectedOptions.value,
+            key: getProductDataTag(product100SelectedOptions),
             label: formatFulldesc(product100SelectedOptions.title, {
               type: 'full',
             }),
@@ -843,6 +900,7 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
             <Chart
               componentId={component.id}
               id={component.meta.chartId}
+              axisAlignGroupEpoch={axisAlignGroupEpoch}
               dashboardId={dashboardId}
               width={chartWidth}
               height={chartHeight}

@@ -1,10 +1,15 @@
+import { applyEntityColorBinding } from './applyEntityColorBinding';
 import {
+  AXIS_ORIGINAL_VALUES,
+  AXIS_POINTS_BY_INDEX,
   adjustStackedTotalsForOthers,
   applyDynamicAxisBounds,
   applyFactLimitsToOptions,
+  applyWrappedAxisLabelGridPadding,
   buildBarOthersSeries,
   buildLegendOptions,
   buildSeries,
+  expandValueAxisMinForOutsideLabels,
   formAxis,
   getDatumValueArray,
   getScaleType,
@@ -13,6 +18,8 @@ import {
   hasVisibleBarOthers,
   hasVisiblePieOthers,
 } from './customSettingsHelpers';
+import { createTotalsMatcher } from '../utils';
+import { getEchartLabelColor, isLabelColorListed } from './getEchartLabelColor';
 
 const DEFAULT_COLOR = '#262626';
 
@@ -26,6 +33,10 @@ export const applyCustomSettings = (
   );
 
   const thresholdLimit = +formData.othersThresholdLimit || 0;
+  // 100% рынок/продукт проходят факт-лимит и занимают первые из N мест
+  const totalsRank =
+    createTotalsMatcher({ formData: chartProps.rawFormData ?? formData })
+      ?.rank ?? null;
   const othersData =
     chartProps.queriesData[foundBarSeries?.queryIndex || 0]?.othersData;
   const isPie = formData.vizType === 'pie';
@@ -105,6 +116,7 @@ export const applyCustomSettings = (
       chartWidth,
       chartHeight,
       showOthersInLegend,
+      totalsRank,
     );
 
   // A custom left/right legend lives outside the ECharts canvas: Echart.tsx
@@ -375,12 +387,52 @@ export const applyCustomSettings = (
       isPie,
       othersData,
       thresholdLimit,
-    ).map((series: any) => {
+    ).map((series: any, idx: number) => {
       // исправлен порядок присвоения цвета для лейбла, для выходящих за пределы диаграммы лейблов
-      if (series.label && !series.label?.position?.includes('inside')) {
-        series.label.color = DEFAULT_COLOR;
+      const labelPosition = series.label?.position; //
+      const seriesLabelPosition = series.data?.[0]?.label?.position;
+
+      // алгоритм (называемый из коробки)
+      if (
+        !series.label ||
+        typeof labelPosition !== 'string' ||
+        typeof seriesLabelPosition !== 'string'
+      ) {
+        return series;
       }
 
+      const listedLabelColor = () => {
+        const barColor = (series.itemStyle?.color ?? DEFAULT_COLOR) as string;
+
+        if (!isLabelColorListed(barColor)) {
+          return null;
+        }
+
+        return {
+          ...series,
+          label: {
+            ...series.label,
+            color: getEchartLabelColor(barColor),
+            textBorderColor: barColor.toLowerCase(),
+            textBorderWidth: 2,
+          },
+          emphasis: {
+            ...series.emphasis,
+            disabled: true,
+          },
+        };
+      };
+
+      if (
+        seriesLabelPosition.includes('inside') ||
+        (labelPosition === 'inside' && seriesLabelPosition === 'outside')
+      ) {
+        const result = listedLabelColor();
+
+        if (result !== null) return result;
+      }
+
+      // иначе выбрасываем как алгоритм посчитал
       return series;
     }),
   };
@@ -433,15 +485,36 @@ export const applyCustomSettings = (
       formData.orientation === 'horizontal',
       stackedLabelsMode === 'total',
       totalValueFormatter,
+      Boolean(formData.dynamicTotalHide),
     );
   }
-  const resultOptions = applyFactLimitsToOptions(newOptions, formData);
+  const resultOptions = applyFactLimitsToOptions(
+    newOptions,
+    formData,
+    totalsRank,
+  );
 
   // Dynamic axis bounds are resolved last
-  const { __dynamicAxisBounds: dynamicAxisBounds, ...finalOptions } =
+  const { __dynamicAxisBounds: dynamicAxisBounds, ...withoutDynamicSpec } =
     resultOptions;
+  // служебные поля подменённой оси нужны только факт-лимиту — в ECharts не отдаём
+  delete withoutDynamicSpec[AXIS_ORIGINAL_VALUES];
+  delete withoutDynamicSpec[AXIS_POINTS_BY_INDEX];
 
-  return dynamicAxisBounds
-    ? applyDynamicAxisBounds(finalOptions, dynamicAxisBounds)
-    : finalOptions;
+  const withBounds = dynamicAxisBounds
+    ? applyDynamicAxisBounds(withoutDynamicSpec, dynamicAxisBounds)
+    : withoutDynamicSpec;
+
+  // Extra wrap-padding / outside-label headroom was added for axis-align metric
+  // collection and shared grid. Only apply when this chart is in an align pass
+  // (__axisAlignKey from useAxisAlignCoordination); otherwise old charts keep
+  // their pre-axis-align layout.
+  const laidOut = !formData?.__axisAlignKey
+    ? withBounds
+    : expandValueAxisMinForOutsideLabels(
+        applyWrappedAxisLabelGridPadding(withBounds, formData),
+        formData,
+      );
+
+  return applyEntityColorBinding(laidOut, formData, chartProps);
 };

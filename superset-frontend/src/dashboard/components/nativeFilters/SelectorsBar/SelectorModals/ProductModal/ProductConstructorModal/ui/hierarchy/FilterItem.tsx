@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {styled, useTheme} from '@superset-ui/core';
+import { styled, useTheme } from '@superset-ui/core';
 import { Checkbox as AntdCheckbox, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { useDebounceValue } from 'src/hooks/useDebounceValue';
 import { SLOW_DEBOUNCE } from 'src/constants';
 import Icons from '../../../../../../../../../components/Icons';
-import {FilterPanel} from './FilterPanel';
+import { FilterPanel } from './FilterPanel';
 
 const BadgeWrapper = styled.div`
   position: relative;

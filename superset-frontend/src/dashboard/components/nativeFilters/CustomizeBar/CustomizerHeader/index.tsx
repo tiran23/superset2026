@@ -19,10 +19,8 @@
 /* eslint-disable no-param-reassign */
 import { css, styled, t, useTheme } from '@superset-ui/core';
 import React, { FC } from 'react';
-import { useSelector } from 'react-redux';
 import Button from 'src/components/Button';
 import Icons from 'src/components/Icons';
-import { RootState } from 'src/dashboard/types';
 
 const TitleArea = styled.div`
   ${({ theme }) => css`

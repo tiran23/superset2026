@@ -14,6 +14,7 @@ export default function DownloadAsExcel({
   text: string;
   addDangerToast: Function;
   logEvent?: Function;
+
 }) {
   const store = useStore();
   const logBusinessEvent = useBusinessEventLogger();

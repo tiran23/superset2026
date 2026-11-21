@@ -12,9 +12,8 @@ import { Popconfirm } from 'antd';
 import { DataNode } from 'antd/es/tree';
 import { isEqual } from 'lodash';
 import ProductTitlePane from './ProductTitlePane';
-import { calcSecondColWidth } from '../utils';
+import { calcSecondColWidth, getConstructorMaxQuantity } from '../utils';
 import { SelectionInfoType } from '../../../types';
-import { selectorModalType } from '../../../../../constants';
 import {
   ProductDictOption,
   ProductOption,
@@ -409,7 +408,7 @@ export const Constructor = memo(
     };
 
     const maxQuantity = useMemo(
-      () => (modalType === selectorModalType.product ? quantity : 30),
+      () => getConstructorMaxQuantity(modalType, quantity),
       [quantity, modalType],
     );
 

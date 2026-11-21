@@ -17,8 +17,10 @@
  * under the License.
  */
 import {
+  createTotalsMatcher,
   CurrencyFormatter,
   DataRecord,
+  ensureIsArray,
   extractTimegrain,
   GenericDataType,
   getMetricLabel,
@@ -26,10 +28,13 @@ import {
   getStarredFactLabels,
   getTimeFormatter,
   getTimeFormatterForGranularity,
+  getTotalsDimensionKeys,
   getXAxisCategoryFormatter,
+  limitKeepingTotals,
   makeFactStarDecorator,
   NumberFormats,
   QueryMode,
+  reverseRowsKeepingTotals,
   smartDateFormatter,
   t,
   TimeFormats,
@@ -100,11 +105,14 @@ const processColumns = function processColumns(
       column_config: columnConfig = {},
       show_product_attribute_columns: showProductAttributeColumns = false,
       additional_product_levels: additionalProductLevels = [],
+      additional_soft_chars: additionalSoftChars = [],
     },
     queriesData,
   } = props;
   const additionalProductLevelSet = new Set<string>(
-    showProductAttributeColumns ? additionalProductLevels : [],
+    showProductAttributeColumns 
+      ? [...additionalProductLevels, ...additionalSoftChars]
+      : [],
   );
   const granularity = extractTimegrain(props.rawFormData);
   const { data: records, colnames, coltypes } = queriesData[0] || {};
@@ -298,6 +306,7 @@ const transformProps = (
     table_tooltip_value_format: tableTooltipValueFormat,
     show_product_attribute_columns: showProductAttributeColumns = false,
     additional_product_levels: additionalProductLevels = [],
+    additional_soft_chars: additionalSoftChars = [],
   } = formData;
 
   const { chartLevel } = formData.customizeOptions?.lastNOptions || {
@@ -329,8 +338,32 @@ const transformProps = (
       : undefined;
   const columnColorFormatters =
     getColorFormatters(conditionalFormatting, data) ?? defaultColorFormatters;
+  // 100% рынок/продукт (по колонкам рынка и продукта): Sort Descending
+  // разворачивает только обычные строки, факт-лимит всегда оставляет
+  // 100%-строки — они занимают первые из N мест. Сортировка по колонке
+  // (по умолчанию и кликом) сортирует их наравне со всеми
+  const totalsRank = createTotalsMatcher({ formData })?.rank ?? null;
+  const totalsKeys = totalsRank
+    ? getTotalsDimensionKeys([
+        ...ensureIsArray(groupby),
+        ...ensureIsArray(allColumns),
+      ])
+    : [];
+  const rowTotalsRank =
+    totalsRank && totalsKeys.length
+      ? (row: DataRecord) => totalsRank(totalsKeys.map(key => row[key]))
+      : null;
   if (sortDesc) {
-    data = [...data].reverse();
+    data = reverseRowsKeepingTotals(
+      data,
+      totalsKeys,
+      rowTotalsRank ? totalsRank : null,
+    );
+  }
+  const factRowLimit = getFactLimit(formData);
+  if (factRowLimit && rowTotalsRank && !serverPagination) {
+    // DataTable режет первые N строк ещё раз — после отбора это ничего не меняет
+    data = limitKeepingTotals(data, factRowLimit, rowTotalsRank);
   }
 
   // При подмене фактов, неправиль высчитывается тип колонки для фактов, поэтому ручками меняем тип колонки на числовой (для корректной сортировки)
@@ -361,6 +394,7 @@ const transformProps = (
     columnIndexConfig,
     showProductAttributeColumns,
     additionalProductLevels,
+    additionalSoftChars,
     serverPagination,
     metrics,
     percentMetrics,
@@ -391,7 +425,7 @@ const transformProps = (
     tableTooltipFormatter: getTooltipFormatter(tableTooltipValueFormat),
     sliceId: formData.slice_id,
     vizType: formData.viz_type,
-    factRowLimit: getFactLimit(formData),
+    factRowLimit,
   };
 };
 

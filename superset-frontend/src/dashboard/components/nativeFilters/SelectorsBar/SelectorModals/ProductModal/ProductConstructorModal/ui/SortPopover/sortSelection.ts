@@ -90,11 +90,14 @@ const sortByFact = (
   const withoutValue = items.filter(item => !hasValue(item));
 
   const sign = direction === 'asc' ? 1 : -1;
-  const sorted = [...withValue].sort(
-    (a, b) =>
-      sign *
-      ((values[String(a.key)] as number) - (values[String(b.key)] as number)),
-  );
+  const sorted = [...withValue].sort((a, b) => {
+    const diff =
+      (values[String(a.key)] as number) - (values[String(b.key)] as number);
+    return diff !== 0 // если значения факта одинаковые, сортируем по prod тегу
+      ? sign * diff
+      : String(a.key).localeCompare(String(b.key));
+  });
+
 
   return [...sorted, ...withoutValue];
 };

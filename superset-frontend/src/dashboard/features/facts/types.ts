@@ -64,4 +64,6 @@ export interface FactsState {
   hasMissingBaseFacts: boolean;
   groupSwaps: GroupSwap[];
   tempGroupSwaps: GroupSwap[];
+  // графики, относящиеся к селектору фактов под курсором, — для их подсветки
+  hoveredSliceIds: number[];
 }

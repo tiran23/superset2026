@@ -26,6 +26,8 @@ type SelectWithCustomDropdownType = {
   onSearch?: (value: string) => void;
   loading?: boolean;
   showSelectionCounter?: boolean;
+  onMouseEnter?: React.MouseEventHandler<HTMLDivElement>;
+  onMouseLeave?: React.MouseEventHandler<HTMLDivElement>;
 };
 
 const MAX_TAG_COUNT = 3;
@@ -72,18 +74,19 @@ const StyledSelect = styled(AntdSelect)`
 `;
 
 const SelectionCounter = styled.span`
-  ${({ theme }) => `
-    && {
-      display: inline-flex;
-      color: ${theme.colors.grayscale.dark2};
-      white-space: nowrap;
-    }
-  `}
+  && {
+    display: inline-flex;
+    white-space: nowrap;
+  }
+`;
+
+const CounterText = styled.span`
+  color: ${({ theme }) => theme.colors.primary.base};
 `;
 
 const TagWithCounter = styled.span`
   display: inline-flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: flex-start;
   max-width: 100%;
   min-width: 0;
@@ -107,7 +110,7 @@ const StyledSelectAllOption = styled.div<{ isSelected: boolean }>`
     font-size: ${theme.typography.sizes.m}px;
     line-height: ${theme.gridUnit * 6}px;
     background: transparent;
-
+    
     ${
       isSelected
         ? `
@@ -202,11 +205,13 @@ export const SelectWithCustomDropdown = ({
   onSearch,
   loading = false,
   showSelectionCounter = false,
+  onMouseEnter,
+  onMouseLeave,
 }: SelectWithCustomDropdownType) => {
   const isServerSideSearch = Boolean(onSearch);
   const [localSearchValue, setLocalSearchValue] = useState('');
   const searchValue = isServerSideSearch
-    ? (controlledSearchValue ?? '')
+    ? controlledSearchValue ?? ''
     : localSearchValue;
 
   const handleSearch = useCallback(
@@ -281,6 +286,18 @@ export const SelectWithCustomDropdown = ({
     return buildSelectionCounterLabel(selectedCount, options.length);
   }, [showSelectionCounter, mode, selectedCount, options.length]);
 
+  // Only the partial-selection labels ("+N (of M)" / "(of M)") are colored;
+  const isPartialSelection = selectedCount < options.length;
+  const renderMaxTagPlaceholder = useCallback(
+    () =>
+      isPartialSelection ? (
+        <CounterText>{counterLabel}</CounterText>
+      ) : (
+        counterLabel
+      ),
+    [isPartialSelection, counterLabel],
+  );
+
   const counterTagValue =
     counterLabel !== '' && selectedCount <= MAX_TAG_COUNT
       ? (value as string[])[selectedCount - 1]
@@ -296,7 +313,7 @@ export const SelectWithCustomDropdown = ({
         <TagWithCounter>
           {renderedTag}
           <SelectionCounter className="ant-select-selection-item">
-            {counterLabel}
+            <CounterText>{counterLabel}</CounterText>
           </SelectionCounter>
         </TagWithCounter>
       );
@@ -402,9 +419,11 @@ export const SelectWithCustomDropdown = ({
         showArrow
         allowClear
         maxTagCount={MAX_TAG_COUNT}
-        maxTagPlaceholder={counterLabel ? () => counterLabel : undefined}
+        maxTagPlaceholder={counterLabel ? renderMaxTagPlaceholder : undefined}
         mode={mode}
         onChange={handleChange}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
         getPopupContainer={
           getPopupContainer || (triggerNode => triggerNode.parentNode)
         }

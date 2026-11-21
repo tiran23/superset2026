@@ -73,7 +73,8 @@ export function measureViewportHeight(): number {
   const tabNav = document.querySelector(
     '.grid-container .dashboard-component-tabs > .ant-tabs-nav',
   );
-  const tabNavHeight = tabNav instanceof HTMLElement ? tabNav.offsetHeight : 0;
+  const tabNavHeight =
+    tabNav instanceof HTMLElement ? tabNav.offsetHeight : 0;
 
   return Math.max(Math.floor(window.innerHeight - top - tabNavHeight), 0);
 }
