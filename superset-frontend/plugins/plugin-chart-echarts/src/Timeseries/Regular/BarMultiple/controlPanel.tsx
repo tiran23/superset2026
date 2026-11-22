@@ -617,6 +617,50 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [<ControlSubSectionHeader>{t('Pagination')}</ControlSubSectionHeader>],
+        [
+          {
+            name: 'pageSize',
+            config: {
+              type: 'TextControl',
+              label: t('Rows per page'),
+              renderTrigger: true,
+              default: 0,
+              isInt: true,
+              min: 0,
+              description: t(
+                "Show this many rows first and load the same amount with the 'Show more' button. 0 disables pagination. When enabled, canvas height is calculated from the number of rows.",
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(
+                  controls?.orientation?.value === OrientationType.Horizontal,
+                ),
+              resetOnHide: false,
+            },
+          },
+        ],
+        [
+          {
+            name: 'rowHeight',
+            config: {
+              type: 'TextControl',
+              label: t('Row height (px)'),
+              renderTrigger: true,
+              default: 32,
+              isInt: true,
+              min: 10,
+              description: t(
+                'Fixed height of one row (bar thickness) when pagination is enabled',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(
+                  controls?.orientation?.value === OrientationType.Horizontal &&
+                    Number(controls?.pageSize?.value) > 0,
+                ),
+              resetOnHide: false,
+            },
+          },
+        ],
         [truncateXAxis],
         [xAxisBounds],
         ...richTooltipSection,

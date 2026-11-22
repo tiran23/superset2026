@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DTTM_ALIAS,
   BinaryQueryObjectFilterClause,
@@ -26,6 +32,7 @@ import {
   getNumberFormatter,
   LegendState,
   ensureIsArray,
+  t,
 } from '@superset-ui/core';
 import { ViewRootGroup } from 'echarts/types/src/util/types';
 import GlobalModel from 'echarts/types/src/model/Global';
@@ -35,8 +42,11 @@ import Echart from '../../../components/Echart';
 import { OrientationType, TimeseriesChartTransformedProps } from '../../types';
 import { formatSeriesName } from '../../../utils/series';
 import { ExtraControls } from '../../../components/ExtraControls';
+import Button from 'src/components/Button';
 
 const TIMER_DURATION = 300;
+const CHART_PADDING = 100;
+const BUTTON_ZONE = 1;
 
 export default function EchartsTimeseries({
   formData,
@@ -69,6 +79,69 @@ export default function EchartsTimeseries({
     const updatedHeight = extraControlRef.current?.offsetHeight || 0;
     setExtraControlHeight(updatedHeight);
   }, [formData.showExtraControls]);
+
+  const isHorizontal = formData?.orientation === OrientationType.Horizontal;
+  const catIdx = isHorizontal ? 1 : 0; // [value, category]
+
+  // точка либо массив сама по себе либо объект у него достаем value {value: [...], ...}
+  const getPoint = (d: any) => (Array.isArray(d) ? d : d?.value);
+
+  // мемоизированный список всех категорий (как )
+  const allCategories = useMemo(() => {
+    const set = new Set<string | number>();
+    ensureIsArray((echartOptions as any).series).forEach((s: any) => {
+      if (s.__collectionIndex === undefined) return;
+      ensureIsArray(s.data).forEach((d: any) => {
+        const p = getPoint(d);
+        if (p) set.add(p[catIdx]);
+      });
+    });
+    return Array.from(set);
+  }, [echartOptions, catIdx]);
+
+  const totalCount = allCategories.length;
+  const categoriesKey = allCategories.join('|');
+
+  const pageSize = Math.max(0, Number(formData.pageSize) || 0);
+  const rowHeight =
+    Number(formData.rowHeight) > 0 ? Number(formData.rowHeight) : 32;
+  const paginationEnabled = isHorizontal && pageSize > 0;
+
+  const [visibleCount, setVisibleCount] = useState<number>(
+    paginationEnabled ? pageSize : Infinity,
+  );
+
+  // сбрасываем при смене пагинации или если состав категорий поменялся
+  useEffect(() => {
+    setVisibleCount(paginationEnabled ? pageSize : Infinity);
+  }, [paginationEnabled, pageSize, categoriesKey]);
+
+  const hasMore = visibleCount < totalCount;
+
+  const pagedOptions = useMemo(() => {
+    if (!paginationEnabled) return echartOptions;
+    const opts: any = echartOptions;
+    const visible = allCategories.slice(-visibleCount);
+    const visibleSet = new Set(visible);
+
+    const series = ensureIsArray(opts.series).map((s: any) =>
+      s.__collectionIndex === undefined
+        ? s
+        : {
+            ...s,
+            data: ensureIsArray(s.data).filter((d: any) =>
+              visibleSet.has(getPoint(d)?.[catIdx]),
+            ),
+          },
+    );
+
+    const yAxis = ensureIsArray(opts.yAxis).map((a: any) => ({
+      ...a,
+      data: visible,
+    }));
+
+    return { ...opts, series, yAxis };
+  }, [echartOptions, allCategories, visibleCount, paginationEnabled, catIdx]);
 
   const getModelInfo = (target: ViewRootGroup, globalModel: GlobalModel) => {
     let el = target;
@@ -258,8 +331,7 @@ export default function EchartsTimeseries({
       </div>
       {(() => {
         const availableHeight = Math.max(0, height - extraControlHeight);
-        const isHorizontal =
-          formData?.orientation === OrientationType.Horizontal;
+        const reservedForButton = isHorizontal && hasMore ? BUTTON_ZONE : 0;
         const canvasWidth =
           typeof formData?.canvasWidth === 'number' &&
           Number.isFinite(formData.canvasWidth) &&
@@ -287,22 +359,49 @@ export default function EchartsTimeseries({
               overflowY: 'hidden',
             };
 
+        const wrapperHeight = Math.max(0, availableHeight - reservedForButton);
+
         const fixedWidth = isHorizontal ? width : canvasWidth;
-        const fixedHeight = isHorizontal ? canvasHeight : availableHeight;
+
+        const contentHeight =
+          Math.min(visibleCount, totalCount) * rowHeight + CHART_PADDING;
+        const fixedHeight = paginationEnabled
+          ? contentHeight
+          : isHorizontal
+            ? canvasHeight
+            : availableHeight;
 
         return (
-          <div style={wrapperStyle}>
+          <div style={{ ...wrapperStyle, height: wrapperHeight }}>
             <Echart
               ref={echartRef}
               refs={refs}
               height={fixedHeight}
               width={fixedWidth}
-              echartOptions={echartOptions}
+              echartOptions={pagedOptions}
               eventHandlers={eventHandlers}
               zrEventHandlers={zrEventHandlers}
               selectedValues={selectedValues}
               onLegendStateChanged={onLegendStateChanged}
             />
+            {isHorizontal && hasMore && (
+              <div
+                style={{
+                  height: BUTTON_ZONE,
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                <Button
+                  buttonSize="small"
+                  onClick={() =>
+                    setVisibleCount(c => Math.min(c + pageSize, totalCount))
+                  }
+                >
+                  {t('Show more')} ({totalCount - visibleCount})
+                </Button>
+              </div>
+            )}
           </div>
         );
       })()}

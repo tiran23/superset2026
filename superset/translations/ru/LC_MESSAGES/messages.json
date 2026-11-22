@@ -873,10 +873,14 @@
       "Big Number with Time Period Comparison": [""],
       "Big Number with Trendline": ["Карточка с трендовой линией"],
       "Big Number (multiple metrics)": ["Карточка с несколькими мерами"],
-      "Shows up to three metrics on one card: a main number on top and up to two smaller numbers below. Any number can be shown as a change with a sign, an arrow and a color.": ["Показывает до трёх мер на одной карточке: главное число сверху и до двух чисел поменьше снизу. Любое число можно показать как изменение со знаком, стрелкой и цветом."],
+      "Shows up to three metrics on one card: a main number on top and up to two smaller numbers below. Any number can be shown as a change with a sign, an arrow and a color.": [
+        "Показывает до трёх мер на одной карточке: главное число сверху и до двух чисел поменьше снизу. Любое число можно показать как изменение со знаком, стрелкой и цветом."
+      ],
       "Number format %s": ["Числовой формат %s"],
       "Number %s: show as change": ["Число %s: показывать как изменение"],
-      "Adds a + sign, an up or down arrow and green or red color by the sign of the value": ["Добавляет знак +, стрелку вверх или вниз и зелёный или красный цвет по знаку значения"],
+      "Adds a + sign, an up or down arrow and green or red color by the sign of the value": [
+        "Добавляет знак +, стрелку вверх или вниз и зелёный или красный цвет по знаку значения"
+      ],
       "Secondary numbers font size": ["Размер второстепенных чисел"],
       "Max %s metrics allowed": ["Не больше %s мер"],
       "Increase": ["Рост"],
@@ -6346,10 +6350,16 @@
       "You have no access to this company": ["Нет доступа к компании"],
       "You have no access to this dashboard": ["Нет доступа к дашборду"],
       "Shared with everyone": ["Доступно всем пользователям"],
-      "Shared with internal users only": ["Доступно только внутренним пользователям"],
+      "Shared with internal users only": [
+        "Доступно только внутренним пользователям"
+      ],
       "Open dashboard with this set": ["Открыть дашборд с набором"],
-      "The set belongs to another dashboard": ["Набор относится к другому дашборду"],
-      "You have no access to the order or company of this set": ["Нет доступа к ордеру или компании набора"],
+      "The set belongs to another dashboard": [
+        "Набор относится к другому дашборду"
+      ],
+      "You have no access to the order or company of this set": [
+        "Нет доступа к ордеру или компании набора"
+      ],
       "Shared: %s": ["Открыт доступ: %s"],
       "Access removed": ["Доступ закрыт"],
       "Failed to load saves": ["Не удалось загрузить сохранения"],
@@ -6650,7 +6660,16 @@
       "X Axis 1": ["Ось X 1"],
       "X Axis 2": ["Ось X 2"],
       "Dimensions (Query A)": ["Измерения (запрос A)"],
-      "Dimensions (Query B)": ["Измерения (запрос B)"]
+      "Dimensions (Query B)": ["Измерения (запрос B)"],
+      "Pagination": ["Пагинация"],
+      "Rows per page": ["Строк на каждую итерацию"],
+      "Show this many rows first and load the same amount with the 'Show more' button. 0 disables pagination. When enabled, canvas height is calculated from the number of rows.": [
+        "Сперва показывает эти множества строк и загружает то же кол-во с кнопкой 'Показать еще'. 0 отключает пагинацию. Когда включена, высота чарта высчитывается из кол-ва строк."
+      ],
+      "Row height (px)": ["Высота строки (в px)"],
+      "Fixed height of one row (bar thickness) when pagination is enabled": [
+        "Фиксированная высота одной строки (тонкость элемента) когда пагинация включена"
+      ]
     }
   }
 }
