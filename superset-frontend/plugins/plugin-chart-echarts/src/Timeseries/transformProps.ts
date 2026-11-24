@@ -527,7 +527,6 @@ export default function transformProps(
       .sort((a, b) => a.maxChars - b.maxChars);
     if (!rules.length) return 1;
     const rule = rules.find(r => maxChars <= r.maxChars);
-    console.log(maxChars, rules, rule);
     return rule ? MANUAL_STEPS[rule.step] : null;
   };
 
@@ -556,10 +555,8 @@ export default function transformProps(
     if (!xAxisPointCount) return 1;
 
     const widthStep = computeWidthStep();
-    if (xAxisPointCount < Number(labelCountHideThreshold ?? 0)) {
-      console.log(labelCountHideThreshold);
+    if (xAxisPointCount < Number(labelCountHideThreshold ?? 0))
       return widthStep;
-    }
 
     // новая реализация через символы
     const charStep = getCharStep(getMaxLabelChars());
