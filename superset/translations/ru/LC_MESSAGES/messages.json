@@ -6669,7 +6669,13 @@
       "Row height (px)": ["Высота строки (в px)"],
       "Fixed height of one row (bar thickness) when pagination is enabled": [
         "Фиксированная высота одной строки (тонкость элемента) когда пагинация включена"
-      ]
+      ],
+      "Up to": ["До"],
+      "Chars": ["Символов"],
+      "Add rule": ["Добавить правило"],
+      "Hide labels with alternation": ["Скрытие лейблов с чередованием"],
+      "Number of bars": ["Число баров"],
+      "Char rules": ["Правила по символам"]
     }
   }
 }

@@ -60,6 +60,7 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   additionalSettingsSection,
+  showValueSection,
 } from '../../../controls';
 
 import {
@@ -394,7 +395,7 @@ const config: ControlPanelConfig = {
           },
         ],
         ['color_scheme'],
-        // ...showValueSectionWithLabelAutoFit,
+        ...showValueSectionWithLabelAutoFit,
         [dynamicTotalHideControl],
         [
           {
@@ -414,8 +415,13 @@ const config: ControlPanelConfig = {
           },
         ],
         [
+          <ControlSubSectionHeader>
+            {t('Label alternation')}
+          </ControlSubSectionHeader>,
+        ],
+        [
           {
-            name: 'label_count_hide_threshold',
+            name: 'label_count_hide_mode',
             config: {
               type: 'SelectControl',
               label: t('Hide labels with alternation'),
@@ -432,6 +438,41 @@ const config: ControlPanelConfig = {
               ],
               visibility: ({ controls }) =>
                 Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
+        [
+          {
+            name: 'label_count_hide_threshold',
+            config: {
+              type: 'TextControl',
+              label: t('Number of bars'),
+              renderTrigger: true,
+              isInt: true,
+              default: null,
+              description: t(
+                'Number of bars after that number labels will work as auto mode decide',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.show_value?.value) &&
+                Boolean(controls?.label_count_hide_mode?.value === 'auto'),
+            },
+          },
+        ],
+        [
+          {
+            name: 'label_count_hide_char_rules',
+            config: {
+              type: 'CharRulesControl',
+              label: t('Char rules'),
+              renderTrigger: true,
+              default: [{ maxChars: 4, step: 'skip2' }],
+              visibility: ({ controls }) =>
+                Boolean(
+                  controls?.label_count_hide_mode?.value === 'auto' &&
+                    (controls?.label_count_hide_threshold?.value !== null ||
+                      controls?.label_count_hide_threshold?.value === 0),
+                ),
             },
           },
         ],

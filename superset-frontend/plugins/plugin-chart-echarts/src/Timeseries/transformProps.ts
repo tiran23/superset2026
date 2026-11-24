@@ -78,10 +78,10 @@ import {
 } from '../utils/annotation';
 import { parseAxisBound } from '../utils/controls';
 import { convertInteger } from '../utils/convertInteger';
-// import {
-//   LABEL_AUTO_FIT_KEY,
-//   resolveLabelAutoFitBounds,
-// } from '../utils/labelAutoFit';
+import {
+  LABEL_AUTO_FIT_KEY,
+  resolveLabelAutoFitBounds,
+} from '../utils/labelAutoFit';
 import {
   extractForecastSeriesContext,
   extractForecastSeriesContexts,
@@ -123,6 +123,7 @@ import {
 import {
   EchartsTimeseriesChartProps,
   EchartsTimeseriesFormData,
+  LabelStep,
   OrientationType,
   TimeseriesChartTransformedProps,
 } from './types';
@@ -255,7 +256,9 @@ export default function transformProps(
     stackedValueLabelsMode,
     dynamicTotalHide,
     labelHideThreshold,
+    labelCountHideMode,
     labelCountHideThreshold,
+    labelCountHideCharRules,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
   const resolvedStackedValueLabelsMode =
     stackedValueLabelsMode || (onlyTotalLegacy ? 'total' : 'segments');
@@ -485,8 +488,6 @@ export default function transformProps(
   const maxAbs = Math.max(0, ...sortedTotalValues.map(Math.abs));
   const maxLabelChars = String(defaultFormatter(maxAbs)).length;
 
-  type LabelStep = 1 | 2 | 3 | 4 | 'edges';
-
   const MANUAL_STEPS: Record<string, LabelStep> = {
     all: 1,
     skip_1: 2,
@@ -505,11 +506,39 @@ export default function transformProps(
     return cachedStep;
   };
 
+  const getMaxLabelChars = (): number => {
+    let max = 0;
+    rawSeries.forEach(
+      s =>
+        s.data?.forEach((point: any) => {
+          const v = Array.isArray(point) ? point[1] : point?.value;
+          if (typeof v !== 'number' || v === 0) return;
+          max = Math.max(max, String(defaultFormatter(v)).length);
+        }),
+    );
+    return max;
+  };
+
+  const getCharStep = (maxChars: number): LabelStep => {
+    const rules = (labelCountHideCharRules ?? [])
+      .filter(r => Number.isFinite(r?.maxChars) && r?.step in MANUAL_STEPS)
+      .sort((a, b) => a.maxChars - b.maxChars);
+    if (!rules.length) return 1;
+    const rule =
+      rules.find(r => maxChars >= r.maxChars) ?? rules[rules.length - 1];
+    return MANUAL_STEPS[rule.step];
+  };
+
   const computeLabelStep = (): LabelStep => {
-    if (labelCountHideThreshold && labelCountHideThreshold !== 'auto') {
-      return MANUAL_STEPS[labelCountHideThreshold];
+    if (labelCountHideMode && labelCountHideMode !== 'auto') {
+      return MANUAL_STEPS[labelCountHideMode];
     }
     if (!xAxisPointCount) return 1;
+
+    if (xAxisPointCount < (labelCountHideThreshold ?? 0)) {
+      const maxChars = getMaxLabelChars();
+      return getCharStep(maxChars);
+    }
 
     const size = isHorizontal
       ? height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0)
