@@ -78,10 +78,10 @@ import {
 } from '../utils/annotation';
 import { parseAxisBound } from '../utils/controls';
 import { convertInteger } from '../utils/convertInteger';
-import {
-  LABEL_AUTO_FIT_KEY,
-  resolveLabelAutoFitBounds,
-} from '../utils/labelAutoFit';
+// import {
+//   LABEL_AUTO_FIT_KEY,
+//   resolveLabelAutoFitBounds,
+// } from '../utils/labelAutoFit';
 import {
   extractForecastSeriesContext,
   extractForecastSeriesContexts,
@@ -506,6 +506,8 @@ export default function transformProps(
     return cachedStep;
   };
 
+  // определение шага по режиму (в случае с по краям пока 99)
+  const stepRank = (s: LabelStep) => (s === 'edges' ? 99 : s);
   const getMaxLabelChars = (): number => {
     let max = 0;
     rawSeries.forEach(
@@ -519,27 +521,18 @@ export default function transformProps(
     return max;
   };
 
-  const getCharStep = (maxChars: number): LabelStep => {
+  const getCharStep = (maxChars: number): LabelStep | null => {
     const rules = (labelCountHideCharRules ?? [])
       .filter(r => Number.isFinite(r?.maxChars) && r?.step in MANUAL_STEPS)
       .sort((a, b) => a.maxChars - b.maxChars);
     if (!rules.length) return 1;
-    const rule =
-      rules.find(r => maxChars >= r.maxChars) ?? rules[rules.length - 1];
-    return MANUAL_STEPS[rule.step];
+    const rule = rules.find(r => maxChars <= r.maxChars);
+    console.log(maxChars, rules, rule);
+    return rule ? MANUAL_STEPS[rule.step] : null;
   };
 
-  const computeLabelStep = (): LabelStep => {
-    if (labelCountHideMode && labelCountHideMode !== 'auto') {
-      return MANUAL_STEPS[labelCountHideMode];
-    }
-    if (!xAxisPointCount) return 1;
-
-    if (xAxisPointCount < (labelCountHideThreshold ?? 0)) {
-      const maxChars = getMaxLabelChars();
-      return getCharStep(maxChars);
-    }
-
+  // старый алгоритм "авто" определение ширины шага
+  const computeWidthStep = (): LabelStep => {
     const size = isHorizontal
       ? height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0)
       : width -
@@ -554,6 +547,28 @@ export default function transformProps(
 
     const step = Math.ceil(labelSize / slot);
     return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
+  };
+
+  const computeLabelStep = (): LabelStep => {
+    if (labelCountHideMode && labelCountHideMode !== 'auto') {
+      return MANUAL_STEPS[labelCountHideMode];
+    }
+    if (!xAxisPointCount) return 1;
+
+    const widthStep = computeWidthStep();
+    if (xAxisPointCount < Number(labelCountHideThreshold ?? 0)) {
+      console.log(labelCountHideThreshold);
+      return widthStep;
+    }
+
+    // новая реализация через символы
+    const charStep = getCharStep(getMaxLabelChars());
+    // todo:
+    // fallback (хотя не могу разобрать возможен ли)
+    if (charStep === null) return widthStep;
+    // decide: выбирается более строгий из двух возможных
+    // это на условии чтобы не стало хуже если что, так как вдруг будут очень узкие бары
+    return stepRank(charStep) > stepRank(widthStep) ? charStep : widthStep;
   };
 
   const lastIndex = xAxisPointCount - 1;
