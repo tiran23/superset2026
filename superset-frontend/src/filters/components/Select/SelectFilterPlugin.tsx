@@ -286,6 +286,30 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     setDataMask(dataMask);
   }, [JSON.stringify(dataMask)]);
 
+  // эффект на деффект при смене значений фильтра для зависящего от него другого фильтра
+  // обрезаются значения вне значений зависящего от фильтра другого фильтра
+  useEffect(() => {
+    if (isRefreshing || !data?.length) return;
+    // защита от searchAllOptions: иначе обрезаться будут и валидные значения
+    if (formData.inverseSelection || searchAllOptions) return;
+    const current = filterState.value;
+    if (!Array.isArray(current) || !current.length) return;
+
+    const available = new Set(data.map(row => row[col]));
+    const cleaned = current.filter(v => available.has(v));
+
+    if (cleaned.length !== current.length)
+      updateDataMask(cleaned.length ? cleaned : null);
+  }, [
+    data,
+    isRefreshing,
+    col,
+    inverseSelection,
+    searchAllOptions,
+    updateDataMask,
+    JSON.stringify(filterState.value),
+  ]);
+
   return (
     <FilterPluginStyle height={height} width={width}>
       <StyledFormItem
