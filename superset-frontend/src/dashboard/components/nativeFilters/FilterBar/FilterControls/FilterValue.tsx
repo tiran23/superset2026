@@ -190,11 +190,6 @@ const FilterValue: React.FC<FilterControlProps> = ({
         return;
       }
       setIsRefreshing(true);
-      console.log(
-        'запрос от сервака на фильтр2',
-        id,
-        JSON.stringify(dependencies),
-      );
       getChartDataRequest({
         formData: newFormData,
         force: shouldRefresh,
@@ -338,13 +333,6 @@ const FilterValue: React.FC<FilterControlProps> = ({
       />
     );
   }
-
-  console.log(
-    'фильтр2 значение и его опции',
-    id,
-    filter.dataMask?.filterState?.value,
-    state?.[0]?.data,
-  );
 
   return (
     <StyledDiv data-test="form-item-value">
