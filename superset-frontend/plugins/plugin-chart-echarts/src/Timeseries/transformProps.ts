@@ -496,12 +496,13 @@ export default function transformProps(
     edges: 'edges',
   };
 
-  const Y_AXIS_LABEL_PX = 45;
+  // значение при настройках по умолчанию у чарта
+  const Y_AXIS_LABEL_PX = 24;
 
   let cachedStep: LabelStep | undefined;
   const resolveStep = (): LabelStep => {
     if (cachedStep === undefined) {
-      cachedStep = computeLabelStep();
+      cachedStep = computeLabelStepWidthMode();
     }
     return cachedStep;
   };
@@ -566,6 +567,26 @@ export default function transformProps(
     // decide: выбирается более строгий из двух возможных
     // это на условии чтобы не стало хуже если что, так как вдруг будут очень узкие бары
     return stepRank(charStep) > stepRank(widthStep) ? charStep : widthStep;
+  };
+
+  // тестовый метод по вычитыванию ширины баров (расстояние между ними)
+  // при более чем 3 барах
+  const computeLabelStepWidthMode = (): LabelStep => {
+    if (labelCountHideMode && labelCountHideMode !== 'auto')
+      return MANUAL_STEPS[labelCountHideMode];
+    if (xAxisPointCount < 3) return MANUAL_STEPS.all;
+    const yAxisPx =
+      String(defaultFormatter(maxAbs)).length *
+        (Number(valueFontSize ?? 0) * 0.6) +
+      10;
+    const size = !isHorizontal
+      ? width - Number(padding.right ?? 0) - Number(padding.left ?? 0) - yAxisPx
+      : height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0);
+    const slot = Math.max(size, 0) / xAxisPointCount;
+    const step = Math.ceil(
+      (maxLabelChars * (Number(valueFontSize ?? 0) * 0.6) + 8 + 8) / slot,
+    );
+    return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
   };
 
   const lastIndex = xAxisPointCount - 1;
