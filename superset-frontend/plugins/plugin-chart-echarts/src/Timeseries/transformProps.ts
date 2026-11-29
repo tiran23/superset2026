@@ -502,76 +502,14 @@ export default function transformProps(
   let cachedStep: LabelStep | undefined;
   const resolveStep = (): LabelStep => {
     if (cachedStep === undefined) {
-      cachedStep = computeLabelStepWidthMode();
+      cachedStep = computeLabelStep();
     }
     return cachedStep;
   };
 
-  // определение шага по режиму (в случае с по краям пока 99)
-  const stepRank = (s: LabelStep) => (s === 'edges' ? 99 : s);
-  const getMaxLabelChars = (): number => {
-    let max = 0;
-    rawSeries.forEach(
-      s =>
-        s.data?.forEach((point: any) => {
-          const v = Array.isArray(point) ? point[1] : point?.value;
-          if (typeof v !== 'number' || v === 0) return;
-          max = Math.max(max, String(defaultFormatter(v)).length);
-        }),
-    );
-    return max;
-  };
-
-  const getCharStep = (maxChars: number): LabelStep | null => {
-    const rules = (labelCountHideCharRules ?? [])
-      .filter(r => Number.isFinite(r?.maxChars) && r?.step in MANUAL_STEPS)
-      .sort((a, b) => a.maxChars - b.maxChars);
-    if (!rules.length) return 1;
-    const rule = rules.find(r => maxChars <= r.maxChars);
-    return rule ? MANUAL_STEPS[rule.step] : null;
-  };
-
-  // старый алгоритм "авто" определение ширины шага
-  const computeWidthStep = (): LabelStep => {
-    const size = isHorizontal
-      ? height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0)
-      : width -
-        Number(padding.left ?? 0) -
-        Number(padding.right ?? 0) -
-        Y_AXIS_LABEL_PX;
-
-    const slot = Math.max(size, 0) / xAxisPointCount;
-    const labelSize = isHorizontal
-      ? valueFontSize + 6
-      : maxLabelChars * valueFontSize + 9;
-
-    const step = Math.ceil(labelSize / slot);
-    return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
-  };
-
-  const computeLabelStep = (): LabelStep => {
-    if (labelCountHideMode && labelCountHideMode !== 'auto') {
-      return MANUAL_STEPS[labelCountHideMode];
-    }
-    if (!xAxisPointCount) return 1;
-
-    const widthStep = computeWidthStep();
-    if (xAxisPointCount < Number(labelCountHideThreshold ?? 0))
-      return widthStep;
-
-    // новая реализация через символы
-    const charStep = getCharStep(getMaxLabelChars());
-    // todo:
-    // fallback (хотя не могу разобрать возможен ли)
-    if (charStep === null) return widthStep;
-    // decide: выбирается более строгий из двух возможных
-    // это на условии чтобы не стало хуже если что, так как вдруг будут очень узкие бары
-    return stepRank(charStep) > stepRank(widthStep) ? charStep : widthStep;
-  };
-
-  // тестовый метод по вычитыванию ширины баров (расстояние между ними)
+  // метод по вычитыванию ширины баров (расстояние между ними)
   // при более чем 3 барах
-  const computeLabelStepWidthMode = (): LabelStep => {
+  const computeLabelStep = (): LabelStep => {
     if (labelCountHideMode && labelCountHideMode !== 'auto')
       return MANUAL_STEPS[labelCountHideMode];
     if (xAxisPointCount < 3) return MANUAL_STEPS.all;
