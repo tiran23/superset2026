@@ -239,7 +239,7 @@ const ProductTree = ({
             />
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
             <div
-              style={{ cursor: isEditMode ? undefined : 'pointer' }}
+              style={{ flex: 1, cursor: isEditMode ? undefined : 'pointer' }}
               onClick={() =>
                 !isEditMode &&
                 handleCheckboxChange(!checkedKeys.has(item.key), item)

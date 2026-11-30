@@ -113,7 +113,8 @@ const StyledToggleContainer = styled.div`
 const StyledNodeRow = styled.span`
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  /* строка растянута на всю ширину (blockNode), а иконка меню стоит сразу за названием */
+  justify-content: flex-start;
   width: 100%;
   gap: ${({ theme }) => theme.gridUnit}px;
 `;
@@ -569,6 +570,8 @@ export const Tree: React.FC<TreeProps> = ({
       )}
       {notFound && <div>{t('No results found')}</div>}
       <StyledTree
+        // строка узла тянется до правого края, и клик в любом её месте переключает отметку
+        blockNode
         checkable={checkable}
         // у невыделяемого дерева клик по строке узла переключает его отметку
         selectable={false}

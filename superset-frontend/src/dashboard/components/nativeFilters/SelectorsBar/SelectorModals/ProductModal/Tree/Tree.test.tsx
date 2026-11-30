@@ -58,6 +58,16 @@ test('clicking a node title checks the node', () => {
   );
 });
 
+// jsdom does not lay out widths, so the full-width row is checked via the class that stretches it
+test('node rows are stretched to the full tree width', () => {
+  const { container } = render(
+    <Tree initialData={data as any} checkable checkedKeys={[]} />,
+  );
+  expect(container.querySelector('.ant-tree')).toHaveClass(
+    'ant-tree-block-node',
+  );
+});
+
 test('clicking a node title does nothing when the tree is not checkable', () => {
   const handleCheck = jest.fn();
   render(

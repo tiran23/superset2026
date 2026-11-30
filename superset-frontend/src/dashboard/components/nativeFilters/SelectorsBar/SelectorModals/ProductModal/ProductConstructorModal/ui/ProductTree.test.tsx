@@ -91,6 +91,15 @@ test('in edit mode clicking a title does nothing', () => {
   expect(rowCheckbox('Product Y')).not.toBeChecked();
 });
 
+// jsdom does not lay out widths, so the full-width title is checked via its flex style
+test.each([false, true])(
+  'the title stretches to the row end (edit mode: %s)',
+  isEditMode => {
+    render(<Wrapper isEditMode={isEditMode} />);
+    expect(screen.getByText('Product Y')).toHaveStyle({ flex: '1' });
+  },
+);
+
 test('clicking a checkbox toggles it exactly once', () => {
   render(<Wrapper />);
 

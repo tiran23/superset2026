@@ -160,6 +160,14 @@ test('the node menu icon, its items and its edges do not check the node', () => 
   expect(handleCheck).not.toHaveBeenCalled();
 });
 
+// jsdom does not lay out widths, so the full-width row is checked via the class that stretches it
+test('node rows are stretched to the full tree width', () => {
+  const { container } = renderTree();
+  expect(container.querySelector('.ant-tree')).toHaveClass(
+    'ant-tree-block-node',
+  );
+});
+
 test('clicking the search-highlighted part of a title checks the node', () => {
   const { handleCheck } = renderTree({ withSearch: true });
   userEvent.type(screen.getByPlaceholderText('Search'), 'leaf{enter}');
