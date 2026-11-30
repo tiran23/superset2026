@@ -427,6 +427,33 @@ const config: ControlPanelConfig = {
           },
         ],
         [minorTicks],
+        [
+          <ControlSubSectionHeader>
+            {t('Label alternation')}
+          </ControlSubSectionHeader>,
+        ],
+        [
+          {
+            name: 'label_count_hide_mode',
+            config: {
+              type: 'SelectControl',
+              label: t('Hide labels with alternation'),
+              renderTrigger: true,
+              clearable: false,
+              default: 'auto',
+              choices: [
+                ['auto', t('Auto')],
+                ['all', t('Show all')],
+                ['skip_1', t('Every second label (skip 1)')],
+                ['skip_2', t('Every third label (skip 2)')],
+                ['skip_3', t('Every fourth label (skip 3)')],
+                ['edges', t('First and last only')],
+              ],
+              visibility: ({ controls }) =>
+                Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
         ...legendAdvancedSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [showXAxisControl],

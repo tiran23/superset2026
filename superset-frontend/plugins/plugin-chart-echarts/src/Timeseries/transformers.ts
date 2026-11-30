@@ -156,7 +156,7 @@ export function transformSeries(
     stackIdSuffix?: string;
     yAxisIndex?: number;
     showValue?: boolean;
-    isLabelVisible?: (dataIndex: number) => boolean;
+    isLabelVisible?: (dataIndex: number, x?: unknown) => boolean;
     onlyTotal?: boolean;
     stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';
     dynamicTotalHide?: boolean;
@@ -403,7 +403,13 @@ export function transformSeries(
       fontSize: valueFontSize,
       formatter: (params: any) => {
         const { value, dataIndex, seriesIndex, seriesName } = params;
-        if (!isLabelVisible(dataIndex)) return '';
+        if (
+          !isLabelVisible(
+            dataIndex,
+            Array.isArray(params.value) ? params.value[0] : undefined,
+          )
+        )
+          return '';
         const numericValue = isHorizontal ? value[0] : value[1];
         const isSelectedLegend = !legendState || legendState[seriesName];
         const isAreaExpand = stack === StackControlsValue.Expand;

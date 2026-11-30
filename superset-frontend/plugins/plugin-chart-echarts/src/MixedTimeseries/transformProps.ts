@@ -62,6 +62,7 @@ import {
 import {
   EchartsTimeseriesSeriesType,
   ForecastSeriesEnum,
+  LabelStep,
   LegendOrientation,
   Refs,
 } from '../types';
@@ -105,6 +106,7 @@ import {
   getXAxisFormatter,
   getYAxisFormatter,
 } from '../utils/formatters';
+import { MANUAL_STEPS } from '../Timeseries/constants';
 
 const getFormatter = (
   customFormatters: Record<string, ValueFormatter>,
@@ -354,7 +356,7 @@ export default function transformProps(
     metrics = [],
     metricsB = [],
     valueFontSize: valueFontSizeRaw,
-    labelHideThreshold,
+    labelCountHideMode,
   }: EchartsMixedTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
   // the control is a TextControl, so clearing it yields '' rather than undefined
@@ -415,12 +417,6 @@ export default function transformProps(
     selectedSelectors,
   );
 
-  const xAxisPointCount = rawSeriesA[0]?.data?.length ?? 0;
-  const labelsHidden =
-    labelHideThreshold != null &&
-    labelHideThreshold !== '' &&
-    xAxisPointCount > Number(labelHideThreshold);
-
   const rebasedDataB = rebaseForecastDatum(data2, verboseMap);
   const [rawSeriesB, , , rowOrderB] = extractSeries(
     rebasedDataB,
@@ -435,6 +431,27 @@ export default function transformProps(
     selectedSelectors,
   );
 
+  // по оси x собираем точки от A и B
+  const xKeyOf = (p: any) => String(Array.isArray(p) ? p[0] : p?.value?.[0]);
+  const xKeys: string[] = [];
+  const seenX = new Set<string>();
+  [...rawSeriesA, ...rawSeriesB].forEach(
+    s =>
+      s.data?.forEach((p: any) => {
+        const k = xKeyOf(p);
+        if (!seenX.has(k)) {
+          seenX.add(k);
+          xKeys.push(k);
+        }
+      }),
+  );
+
+  // хронологически упорядочиваем времена (которые приходят числами)
+  if (xKeys.every(k => k !== '' && !Number.isNaN(Number(k))))
+    xKeys.sort((a, b) => Number(a) - Number(b));
+  const xRank = new Map(xKeys.map((k, i) => [k, i]));
+
+  const xAxisPointCount = xKeys.length;
   const dataTypes = getColtypesMapping(queriesData[0]);
   const xAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
   const xAxisType = getAxisType(stack, xAxisForceCategorical, xAxisDataType);
@@ -587,6 +604,71 @@ export default function transformProps(
     parseAxisBound,
   );
 
+  const lastIndex = xAxisPointCount - 1;
+
+  const valuesOf = (series: typeof rawSeriesA) =>
+    series.flatMap(s =>
+      (s.data ?? [])
+        .map((p: any) => (Array.isArray(p) ? p[1] : p?.value?.[1]))
+        .filter((v: unknown): v is number => typeof v === 'number' && v !== 0),
+    );
+  const maxChars = (vals: number[], formatter: (v: number) => string) =>
+    vals.reduce((m, v) => Math.max(m, String(formatter(v)).length), 0);
+
+  const valsA = valuesOf(rawSeriesA);
+  const valsB = valuesOf(rawSeriesB);
+  const maxLabelChars = Math.max(
+    maxChars(valsA, formatter),
+    maxChars(valsB, formatterSecondary),
+  );
+
+  const CHAR_W = Number(valueFontSize ?? 12) * 0.6;
+  const axisPx = (vals: number[], formatter: (v: number) => string) =>
+    maxChars([Math.max(0, ...vals.map(Math.abs))], formatter) * CHAR_W + 10;
+
+  const hasSecondAxis = rawSeriesB.length > 0 && yAxisIndex !== yAxisIndexB;
+  const yAxisPx =
+    axisPx(valsA, formatter) +
+    (hasSecondAxis ? axisPx(valsB, formatterSecondary) : 0);
+
+  // метод по вычитыванию ширины ед графа (расстояние между ними)
+  // при более чем 3 ед.
+  let cachedStep: LabelStep | undefined;
+  const computeLabelStep = (): LabelStep => {
+    if (labelCountHideMode && labelCountHideMode !== 'auto')
+      return MANUAL_STEPS[labelCountHideMode] ?? 1;
+    if (xAxisPointCount < 3) return 1;
+
+    const plot =
+      width -
+      Number(chartPadding.left ?? 0) -
+      Number(chartPadding.right ?? 0) -
+      yAxisPx;
+
+    // есть ли бары в графике (или только чистые линии)
+    const hasBars =
+      seriesType === EchartsTimeseriesSeriesType.Bar ||
+      seriesTypeB === EchartsTimeseriesSeriesType.Bar;
+    const slot = Math.max(plot, 0) / (hasBars ? xAxisPointCount : lastIndex);
+
+    const step = Math.ceil((maxLabelChars * CHAR_W + 16) / slot);
+    return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
+  };
+
+  // присваиваем кэшированному шагу только если !== undefined
+  const resolveStep = () => {
+    cachedStep ??= computeLabelStep();
+    return cachedStep;
+  };
+
+  const isLabelVisible = (i: number, x?: unknown): boolean => {
+    const pos = x !== undefined ? xRank.get(String(x)) ?? i : i;
+    const step = resolveStep();
+    return step === 'edges'
+      ? pos === 0 || pos === lastIndex
+      : (lastIndex - pos) % step === 0;
+  };
+
   const array = ensureIsArray(chartProps.rawFormData?.time_compare);
   const inverted = invert(verboseMap);
 
@@ -613,7 +695,8 @@ export default function transformProps(
         markerSize,
         areaOpacity: opacity,
         seriesType,
-        showValue: labelsHidden ? false : showValue,
+        showValue,
+        isLabelVisible,
         stack: Boolean(stack),
         stackIdSuffix: '\na',
         yAxisIndex,
@@ -663,7 +746,8 @@ export default function transformProps(
         markerSize: markerSizeB,
         areaOpacity: opacityB,
         seriesType: seriesTypeB,
-        showValue: labelsHidden ? false : showValueB,
+        showValue: showValueB,
+        isLabelVisible,
         stack: Boolean(stackB),
         stackIdSuffix: '\nb',
         yAxisIndex: yAxisIndexB,

@@ -110,7 +110,7 @@ import {
   getMinAndMaxFromBounds,
 } from '../utils/series';
 import { getDefaultTooltip } from '../utils/tooltip';
-import { DEFAULT_FORM_DATA } from './constants';
+import { DEFAULT_FORM_DATA, MANUAL_STEPS } from './constants';
 import {
   getBaselineSeriesForStream,
   getPadding,
@@ -487,17 +487,6 @@ export default function transformProps(
 
   const maxAbs = Math.max(0, ...sortedTotalValues.map(Math.abs));
   const maxLabelChars = String(defaultFormatter(maxAbs)).length;
-
-  const MANUAL_STEPS: Record<string, LabelStep> = {
-    all: 1,
-    skip_1: 2,
-    skip_2: 3,
-    skip_3: 4,
-    edges: 'edges',
-  };
-
-  // значение при настройках по умолчанию у чарта
-  const Y_AXIS_LABEL_PX = 24;
 
   let cachedStep: LabelStep | undefined;
   const resolveStep = (): LabelStep => {

@@ -26,6 +26,7 @@ import {
   OrientationType,
   EchartsTimeseriesSeriesType,
   EchartsTimeseriesFormData,
+  LabelStep,
 } from './types';
 // import {
 //   DEFAULT_LEGEND_FORM_DATA,
@@ -101,3 +102,11 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
   'When using other than adaptive formatting, labels may overlap',
 );
+
+export const MANUAL_STEPS: Record<string, LabelStep> = {
+  all: 1,
+  skip_1: 2,
+  skip_2: 3,
+  skip_3: 4,
+  edges: 'edges',
+};
