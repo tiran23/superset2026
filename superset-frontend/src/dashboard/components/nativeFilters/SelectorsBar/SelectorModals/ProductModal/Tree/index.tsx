@@ -526,6 +526,8 @@ export const Tree: React.FC<TreeProps> = ({
         </div>
       )}
       <StyledTree
+        // the node row spans to the right edge, so a click anywhere on it toggles the check
+        blockNode
         checkable={checkable}
         // a non-selectable tree toggles the node check on a title click
         selectable={false}
