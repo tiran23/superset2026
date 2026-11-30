@@ -527,6 +527,8 @@ export const Tree: React.FC<TreeProps> = ({
       )}
       <StyledTree
         checkable={checkable}
+        // a non-selectable tree toggles the node check on a title click
+        selectable={false}
         checkStrictly={checkStrictly}
         onExpand={onExpand}
         expandedKeys={expandedKeys}

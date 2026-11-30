@@ -118,6 +118,12 @@ const StyledNodeRow = styled.span`
   gap: ${({ theme }) => theme.gridUnit}px;
 `;
 
+// Клики из меню всплывают через портал до строки узла и переключали бы отметку.
+const StyledNodeMenuContainer = styled.span`
+  display: flex;
+  flex-shrink: 0;
+`;
+
 const StyledNodeMenuIcon = styled(Icons.MoreHoriz)`
   flex-shrink: 0;
   color: ${({ theme }) => theme.colors.grayscale.light1};
@@ -189,13 +195,15 @@ export const Tree: React.FC<TreeProps> = ({
     );
 
     return (
-      <AntdDropdown trigger={['click']} overlay={overlay}>
-        <StyledNodeMenuIcon
-          iconSize="m"
-          onClick={e => e.stopPropagation()}
-          onMouseDown={e => e.stopPropagation()}
-        />
-      </AntdDropdown>
+      <StyledNodeMenuContainer onClick={e => e.stopPropagation()}>
+        <AntdDropdown trigger={['click']} overlay={overlay}>
+          <StyledNodeMenuIcon
+            iconSize="m"
+            onClick={e => e.stopPropagation()}
+            onMouseDown={e => e.stopPropagation()}
+          />
+        </AntdDropdown>
+      </StyledNodeMenuContainer>
     );
   };
 
@@ -562,6 +570,8 @@ export const Tree: React.FC<TreeProps> = ({
       {notFound && <div>{t('No results found')}</div>}
       <StyledTree
         checkable={checkable}
+        // у невыделяемого дерева клик по строке узла переключает его отметку
+        selectable={false}
         checkStrictly={checkStrictly}
         onExpand={onExpand}
         expandedKeys={expandedKeys}
