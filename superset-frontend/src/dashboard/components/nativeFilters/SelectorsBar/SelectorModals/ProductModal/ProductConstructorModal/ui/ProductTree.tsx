@@ -237,7 +237,14 @@ const ProductTree = ({
               }
               disabled={isEditMode}
             />
-            <div>
+            {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+            <div
+              style={{ cursor: isEditMode ? undefined : 'pointer' }}
+              onClick={() =>
+                !isEditMode &&
+                handleCheckboxChange(!checkedKeys.has(item.key), item)
+              }
+            >
               {highlightText(
                 formatTitle(
                   item.title,
