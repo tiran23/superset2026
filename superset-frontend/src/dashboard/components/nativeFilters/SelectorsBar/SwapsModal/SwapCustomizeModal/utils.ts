@@ -15,6 +15,32 @@ export const getExternalCodeLabel = (
   externalCodes.find(code => code.ext_code === columnName)?.sdesc_ru ||
   columnName;
 
+/**
+ * Подсказка факта: `ldesc_ru` (иначе `sdesc_ru`), через пустую строку формула `calc_rule_ru`
+ * (иначе `calc_rule_ecode` с кодами, заменёнными на `sdesc_ru`). У базовых формулы нет, только
+ * название: их поля формулы пусты или ссылаются на сам факт (`V [Период]`), его двойник, имя.
+ */
+export const getFactTooltip = (
+  externalCodes: ExternalCode[],
+  columnName: string,
+) => {
+  const fact = externalCodes.find(code => code.ext_code === columnName);
+  const name =
+    fact?.ldesc_ru?.trim() || getExternalCodeLabel(externalCodes, columnName);
+  if (!fact || fact.fact_type === 'Базовый') return name;
+  // Код целиком, как в resolveFactDependencies: `V` не заменяется внутри `V_CUR`
+  const formula =
+    fact.calc_rule_ru?.trim() ||
+    (fact.calc_rule_ecode ?? '')
+      .replace(/\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_%]*/g, token =>
+        token.startsWith('[')
+          ? token
+          : getExternalCodeLabel(externalCodes, token),
+      )
+      .trim();
+  return formula ? `${name}\n\n${formula}` : name;
+};
+
 export const getSwapName = (swap: SwapData, externalCodes: ExternalCode[]) =>
   swap.name || getExternalCodeLabel(externalCodes, swap.parentCol.columnName);
 
@@ -74,7 +100,10 @@ export const buildSwapFolderTreeData = (
   const folderById = new Map(folders.map(folder => [folder.id, folder]));
 
   const usedExtCodes = new Set<string>();
-  const factsByFolderId = new Map<number, Array<OrderedItem & { key: Key }>>();
+  const factsByFolderId = new Map<
+    number,
+    Array<OrderedItem & { key: Key; tooltip: string }>
+  >();
 
   links.forEach(link => {
     const column = columnByExtCode.get(link.ext_code);
@@ -89,6 +118,7 @@ export const buildSwapFolderTreeData = (
       {
         key: column.id,
         name: getExternalCodeLabel(externalCodes, column.columnName),
+        tooltip: getFactTooltip(externalCodes, column.columnName),
         display_order: link.display_order,
       },
     ]);
@@ -108,7 +138,7 @@ export const buildSwapFolderTreeData = (
       .map(folder => {
         const factNodes = [...(factsByFolderId.get(folder.id) ?? [])]
           .sort(byDisplayOrderThenName)
-          .map(({ key, name }) => ({ key, title: name }));
+          .map(({ key, name, tooltip }) => ({ key, title: name, tooltip }));
         // Если в папке есть и факты, и вложенные папки, факты идут первыми
         const children = [...factNodes, ...buildFolderNodes(folder.id)];
 

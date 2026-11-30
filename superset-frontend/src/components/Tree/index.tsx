@@ -32,6 +32,7 @@ import {
   splitTextByMatches,
 } from 'src/utils/advancedSearch';
 import { Input as Search } from '../Input';
+import { Tooltip } from '../Tooltip';
 import {
   computeNodesForAction,
   NodeMenuAction,
@@ -389,9 +390,31 @@ export const Tree: React.FC<TreeProps> = ({
           );
 
           const showMenu = withNodeMenu && !searchValue;
+          const { tooltip } = item as DataNode & { tooltip?: string };
           const title = (
             <StyledNodeRow>
-              {highlightedTitle}
+              {tooltip ? (
+                // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                <span
+                  onClick={e => {
+                    // подсказка рисуется порталом, но клик из неё всплывает по React-дереву до строки узла
+                    if (!e.currentTarget.contains(e.target as Node)) {
+                      e.stopPropagation();
+                    }
+                  }}
+                >
+                  <Tooltip
+                    title={
+                      <span style={{ whiteSpace: 'pre-line' }}>{tooltip}</span>
+                    }
+                    mouseEnterDelay={0.5}
+                  >
+                    {highlightedTitle}
+                  </Tooltip>
+                </span>
+              ) : (
+                highlightedTitle
+              )}
               {showMenu && renderNodeMenu(item)}
             </StyledNodeRow>
           );
