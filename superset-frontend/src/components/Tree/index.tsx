@@ -394,14 +394,24 @@ export const Tree: React.FC<TreeProps> = ({
           const title = (
             <StyledNodeRow>
               {tooltip ? (
-                <Tooltip
-                  title={
-                    <span style={{ whiteSpace: 'pre-line' }}>{tooltip}</span>
-                  }
-                  mouseEnterDelay={0.5}
+                // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                <span
+                  onClick={e => {
+                    // подсказка рисуется порталом, но клик из неё всплывает по React-дереву до строки узла
+                    if (!e.currentTarget.contains(e.target as Node)) {
+                      e.stopPropagation();
+                    }
+                  }}
                 >
-                  {highlightedTitle}
-                </Tooltip>
+                  <Tooltip
+                    title={
+                      <span style={{ whiteSpace: 'pre-line' }}>{tooltip}</span>
+                    }
+                    mouseEnterDelay={0.5}
+                  >
+                    {highlightedTitle}
+                  </Tooltip>
+                </span>
               ) : (
                 highlightedTitle
               )}
