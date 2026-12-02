@@ -45,6 +45,7 @@ import { ListViewError, useListViewState, SELECT_WIDTH } from './utils';
 import { EmptyStateBig, EmptyStateProps } from '../EmptyState';
 import { OrdersInfo } from '../../types/Orders';
 import TreeSearch from '../../pages/DashboardList/TreeSearch';
+import { DashboardFactsIndex } from '../../pages/DashboardList/useBooksTree';
 
 const ListViewStyles = styled.div<{ stickyHeaderTop?: number }>`
   text-align: center;
@@ -357,6 +358,10 @@ export interface ListViewProps<T extends object = any> {
   showAllDashboards?: boolean;
   onShowAllDashboardsChange?: (value: boolean) => void;
   stickyHeaderTop?: number;
+  dashboardFacts?: DashboardFactsIndex | null;
+  dashboardFactsLoading?: boolean;
+  dashboardFactsError?: boolean;
+  onDashboardFactsActivate?: () => void;
 }
 
 function ListView<T extends object = any>({
@@ -398,6 +403,10 @@ function ListView<T extends object = any>({
   onShowAllDashboardsChange,
   showViewModeToggle = false,
   stickyHeaderTop,
+  dashboardFacts,
+  dashboardFactsLoading,
+  dashboardFactsError,
+  onDashboardFactsActivate,
 }: ListViewProps<T>) {
   const {
     getTableProps,
@@ -585,6 +594,11 @@ function ListView<T extends object = any>({
                     showAllDashboards={showAllDashboards}
                     favoriteStatus={treeFavoriteStatus}
                     outsideDashboards={outsideDashboards}
+                    dashboardFacts={dashboardFacts}
+                    dashboardFactsLoading={dashboardFactsLoading}
+                    dashboardFactsError={dashboardFactsError}
+                    onDashboardFactsActivate={onDashboardFactsActivate}
+                    ordersInfo={ordersInfo}
                   />
                 </div>
               )}

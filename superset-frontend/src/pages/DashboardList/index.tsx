@@ -76,10 +76,15 @@ import { findPermission } from 'src/utils/findPermission';
 // import { ModifiedInfo } from 'src/components/AuditInfo';
 import { useGetOrdersInfo } from '../../hooks/orders/useGetOrdersInfo';
 import DashboardTreeView from './DashboardTreeView';
-import { useBooksTree, useDashboardsOutsideBooks } from './useBooksTree';
+import {
+  useBooksTree,
+  useDashboardFacts,
+  useDashboardsOutsideBooks,
+} from './useBooksTree';
 import ReleaseModal from '../../features/releaseNotes/ReleaseModal';
 
 const PAGE_SIZE = 25;
+const EMPTY_OUTSIDE_DASHBOARDS: any[] = [];
 const PASSWORDS_NEEDED_MESSAGE = t(
   'The passwords for the databases below are needed in order to ' +
     'import them together with the dashboards. Please note that the ' +
@@ -180,6 +185,15 @@ function DashboardList(props: DashboardListProps) {
     useState<CRUDDashboard | null>(null);
 
   const { data: treeData, loading: treeLoading } = useBooksTree(ordersInfo);
+  const [factsSearchActivated, setFactsSearchActivated] = useState(false);
+  const handleFactsSearchActivate = useCallback(() => {
+    setFactsSearchActivated(true);
+  }, []);
+  const {
+    data: dashboardFacts,
+    loading: dashboardFactsLoading,
+    error: dashboardFactsError,
+  } = useDashboardFacts(ordersInfo, factsSearchActivated);
   const [showAllDashboards, setShowAllDashboards] = useState(false);
   const { data: outsideDashboards } = useDashboardsOutsideBooks(
     showAllDashboards,
@@ -1088,10 +1102,16 @@ function DashboardList(props: DashboardListProps) {
                 treeData={treeData}
                 treeSearchSelectRef={treeSearchSelectRef}
                 treeFavoriteStatus={treeFavoriteStatus}
-                outsideDashboards={outsideDashboards || []}
+                outsideDashboards={
+                  outsideDashboards ?? EMPTY_OUTSIDE_DASHBOARDS
+                }
                 showAllDashboards={showAllDashboards}
                 onShowAllDashboardsChange={setShowAllDashboards}
                 stickyHeaderTop={listHeaderStickyTop}
+                dashboardFacts={dashboardFacts}
+                dashboardFactsLoading={dashboardFactsLoading}
+                dashboardFactsError={dashboardFactsError}
+                onDashboardFactsActivate={handleFactsSearchActivate}
               />
             </>
           );

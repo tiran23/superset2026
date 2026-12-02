@@ -2,11 +2,12 @@ import logging
 import sqlalchemy as sa
 from superset.models.core import Database
 from superset.utils.core import get_database_by_name
-from superset.extensions import db
+from superset.extensions import cache_manager, db
 import os
 
 
 logger = logging.getLogger(__name__)
+ORDER_EXT_CODES_CACHE_TIMEOUT = 300
 
 
 class DbFactsRepository:
@@ -54,6 +55,19 @@ class DbFactsRepository:
         Returns:
             List of ext codes
         """
+        cache = getattr(cache_manager, "cache", None)
+        cache_key = (
+            f"bi_facts:order_ext_codes:{self._connection_name or ''}:"
+            f"{self._schema or ''}:{self._order_table}:{self._db_facts_table}:{order_id}"
+        )
+        if cache is not None:
+            try:
+                cached = cache.get(cache_key)
+                if isinstance(cached, (list, tuple)):
+                    return list(cached)
+            except Exception as exc:
+                logger.warning("Failed to read ext_codes cache for order_id=%s: %s", order_id, exc)
+
         database = self._get_database()
         metadata = sa.MetaData()
         order_tbl = sa.Table(self._order_table, metadata, schema=self._schema)
@@ -73,8 +87,16 @@ class DbFactsRepository:
 
         try:
             with database.get_sqla_engine_with_context(schema=self._schema) as engine:
-                    with engine.connect() as conn:
-                        return [row["ext_code"] for row in conn.execute(qry).mappings()]
+                with engine.connect() as conn:
+                    ext_codes = [row["ext_code"] for row in conn.execute(qry).mappings()]
         except Exception as e:
             logger.error("Error getting ext codes by order id: %s", e)
             raise e
+
+        if cache is not None:
+            try:
+                cache.set(cache_key, list(ext_codes), timeout=ORDER_EXT_CODES_CACHE_TIMEOUT)
+            except Exception as exc:
+                logger.warning("Failed to write ext_codes cache for order_id=%s: %s", order_id, exc)
+
+        return list(ext_codes)

@@ -6,6 +6,8 @@ import { AntdInput } from 'src/components';
 import { FormLabel } from 'src/components/Form';
 import { SELECT_WIDTH } from 'src/components/ListView/utils';
 import { Book, Chapter, DashboardInTree } from './DashboardTreeView';
+import { DashboardFactsIndex } from './useBooksTree';
+import { OrdersInfo } from '../../types/Orders';
 
 const Container = styled.div`
   ${({ theme }) => `
@@ -94,9 +96,16 @@ const GroupTitle = styled.div<{ isExpanded: boolean }>`
   `}
 `;
 
-const GroupContent = styled.div<{ isExpanded: boolean }>`
-  ${({ isExpanded }) => `
-    max-height: ${isExpanded ? '1000px' : '0'};
+const groupMaxHeight = (isExpanded: boolean, isUnbounded?: boolean) => {
+  if (!isExpanded) {
+    return '0';
+  }
+  return isUnbounded ? 'none' : '1000px';
+};
+
+const GroupContent = styled.div<{ isExpanded: boolean; isUnbounded?: boolean }>`
+  ${({ isExpanded, isUnbounded }) => `
+    max-height: ${groupMaxHeight(isExpanded, isUnbounded)};
     overflow: hidden;
     transition: max-height 0.3s ease-out;
   `}
@@ -212,6 +221,72 @@ const ResultsLimitMessage = styled.div`
   `}
 `;
 
+const FactItem = styled.div`
+  ${({ theme }) => `
+    &:not(:last-child) {
+      border-bottom: 1px solid ${theme.colors.grayscale.light3};
+    }
+  `}
+`;
+
+const FactHeader = styled.div<{ isExpanded: boolean }>`
+  ${({ theme, isExpanded }) => `
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: ${theme.gridUnit * 2}px;
+    padding: ${theme.gridUnit * 2}px ${theme.gridUnit * 3}px;
+    background: ${
+      isExpanded
+        ? theme.colors.grayscale.light4
+        : theme.colors.grayscale.light5
+    };
+    cursor: pointer;
+    user-select: none;
+
+    &:hover {
+      background: ${theme.colors.grayscale.light4};
+    }
+
+    .fact-name {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: break-word;
+      font-size: ${theme.typography.sizes.m}px;
+      font-weight: ${theme.typography.weights.medium};
+      color: ${theme.colors.grayscale.dark2};
+    }
+
+    .fact-code {
+      flex-shrink: 0;
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.grayscale.base};
+      font-family: ${theme.typography.families.monospace};
+    }
+
+    .fact-count {
+      flex-shrink: 0;
+      font-size: ${theme.typography.sizes.s}px;
+      color: ${theme.colors.grayscale.light1};
+    }
+
+    .expand-icon {
+      flex-shrink: 0;
+      transition: transform 0.2s;
+      transform: rotate(${isExpanded ? '90deg' : '0deg'});
+      color: ${theme.colors.grayscale.light1};
+    }
+  `}
+`;
+
+const FactDashboards = styled.div`
+  ${({ theme }) => `
+    margin-left: ${theme.gridUnit * 3}px;
+    border-left: 2px solid ${theme.colors.primary.light3};
+    background: ${theme.colors.grayscale.light5};
+  `}
+`;
+
 const MAX_RESULTS_PER_GROUP = 30;
 
 interface SearchResult {
@@ -222,6 +297,13 @@ interface SearchResult {
   chapterId?: number;
 }
 
+interface FactSearchResult {
+  ext_code: string;
+  name: string;
+  searchName: string;
+  dashboards: SearchResult[];
+}
+
 interface TreeSearchProps {
   books: Book[];
   onSelect: (result: SearchResult) => void;
@@ -230,15 +312,43 @@ interface TreeSearchProps {
   showAllDashboards?: boolean;
   favoriteStatus?: Record<number, boolean>;
   outsideDashboards?: any[];
+  dashboardFacts?: DashboardFactsIndex | null;
+  dashboardFactsLoading?: boolean;
+  dashboardFactsError?: boolean;
+  onDashboardFactsActivate?: () => void;
+  ordersInfo?: OrdersInfo;
 }
 
-export default function TreeSearch({ books, onSelect, filters, treeFilters, showAllDashboards, favoriteStatus, outsideDashboards }: TreeSearchProps) {
+const normalizeCyrillic = (value: string) =>
+  value.toLowerCase().replace(/ё/g, 'е');
+
+export default function TreeSearch({
+  books,
+  onSelect,
+  filters,
+  treeFilters,
+  showAllDashboards,
+  favoriteStatus,
+  outsideDashboards,
+  dashboardFacts,
+  dashboardFactsLoading,
+  dashboardFactsError,
+  onDashboardFactsActivate,
+  ordersInfo,
+}: TreeSearchProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showResults, setShowResults] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
     new Set()
   );
+  const [expandedFacts, setExpandedFacts] = useState<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement>(null);
+  const userToggledGroupsRef = useRef<Set<string>>(new Set());
+  const prevExpandContextRef = useRef<string>('');
+  const trimmedQuery = searchQuery.trim();
+  const effectiveOutsideDashboards = showAllDashboards
+    ? outsideDashboards
+    : undefined;
 
   // Извлекаем значения фильтров
   const favoriteFilter = filters?.find((f: any) => f.id === 'id' && f.urlDisplay === 'favorite');
@@ -304,8 +414,8 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     });
 
     // В режиме "Все дашборды" добавляем прочие дашборды
-    if (showAllDashboards && outsideDashboards) {
-      outsideDashboards.forEach(dashboard => {
+    if (showAllDashboards && effectiveOutsideDashboards) {
+      effectiveOutsideDashboards.forEach(dashboard => {
         if (isDashboardAllowed(dashboard)) {
           data.push({
             type: 'dashboard',
@@ -317,7 +427,15 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     }
 
     return data;
-  }, [books, isFavoriteActive, favoriteStatus, hasBookFilter, bookFilterValue, showAllDashboards, outsideDashboards]);
+  }, [
+    books,
+    isFavoriteActive,
+    favoriteStatus,
+    hasBookFilter,
+    bookFilterValue,
+    showAllDashboards,
+    effectiveOutsideDashboards,
+  ]);
 
   const fuse = useMemo(
     () =>
@@ -335,11 +453,12 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
   );
 
   const searchResults = useMemo(() => {
-    if (!searchQuery || searchQuery.length < 2) return [];
+    if (trimmedQuery.length < 2) return [];
     
     // Используем Fuse.js для fuzzy search и ранжирования результатов
     // Проверяем matches, чтобы убедиться, что совпадение в названии самого элемента
-    return fuse.search(searchQuery)
+    return fuse
+      .search(trimmedQuery)
       .filter(fuseResult => {
         const result = fuseResult.item;
         const matches = fuseResult.matches || [];
@@ -363,7 +482,118 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         return false;
       })
       .map(fuseResult => fuseResult.item);
-  }, [searchQuery, fuse]);
+  }, [trimmedQuery, fuse]);
+
+  const factsSearchData = useMemo(() => {
+    if (!dashboardFacts?.facts?.length || !dashboardFacts?.dashboards?.length) {
+      return [];
+    }
+
+    // Индексируем уникальные дашборды один раз (O(D)): дашборд из нескольких глав попадает под факт 1 раз
+    const dashboardById = new Map<number, SearchResult>();
+    searchData.forEach(r => {
+      if (r.type !== 'dashboard') return;
+      const { id } = r.item as DashboardInTree;
+      if (!dashboardById.has(id)) {
+        dashboardById.set(id, r);
+      }
+    });
+    if (dashboardById.size === 0) {
+      return [];
+    }
+
+    const dashboardIdsByFact = new Map<string, Set<number>>();
+    dashboardFacts.dashboards.forEach(entry => {
+      if (!dashboardById.has(entry.id)) {
+        return;
+      }
+      entry.facts.forEach(factCode => {
+        let ids = dashboardIdsByFact.get(factCode);
+        if (!ids) {
+          ids = new Set<number>();
+          dashboardIdsByFact.set(factCode, ids);
+        }
+        ids.add(entry.id);
+      });
+    });
+
+    const items: FactSearchResult[] = [];
+    dashboardFacts.facts.forEach(fact => {
+      const ids = dashboardIdsByFact.get(fact.ext_code);
+      if (!ids || ids.size === 0) {
+        return;
+      }
+      const matchingDashboards: SearchResult[] = [];
+      ids.forEach(id => {
+        const dashResult = dashboardById.get(id);
+        if (dashResult) {
+          matchingDashboards.push(dashResult);
+        }
+      });
+      if (matchingDashboards.length > 0) {
+        const trimmedDesc = (fact.sdesc_ru || '').trim();
+        const displayName = trimmedDesc || fact.ext_code;
+        items.push({
+          ext_code: fact.ext_code,
+          name: displayName,
+          searchName: normalizeCyrillic(displayName),
+          dashboards: matchingDashboards,
+        });
+      }
+    });
+
+    return items;
+  }, [dashboardFacts, searchData]);
+
+  const factsFuse = useMemo(
+    () =>
+      new Fuse(factsSearchData, {
+        keys: [
+          { name: 'searchName', weight: 2 },
+          { name: 'ext_code', weight: 1 },
+        ],
+        threshold: 0.35,
+        ignoreLocation: true,
+        minMatchCharLength: 2,
+        includeMatches: true,
+        includeScore: true,
+      }),
+    [factsSearchData],
+  );
+
+  const factSearchResults = useMemo(() => {
+    if (trimmedQuery.length < 2) return [];
+
+    // Точные подстроки идут выше нечётких в порядке дерева папок;
+    // внутри нечётких сначала лучшие по Fuse score, чтобы опечатки не обрезались лимитом.
+    const query = normalizeCyrillic(trimmedQuery);
+    const containsQuery = (fact: FactSearchResult) =>
+      fact.searchName.includes(query) ||
+      fact.ext_code.toLowerCase().includes(query);
+
+    return factsFuse
+      .search(query)
+      .filter(fuseResult => {
+        const matches = fuseResult.matches || [];
+        return matches.some(match => {
+          const key = String(match.key);
+          return key === 'searchName' || key === 'ext_code';
+        });
+      })
+      .map(fuseResult => ({
+        item: fuseResult.item,
+        tier: containsQuery(fuseResult.item) ? 0 : 1,
+        score: fuseResult.score ?? 1,
+        index: fuseResult.refIndex,
+      }))
+      .sort(
+        (a, b) =>
+          a.tier - b.tier ||
+          (a.tier === 1 ? a.score - b.score : 0) ||
+          a.index - b.index,
+      )
+      .map(({ item }) => item);
+  }, [trimmedQuery, factsFuse]);
 
   const groupedResults = useMemo(() => {
     const dashboards = searchResults.filter(r => r.type === 'dashboard');
@@ -372,40 +602,111 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     
     return {
       dashboards: dashboards.slice(0, MAX_RESULTS_PER_GROUP),
+      facts: factSearchResults.slice(0, MAX_RESULTS_PER_GROUP),
       books: books.slice(0, MAX_RESULTS_PER_GROUP),
       chapters: chapters.slice(0, MAX_RESULTS_PER_GROUP),
       totalDashboards: dashboards.length,
+      totalFacts: factSearchResults.length,
       totalBooks: books.length,
       totalChapters: chapters.length,
     };
-  }, [searchResults]);
+  }, [searchResults, factSearchResults]);
+
+  // Без ордера факты не ищутся: вместо списка подсказка
+  const showOrderHint =
+    !!ordersInfo?.isOrdersLoaded && !ordersInfo.selectedOrderId;
+  const showFactsLoading =
+    !!dashboardFactsLoading &&
+    !showOrderHint &&
+    groupedResults.totalFacts === 0;
+  const showFactsError =
+    !!dashboardFactsError &&
+    !showOrderHint &&
+    !showFactsLoading &&
+    groupedResults.totalFacts === 0;
+  const hasFactsSection =
+    groupedResults.totalFacts > 0 ||
+    showOrderHint ||
+    showFactsLoading ||
+    showFactsError;
+  const selectedOrderId = ordersInfo?.selectedOrderId;
 
   useEffect(() => {
+    const expandContextKey = `${trimmedQuery}|${Boolean(
+      showAllDashboards,
+    )}|${showOrderHint}|${selectedOrderId ?? ''}|${isFavoriteActive}|${
+      bookFilterValue ?? ''
+    }`;
+    const contextChanged = prevExpandContextRef.current !== expandContextKey;
+    if (contextChanged) {
+      prevExpandContextRef.current = expandContextKey;
+      userToggledGroupsRef.current.clear();
+    }
+
     const groupsCount = [
       groupedResults.totalDashboards > 0,
       groupedResults.totalBooks > 0,
       groupedResults.totalChapters > 0,
     ].filter(Boolean).length;
 
+    // Факты раскрываются вместе не более чем с одной другой группой
+    const desired = new Set<string>();
     if (showAllDashboards && groupedResults.totalDashboards > 0) {
-      // В режиме "Все дашборды" сразу раскрываем группу дашбордов
-      const newExpanded = new Set<string>();
-      newExpanded.add('dashboards');
-      setExpandedGroups(newExpanded);
+      desired.add('dashboards');
     } else if (groupsCount === 1) {
-      const newExpanded = new Set<string>();
       if (groupedResults.totalDashboards > 0) {
-        newExpanded.add('dashboards');
+        desired.add('dashboards');
       } else if (groupedResults.totalBooks > 0) {
-        newExpanded.add('books');
+        desired.add('books');
       } else if (groupedResults.totalChapters > 0) {
-        newExpanded.add('chapters');
+        desired.add('chapters');
       }
-      setExpandedGroups(newExpanded);
-    } else if (groupsCount === 0) {
-      setExpandedGroups(new Set());
     }
-  }, [groupedResults]);
+    if (hasFactsSection && groupsCount <= 1) {
+      desired.add('facts');
+    }
+
+    if (contextChanged) {
+      setExpandedGroups(desired);
+      return;
+    }
+
+    // При асинхронном догрузе фактов или ререндере родителя не перетираем ручные клики пользователя
+    setExpandedGroups(prev => {
+      let changed = false;
+      const next = new Set(prev);
+      ['dashboards', 'facts', 'books', 'chapters'].forEach(group => {
+        if (userToggledGroupsRef.current.has(group)) {
+          return;
+        }
+        const shouldHave = desired.has(group);
+        if (shouldHave && !next.has(group)) {
+          next.add(group);
+          changed = true;
+        } else if (!shouldHave && next.has(group)) {
+          next.delete(group);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [
+    trimmedQuery,
+    groupedResults.totalDashboards,
+    groupedResults.totalBooks,
+    groupedResults.totalChapters,
+    hasFactsSection,
+    showAllDashboards,
+    showOrderHint,
+    selectedOrderId,
+    isFavoriteActive,
+    bookFilterValue,
+  ]);
+
+  // Раскрытые факты относятся к прошлому запросу или прошлому ордеру
+  useEffect(() => {
+    setExpandedFacts(new Set());
+  }, [trimmedQuery, selectedOrderId]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -416,9 +717,18 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         setShowResults(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowResults(false);
+      }
+    };
 
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const handleSelect = (result: SearchResult) => {
@@ -447,6 +757,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
   };
 
   const toggleGroup = (groupName: string) => {
+    userToggledGroupsRef.current.add(groupName);
     setExpandedGroups(prev => {
       const newSet = new Set(prev);
       if (newSet.has(groupName)) {
@@ -458,10 +769,24 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     });
   };
 
+  const toggleFact = (factCode: string) => {
+    setExpandedFacts(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(factCode)) {
+        newSet.delete(factCode);
+      } else {
+        newSet.add(factCode);
+      }
+      return newSet;
+    });
+  };
+
   const getGroupIcon = (type: string) => {
     switch (type) {
       case 'dashboard':
         return '📊';
+      case 'fact':
+        return '📈';
       case 'book':
         return '📚';
       case 'chapter':
@@ -475,6 +800,8 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     switch (type) {
       case 'dashboard':
         return t('Dashboards');
+      case 'fact':
+        return t('Факты');
       case 'book':
         return t('Книги');
       case 'chapter':
@@ -483,6 +810,65 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         return '';
     }
   };
+
+  const renderDashboardItem = (result: SearchResult, key: string) => {
+    const dashboard = result.item as DashboardInTree;
+    const hasThumbnail = !!(
+      dashboard.dashboard_image_url || dashboard.thumbnail_url
+    );
+    const content = (
+      <>
+        {hasThumbnail && (
+          <div className="result-thumbnail">
+            <img
+              src={dashboard.dashboard_image_url || dashboard.thumbnail_url}
+              alt={dashboard.dashboard_title}
+              onError={e => {
+                const target = e.target as HTMLImageElement;
+                target.src =
+                  '/static/assets/images/dashboard-card-fallback.svg';
+              }}
+            />
+          </div>
+        )}
+        <div className="result-body">
+          <div className="result-info">
+            <div className="result-title">{dashboard.dashboard_title}</div>
+            <div className="result-path">{result.path}</div>
+          </div>
+          {dashboard.slug ? (
+            <div className="result-slug">{dashboard.slug}</div>
+          ) : null}
+        </div>
+      </>
+    );
+
+    // Без url ссылку построить не из чего: оставляем прежнее поведение
+    if (!dashboard.url) {
+      return (
+        <ResultItem
+          key={key}
+          hasThumbnail={hasThumbnail}
+          onClick={() => handleSelect(result)}
+        >
+          {content}
+        </ResultItem>
+      );
+    }
+
+    return (
+      <ResultItemLink
+        key={key}
+        hasThumbnail={hasThumbnail}
+        href={dashboard.url}
+        onClick={e => handleDashboardClick(e, result)}
+      >
+        {content}
+      </ResultItemLink>
+    );
+  };
+
+  const isFactsGroupExpanded = expandedGroups.has('facts');
 
   return (
     <Container ref={containerRef}>
@@ -496,21 +882,23 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
           const value = e.target.value;
           setSearchQuery(value);
           if (value) {
+            onDashboardFactsActivate?.();
             setShowResults(true);
           } else {
             setShowResults(false);
           }
         }}
         onFocus={() => {
+          onDashboardFactsActivate?.();
           if (searchQuery) {
             setShowResults(true);
           }
         }}
       />
 
-      {showResults && searchQuery.length >= 2 && (
+      {showResults && trimmedQuery.length >= 2 && (
         <ResultsDropdown>
-          {searchResults.length === 0 ? (
+          {searchResults.length === 0 && !hasFactsSection ? (
             <EmptyResults>{t('No results found')}</EmptyResults>
           ) : (
             <>
@@ -536,68 +924,128 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
                   <GroupContent isExpanded={expandedGroups.has('dashboards')}>
-                    {groupedResults.dashboards.map((result, idx) => {
-                      const dashboard = result.item as DashboardInTree;
-                      const hasThumbnail = !!(dashboard.dashboard_image_url || dashboard.thumbnail_url);
-                      const content = (
-                        <>
-                          {hasThumbnail && (
-                            <div className="result-thumbnail">
-                              <img
-                                src={dashboard.dashboard_image_url || dashboard.thumbnail_url}
-                                alt={dashboard.dashboard_title}
-                                onError={(e) => {
-                                  const target = e.target as HTMLImageElement;
-                                  target.src = '/static/assets/images/dashboard-card-fallback.svg';
-                                }}
-                              />
-                            </div>
-                          )}
-                          <div className="result-body">
-                            <div className="result-info">
-                              <div className="result-title">
-                                {dashboard.dashboard_title}
-                              </div>
-                              <div className="result-path">{result.path}</div>
-                            </div>
-                            {dashboard.slug ? (
-                              <div className="result-slug">
-                                {dashboard.slug}
-                              </div>
-                            ) : null}
-                          </div>
-                        </>
-                      );
-
-                      // Без url ссылку построить не из чего — оставляем прежнее поведение
-                      if (!dashboard.url) {
-                        return (
-                          <ResultItem
-                            key={`dashboard-${idx}`}
-                            hasThumbnail={hasThumbnail}
-                            onClick={() => handleSelect(result)}
-                          >
-                            {content}
-                          </ResultItem>
-                        );
-                      }
-
-                      return (
-                        <ResultItemLink
-                          key={`dashboard-${idx}`}
-                          hasThumbnail={hasThumbnail}
-                          href={dashboard.url}
-                          onClick={e => handleDashboardClick(e, result)}
-                        >
-                          {content}
-                        </ResultItemLink>
-                      );
-                    })}
+                    {groupedResults.dashboards.map((result, idx) =>
+                      renderDashboardItem(result, `dashboard-${idx}`),
+                    )}
                     {groupedResults.totalDashboards > MAX_RESULTS_PER_GROUP && (
                       <ResultsLimitMessage>
                         {t('Показано %s из %s. Уточните поиск для просмотра всех результатов.', MAX_RESULTS_PER_GROUP, groupedResults.totalDashboards)}
                       </ResultsLimitMessage>
                     )}
+                  </GroupContent>
+                </ResultGroup>
+              )}
+
+              {hasFactsSection && (
+                <ResultGroup>
+                  <GroupTitle
+                    isExpanded={isFactsGroupExpanded}
+                    aria-expanded={isFactsGroupExpanded}
+                    onClick={() => toggleGroup('facts')}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleGroup('facts');
+                      }
+                    }}
+                  >
+                    <div className="group-title-text">
+                      <span className="group-icon">{getGroupIcon('fact')}</span>
+                      <span>{getGroupTitle('fact')}</span>
+                      {!showOrderHint &&
+                        !showFactsLoading &&
+                        !showFactsError && (
+                          <span className="group-count">
+                            ({groupedResults.totalFacts})
+                          </span>
+                        )}
+                    </div>
+                    <Icons.RightOutlined className="expand-icon" iconSize="s" />
+                  </GroupTitle>
+                  {/* фактов и дашбордов под фактом может быть много, поэтому группа раскрывается без потолка высоты */}
+                  <GroupContent isExpanded={isFactsGroupExpanded} isUnbounded>
+                    {showOrderHint && (
+                      <EmptyResults>
+                        {t('Выберите ордер, чтобы искать по фактам')}
+                      </EmptyResults>
+                    )}
+                    {showFactsLoading && (
+                      <EmptyResults>{t('Загрузка фактов...')}</EmptyResults>
+                    )}
+                    {showFactsError && (
+                      <EmptyResults>
+                        {t('Не удалось загрузить факты')}
+                      </EmptyResults>
+                    )}
+                    {!showOrderHint &&
+                      !showFactsLoading &&
+                      !showFactsError &&
+                      isFactsGroupExpanded && (
+                        <>
+                          {groupedResults.facts.map(fact => {
+                            const isFactExpanded = expandedFacts.has(
+                              fact.ext_code,
+                            );
+                            return (
+                              <FactItem
+                                key={`fact-${fact.ext_code}`}
+                                data-test="tree-search-fact"
+                              >
+                                <FactHeader
+                                  isExpanded={isFactExpanded}
+                                  aria-expanded={isFactExpanded}
+                                  onClick={() => toggleFact(fact.ext_code)}
+                                  role="button"
+                                  tabIndex={0}
+                                  onKeyDown={e => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      toggleFact(fact.ext_code);
+                                    }
+                                  }}
+                                >
+                                  <span className="fact-name">{fact.name}</span>
+                                  {fact.name !== fact.ext_code && (
+                                    <span className="fact-code">
+                                      {fact.ext_code}
+                                    </span>
+                                  )}
+                                  <span className="fact-count">
+                                    ({fact.dashboards.length})
+                                  </span>
+                                  <Icons.RightOutlined
+                                    className="expand-icon"
+                                    iconSize="s"
+                                  />
+                                </FactHeader>
+                                {/* свёрнутый факт не рендерит дашборды: у каждого картинка превью */}
+                                {isFactExpanded && (
+                                  <FactDashboards>
+                                    {fact.dashboards.map((result, idx) =>
+                                      renderDashboardItem(
+                                        result,
+                                        `fact-${fact.ext_code}-dashboard-${idx}`,
+                                      ),
+                                    )}
+                                  </FactDashboards>
+                                )}
+                              </FactItem>
+                            );
+                          })}
+                          {groupedResults.totalFacts >
+                            MAX_RESULTS_PER_GROUP && (
+                            <ResultsLimitMessage>
+                              {t(
+                                'Показано %s из %s. Уточните поиск для просмотра всех результатов.',
+                                MAX_RESULTS_PER_GROUP,
+                                groupedResults.totalFacts,
+                              )}
+                            </ResultsLimitMessage>
+                          )}
+                        </>
+                      )}
                   </GroupContent>
                 </ResultGroup>
               )}

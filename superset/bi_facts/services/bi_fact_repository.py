@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from sqlalchemy.orm import Session
 from sqlalchemy import Column, func, case, select, Boolean
@@ -350,12 +350,17 @@ class BiFactRepository:
             .first() is not None
         )
     
-    def get_by_calc_rule_contains_any(self, ext_codes: list[str]) -> list[BiFactList]:
+    def get_by_calc_rule_contains_any(
+        self,
+        ext_codes: list[str],
+        all_facts: Optional[list[Any]] = None,
+    ) -> list[Any]:
         """
         Get BI Facts by calc rule contains any
 
         Args:
             ext_codes: List of ext codes to check
+            all_facts: Optional preloaded BiFactList rows to avoid a second full table read
 
         Returns:
             List of BI Facts
@@ -364,31 +369,35 @@ class BiFactRepository:
             return []
 
         ext_code_set = set(ext_codes)
-        all_facts = self.get_all()
+        if all_facts is None:
+            all_facts = self.get_all()
+
+        def _field(fact: Any, name: str) -> Any:
+            return fact.get(name) if isinstance(fact, dict) else getattr(fact, name, None)
 
         # SQL-колонки, покрытые базовыми фактами из db_facts
         available_sqls = {
-            f.calc_rule_sql
+            _field(f, "calc_rule_sql")
             for f in all_facts
-            if f.fact_type == FACT_TYPE_MAPPING["BASIC"]
-            and (f.source_data_column or f.ext_code) in ext_code_set
-            and f.calc_rule_sql
+            if _field(f, "fact_type") == FACT_TYPE_MAPPING["BASIC"]
+            and (_field(f, "source_data_column") or _field(f, "ext_code")) in ext_code_set
+            and _field(f, "calc_rule_sql")
         }
         # SQL-колонки, не покрытые ни одним фактом из db_facts
         missing_sqls = {
-            f.calc_rule_sql
+            _field(f, "calc_rule_sql")
             for f in all_facts
-            if f.fact_type == FACT_TYPE_MAPPING["BASIC"]
-            and f.calc_rule_sql
-            and f.calc_rule_sql not in available_sqls
+            if _field(f, "fact_type") == FACT_TYPE_MAPPING["BASIC"]
+            and _field(f, "calc_rule_sql")
+            and _field(f, "calc_rule_sql") not in available_sqls
         }
         if not missing_sqls:
-            return [f for f in all_facts if f.calc_rule_sql_parsed]
+            return [f for f in all_facts if _field(f, "calc_rule_sql_parsed")]
         pattern = re.compile(
             r'\b(' + '|'.join(re.escape(s) for s in missing_sqls) + r')\b'
         )
         return [
             f for f in all_facts
-            if f.calc_rule_sql_parsed
-            and not pattern.search(f.calc_rule_sql_parsed)
+            if _field(f, "calc_rule_sql_parsed")
+            and not pattern.search(_field(f, "calc_rule_sql_parsed"))
         ]

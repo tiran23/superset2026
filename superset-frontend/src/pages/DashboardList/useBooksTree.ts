@@ -116,4 +116,75 @@ export function useDashboardsOutsideBooks(enabled: boolean = true, ordersInfo?: 
   };
 }
 
+export interface DashboardFactsIndex {
+  facts: Array<{
+    ext_code: string;
+    sdesc_ru: string | null;
+  }>;
+  dashboards: Array<{
+    id: number;
+    facts: string[];
+  }>;
+}
 
+export interface UseDashboardFactsResult {
+  data: DashboardFactsIndex | null;
+  loading: boolean;
+  error: boolean;
+}
+
+export function useDashboardFacts(
+  ordersInfo?: OrdersInfo,
+  enabled = true,
+): UseDashboardFactsResult {
+  const [data, setData] = useState<DashboardFactsIndex | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<boolean>(false);
+  const isOrdersLoaded = ordersInfo?.isOrdersLoaded;
+  const selectedOrderId = ordersInfo?.selectedOrderId;
+
+  useEffect(() => {
+    setData(null);
+    setError(false);
+
+    if (!enabled || isOrdersLoaded === false || !selectedOrderId) {
+      setLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    const fetchData = async () => {
+      try {
+        const url = `/api/v1/books/dashboard_facts/?q=${rison.encode({
+          order_id: selectedOrderId,
+        })}`;
+
+        const response = await SupersetClient.get({
+          endpoint: url,
+        });
+        if (!cancelled) {
+          setData(response.json?.result ?? null);
+        }
+      } catch {
+        if (!cancelled) {
+          setData(null);
+          setError(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, isOrdersLoaded, selectedOrderId]);
+
+  return { data, loading, error };
+}
