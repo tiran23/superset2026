@@ -594,3 +594,93 @@ class FactFolderLink(Model):
     )
 
     display_order = Column(Integer, nullable=True)
+
+
+class CompanyColorPalette(Model):
+    """Saved color palette per user and company."""
+
+    __tablename__ = "company_color_palettes"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "owner_id",
+            name="uq_company_color_palettes_company_owner",
+        ),
+        Index(
+            "ix_company_color_palettes_company_shared",
+            "company_id",
+            "is_shared",
+        ),
+        {"schema": SCHEMA_NAME},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    company_id = Column(
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.companies.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    owner_id = Column(
+        Integer,
+        ForeignKey("ab_user.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name = Column(String(120), nullable=True)
+    colors = Column(JSON, nullable=False)
+    is_shared = Column(Boolean, nullable=False, default=False, server_default="false")
+    created_at = Column(
+        DateTime,
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+        onupdate=func.now(),
+        server_onupdate=func.now(),
+    )
+
+    owner = relationship(User, passive_deletes=True)
+
+    def __repr__(self) -> str:
+        return f"CompanyColorPalette<{self.id}>"
+
+
+class UserCompanyActivePalette(Model):
+    """Active color palette selected by a user for a company."""
+
+    __tablename__ = "user_company_active_palette"
+    __table_args__ = (
+        Index("ix_user_company_active_palette_palette_id", "palette_id"),
+        {"schema": SCHEMA_NAME},
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("ab_user.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    company_id = Column(
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.companies.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    palette_id = Column(
+        Integer,
+        ForeignKey(f"{SCHEMA_NAME}.company_color_palettes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=func.now(),
+        server_default=func.now(),
+        onupdate=func.now(),
+        server_onupdate=func.now(),
+    )
+
+    def __repr__(self) -> str:
+        return f"UserCompanyActivePalette<{self.user_id}, {self.company_id}>"

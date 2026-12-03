@@ -1,16 +1,17 @@
 import json
 import logging
 
-from typing import Any
+from typing import Any, Optional
 
 from flask import g, Response, request
 from flask_appbuilder.api import expose, safe, rison
 from flask_login import login_required
 from flask_jwt_extended.exceptions import NoAuthorizationError
+from marshmallow import ValidationError
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Query, Session
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Query, Session, joinedload
 from sqlalchemy.sql import and_, not_, or_, func, operators as op
 
 import superset.korus_plugin.custom_models as ka
@@ -33,7 +34,10 @@ from .schemas import (UserCompaniesResponseSchema,
                       BooksTreeResponseSchema,
                       BookTreeSchema,
                       ChapterInTreeSchema,
-                      DashboardInTreeSchema)
+                      DashboardInTreeSchema,
+                      CompanyPaletteUpsertSchema,
+                      CompanyPaletteActiveSchema,
+                      MAX_PG_INT4)
 
 from superset import appbuilder, security_manager, db
 from ..constants import PRODUCT_SELECTOR_NAME, TARGET_DATASOURCE_COLUMNS_ADV, \
@@ -59,6 +63,136 @@ def _is_positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def _check_company_access(
+    sess: Session,
+    company_id: Any,
+    user_id: int,
+    is_admin: bool,
+) -> Optional[tuple[int, str]]:
+    if not _is_positive_int(company_id) or company_id > MAX_PG_INT4:
+        return (400, "Invalid company_id")
+    access_q = sess.query(ka.Company.id).filter(ka.Company.id == company_id)
+    if not is_admin:
+        access_q = (
+            access_q.join(
+                ka.assoc_user_company,
+                ka.assoc_user_company.c.id_company == ka.Company.id,
+            )
+            .filter(ka.assoc_user_company.c.id_user == user_id)
+        )
+    if access_q.first() is None:
+        return (404, "Company not found")
+    return None
+
+
+def _format_owner_name(owner: Any) -> str:
+    if owner is None:
+        return ""
+    first_name = (getattr(owner, "first_name", None) or "").strip()
+    last_name = (getattr(owner, "last_name", None) or "").strip()
+    username = (getattr(owner, "username", None) or "").strip()
+    return f"{first_name} {last_name}".strip() or username
+
+
+def _serialize_palette(
+    palette: ka.CompanyColorPalette,
+    owner: Any = None,
+) -> dict[str, Any]:
+    owner_obj = getattr(palette, "owner", None) or owner
+    return {
+        "id": palette.id,
+        "company_id": palette.company_id,
+        "owner_id": palette.owner_id,
+        "owner_name": _format_owner_name(owner_obj),
+        "name": palette.name,
+        "colors": list(palette.colors or []),
+        "is_shared": bool(palette.is_shared),
+        "updated_at": palette.updated_at.isoformat() if palette.updated_at else None,
+    }
+
+
+def _get_session_dialect_name(sess: Session) -> str:
+    bind = sess.get_bind()
+    return bind.dialect.name if bind is not None else ""
+
+
+def _upsert_active_palette(
+    sess: Session,
+    user_id: int,
+    company_id: int,
+    palette_id: Optional[int],
+) -> None:
+    if _get_session_dialect_name(sess) == "postgresql":
+        stmt = (
+            pg_insert(ka.UserCompanyActivePalette)
+            .values(
+                user_id=user_id,
+                company_id=company_id,
+                palette_id=palette_id,
+            )
+            .on_conflict_do_update(
+                index_elements=["user_id", "company_id"],
+                set_={
+                    "palette_id": palette_id,
+                    "updated_at": func.now(),
+                },
+            )
+        )
+        sess.execute(stmt)
+        return
+
+    row = (
+        sess.query(ka.UserCompanyActivePalette)
+        .filter(
+            ka.UserCompanyActivePalette.user_id == user_id,
+            ka.UserCompanyActivePalette.company_id == company_id,
+        )
+        .first()
+    )
+    if row is None:
+        sess.add(
+            ka.UserCompanyActivePalette(
+                user_id=user_id,
+                company_id=company_id,
+                palette_id=palette_id,
+            )
+        )
+    else:
+        row.palette_id = palette_id
+        row.updated_at = func.now()
+    sess.flush()
+
+
+def _get_valid_active_palette_id(
+    sess: Session,
+    user_id: int,
+    company_id: int,
+) -> Optional[int]:
+    active_row = (
+        sess.query(ka.UserCompanyActivePalette)
+        .filter(
+            ka.UserCompanyActivePalette.user_id == user_id,
+            ka.UserCompanyActivePalette.company_id == company_id,
+        )
+        .first()
+    )
+    if active_row is None or active_row.palette_id is None:
+        return None
+    visible = (
+        sess.query(ka.CompanyColorPalette.id)
+        .filter(
+            ka.CompanyColorPalette.id == active_row.palette_id,
+            ka.CompanyColorPalette.company_id == company_id,
+            or_(
+                ka.CompanyColorPalette.owner_id == user_id,
+                ka.CompanyColorPalette.is_shared.is_(True),
+            ),
+        )
+        .first()
+    )
+    return visible[0] if visible is not None else None
+
+
 books_tree_query_schema = {
     "type": "object",
     "properties": {
@@ -75,7 +209,9 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
     openapi_spec_component_schemas = (UserCompaniesResponseSchema,
                                       CompanyResponseSchema,
                                       OrderResponseSchema,
-                                      OrdersByCompanyUserResponseSchema)
+                                      OrdersByCompanyUserResponseSchema,
+                                      CompanyPaletteUpsertSchema,
+                                      CompanyPaletteActiveSchema)
     apispec_parameter_schemas = {
         "order_by_company_user_param_schema": order_by_company_user_param_schema,
     }
@@ -520,6 +656,394 @@ class KorusCurrentUserRestApi(BaseSupersetApi):
             return True
         else:
             return False
+
+    def _authorize_company_access(
+        self,
+        sess: Session,
+        company_id: int,
+    ) -> tuple[Optional[int], Optional[Response]]:
+        try:
+            if g.user is None or g.user.is_anonymous:
+                return None, self.response_401()
+        except NoAuthorizationError:
+            return None, self.response_401()
+        user_id: Optional[int] = g.user.id
+        if user_id is None:
+            return None, self.response_401()
+        roles: list[str] = [r.name for r in security_manager.get_user_roles()]
+        access_err = _check_company_access(
+            sess, company_id, user_id, "Admin" in roles
+        )
+        if access_err is not None:
+            status_code, msg = access_err
+            return (
+                None,
+                self.response_400(message=msg)
+                if status_code == 400
+                else self.response_404(),
+            )
+        return user_id, None
+
+    @expose("/companies/<int:company_id>/palettes/", methods=("GET",))
+    @safe
+    def get_company_palettes(self, company_id: int) -> Response:
+        """Get current user's palette, shared palettes, and active palette for a company.
+        ---
+        get:
+          summary: Get company color palettes
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Company palettes and active selection
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        sess: Session = appbuilder.get_session
+        try:
+            user_id, err = self._authorize_company_access(sess, company_id)
+            if err is not None or user_id is None:
+                return err or self.response_401()
+
+            my_palette = (
+                sess.query(ka.CompanyColorPalette)
+                .options(joinedload(ka.CompanyColorPalette.owner))
+                .filter(
+                    ka.CompanyColorPalette.company_id == company_id,
+                    ka.CompanyColorPalette.owner_id == user_id,
+                )
+                .first()
+            )
+            shared_palettes = (
+                sess.query(ka.CompanyColorPalette)
+                .options(joinedload(ka.CompanyColorPalette.owner))
+                .filter(
+                    ka.CompanyColorPalette.company_id == company_id,
+                    ka.CompanyColorPalette.owner_id != user_id,
+                    ka.CompanyColorPalette.is_shared.is_(True),
+                )
+                .order_by(
+                    ka.CompanyColorPalette.updated_at.desc(),
+                    ka.CompanyColorPalette.id.desc(),
+                )
+                .all()
+            )
+            active_row = (
+                sess.query(ka.UserCompanyActivePalette)
+                .filter(
+                    ka.UserCompanyActivePalette.user_id == user_id,
+                    ka.UserCompanyActivePalette.company_id == company_id,
+                )
+                .first()
+            )
+            allowed_ids = {p.id for p in shared_palettes}
+            if my_palette is not None:
+                allowed_ids.add(my_palette.id)
+            active_palette_id: Optional[int] = (
+                active_row.palette_id
+                if active_row is not None and active_row.palette_id in allowed_ids
+                else None
+            )
+
+            return self.response(
+                200,
+                result={
+                    "my_palette": (
+                        _serialize_palette(my_palette, owner=g.user)
+                        if my_palette is not None
+                        else None
+                    ),
+                    "shared_palettes": [
+                        _serialize_palette(p) for p in shared_palettes
+                    ],
+                    "active_palette_id": active_palette_id,
+                },
+            )
+        except Exception:
+            sess.rollback()
+            logger.exception(
+                "Error fetching company palettes for company_id=%s", company_id
+            )
+            return self.response_500(message="Internal server error")
+
+    @expose("/companies/<int:company_id>/palettes/mine/", methods=("PUT",))
+    @safe
+    def upsert_my_company_palette(self, company_id: int) -> Response:
+        """Create or update the current user's color palette for a company.
+        ---
+        put:
+          summary: Upsert current user's company color palette
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Saved palette and active selection
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        sess: Session = appbuilder.get_session
+        try:
+            user_id, err = self._authorize_company_access(sess, company_id)
+            if err is not None or user_id is None:
+                return err or self.response_401()
+
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return self.response_400(message="Request body must be a JSON object")
+            try:
+                data = CompanyPaletteUpsertSchema().load(payload)
+            except ValidationError as ex:
+                return self.response_400(message=ex.messages)
+
+            if _get_session_dialect_name(sess) == "postgresql":
+                stmt = (
+                    pg_insert(ka.CompanyColorPalette)
+                    .values(
+                        company_id=company_id,
+                        owner_id=user_id,
+                        name=data["name"],
+                        colors=data["colors"],
+                        is_shared=data["is_shared"],
+                    )
+                    .on_conflict_do_update(
+                        constraint="uq_company_color_palettes_company_owner",
+                        set_={
+                            "name": data["name"],
+                            "colors": data["colors"],
+                            "is_shared": data["is_shared"],
+                            "updated_at": func.now(),
+                        },
+                    )
+                )
+                sess.execute(stmt)
+            else:
+                palette_row = (
+                    sess.query(ka.CompanyColorPalette)
+                    .filter(
+                        ka.CompanyColorPalette.company_id == company_id,
+                        ka.CompanyColorPalette.owner_id == user_id,
+                    )
+                    .first()
+                )
+                if palette_row is None:
+                    sess.add(
+                        ka.CompanyColorPalette(
+                            company_id=company_id,
+                            owner_id=user_id,
+                            name=data["name"],
+                            colors=data["colors"],
+                            is_shared=data["is_shared"],
+                        )
+                    )
+                else:
+                    palette_row.name = data["name"]
+                    palette_row.colors = data["colors"]
+                    palette_row.is_shared = data["is_shared"]
+                    palette_row.updated_at = func.now()
+                sess.flush()
+
+            palette = (
+                sess.query(ka.CompanyColorPalette)
+                .populate_existing()
+                .options(joinedload(ka.CompanyColorPalette.owner))
+                .filter(
+                    ka.CompanyColorPalette.company_id == company_id,
+                    ka.CompanyColorPalette.owner_id == user_id,
+                )
+                .one()
+            )
+
+            if not data["is_shared"]:
+                (
+                    sess.query(ka.UserCompanyActivePalette)
+                    .filter(
+                        ka.UserCompanyActivePalette.palette_id == palette.id,
+                        ka.UserCompanyActivePalette.user_id != user_id,
+                    )
+                    .update(
+                        {
+                            ka.UserCompanyActivePalette.palette_id: None,
+                            ka.UserCompanyActivePalette.updated_at: func.now(),
+                        },
+                        synchronize_session=False,
+                    )
+                )
+
+            if data["activate"]:
+                _upsert_active_palette(sess, user_id, company_id, palette.id)
+                active_palette_id: Optional[int] = palette.id
+            else:
+                active_palette_id = _get_valid_active_palette_id(
+                    sess, user_id, company_id
+                )
+
+            serialized = _serialize_palette(palette, owner=g.user)
+            sess.commit()
+            return self.response(
+                200,
+                result={
+                    "my_palette": serialized,
+                    "active_palette_id": active_palette_id,
+                },
+            )
+        except Exception:
+            sess.rollback()
+            logger.exception(
+                "Error upserting company palette for company_id=%s", company_id
+            )
+            return self.response_500(message="Internal server error")
+
+    @expose("/companies/<int:company_id>/palettes/mine/", methods=("DELETE",))
+    @safe
+    def delete_my_company_palette(self, company_id: int) -> Response:
+        """Delete the current user's color palette for a company.
+        ---
+        delete:
+          summary: Delete current user's company color palette
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Deletion flag and active palette selection
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        sess: Session = appbuilder.get_session
+        try:
+            user_id, err = self._authorize_company_access(sess, company_id)
+            if err is not None or user_id is None:
+                return err or self.response_401()
+
+            palette_q = sess.query(ka.CompanyColorPalette).filter(
+                ka.CompanyColorPalette.company_id == company_id,
+                ka.CompanyColorPalette.owner_id == user_id,
+            )
+            if _get_session_dialect_name(sess) == "postgresql":
+                palette_q = palette_q.with_for_update()
+            palette = palette_q.first()
+            deleted = palette is not None
+            if palette is not None:
+                (
+                    sess.query(ka.UserCompanyActivePalette)
+                    .filter(ka.UserCompanyActivePalette.palette_id == palette.id)
+                    .update(
+                        {
+                            ka.UserCompanyActivePalette.palette_id: None,
+                            ka.UserCompanyActivePalette.updated_at: func.now(),
+                        },
+                        synchronize_session=False,
+                    )
+                )
+                sess.delete(palette)
+                sess.commit()
+
+            active_palette_id = _get_valid_active_palette_id(
+                sess, user_id, company_id
+            )
+            return self.response(
+                200,
+                result={
+                    "deleted": deleted,
+                    "active_palette_id": active_palette_id,
+                },
+            )
+        except Exception:
+            sess.rollback()
+            logger.exception(
+                "Error deleting company palette for company_id=%s", company_id
+            )
+            return self.response_500(message="Internal server error")
+
+    @expose("/companies/<int:company_id>/palettes/active/", methods=("PUT",))
+    @safe
+    def set_active_company_palette(self, company_id: int) -> Response:
+        """Select or clear the current user's active color palette for a company.
+        ---
+        put:
+          summary: Set active company color palette
+          parameters:
+            - in: path
+              name: company_id
+              required: true
+              schema:
+                type: integer
+          responses:
+            200:
+              description: Updated active palette selection
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        sess: Session = appbuilder.get_session
+        try:
+            user_id, err = self._authorize_company_access(sess, company_id)
+            if err is not None or user_id is None:
+                return err or self.response_401()
+
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                return self.response_400(message="Request body must be a JSON object")
+            try:
+                data = CompanyPaletteActiveSchema().load(payload)
+            except ValidationError as ex:
+                return self.response_400(message=ex.messages)
+
+            palette_id: Optional[int] = data["palette_id"]
+            if palette_id is not None:
+                palette_q = sess.query(ka.CompanyColorPalette).filter(
+                    ka.CompanyColorPalette.id == palette_id,
+                    ka.CompanyColorPalette.company_id == company_id,
+                    or_(
+                        ka.CompanyColorPalette.owner_id == user_id,
+                        ka.CompanyColorPalette.is_shared.is_(True),
+                    ),
+                )
+                if _get_session_dialect_name(sess) == "postgresql":
+                    palette_q = palette_q.with_for_update(read=True)
+                if palette_q.first() is None:
+                    return self.response_404()
+
+            try:
+                _upsert_active_palette(sess, user_id, company_id, palette_id)
+                sess.commit()
+            except IntegrityError:
+                sess.rollback()
+                return self.response_404()
+
+            return self.response(200, result={"active_palette_id": palette_id})
+        except Exception:
+            sess.rollback()
+            logger.exception(
+                "Error setting active company palette for company_id=%s", company_id
+            )
+            return self.response_500(message="Internal server error")
 
 
 class KorusChartRestApi(BaseSupersetApi, BaseSupersetView):
