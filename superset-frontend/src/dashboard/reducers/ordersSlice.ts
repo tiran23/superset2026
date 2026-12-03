@@ -1,10 +1,25 @@
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { SupersetClient } from '@superset-ui/core';
 import {
+  setCompanyColorPaletteOverride,
+  SupersetClient,
+} from '@superset-ui/core';
+import {
+  deleteMyCompanyPalette as deleteMyCompanyPaletteApi,
+  fetchCompanyPalettes as fetchCompanyPalettesApi,
   fetchUserCompanyOptions,
   fetchUserOrderOptions,
+  saveMyCompanyPalette as saveMyCompanyPaletteApi,
+  selectActiveCompanyPalette as selectActiveCompanyPaletteApi,
 } from 'src/features/user/api';
-import { OptionType } from 'src/features/user/types';
+import {
+  CompanyPalette,
+  CompanyPalettesResponse,
+  DeleteMyCompanyPaletteResponse,
+  OptionType,
+  SaveMyCompanyPalettePayload,
+  SaveMyCompanyPaletteResponse,
+  SelectActiveCompanyPaletteResponse,
+} from 'src/features/user/types';
 import { getFromStorage } from './utils/utils';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 
@@ -18,7 +33,23 @@ type CommonEntityState = {
   favoritesOnly: boolean;
 };
 
-export type OrdersStateType = Record<SliceKey, CommonEntityState>;
+type CompanyPalettesState = {
+  companyId: number | null;
+  myPalette: CompanyPalette | null;
+  sharedPalettes: CompanyPalette[];
+  activePaletteId: number | null;
+  appliedSignature: string | null;
+  loaded: boolean;
+  error: boolean;
+  loading: boolean;
+  saving: boolean;
+  latestGetRequestId: string | null;
+  version: number;
+};
+
+export type OrdersStateType = Record<SliceKey, CommonEntityState> & {
+  companyPalettes: CompanyPalettesState;
+};
 
 const initialState: OrdersStateType = {
   orders: {
@@ -34,6 +65,19 @@ const initialState: OrdersStateType = {
     selectedValue: null,
     loaded: false,
     favoritesOnly: false,
+  },
+  companyPalettes: {
+    companyId: null,
+    myPalette: null,
+    sharedPalettes: [],
+    activePaletteId: null,
+    appliedSignature: null,
+    loaded: false,
+    error: false,
+    loading: false,
+    saving: false,
+    latestGetRequestId: null,
+    version: 0,
   },
 };
 
@@ -120,6 +164,94 @@ export const toggleFavorite = createAsyncThunk<
   });
 });
 
+export const getCompanyPalettes = createAsyncThunk<
+  CompanyPalettesResponse,
+  number
+>(
+  'orders/getCompanyPalettes',
+  async companyId => fetchCompanyPalettesApi(companyId),
+  {
+    condition: (companyId, { getState }) => {
+      const state = getState() as { orders?: OrdersStateType };
+      const cp = state.orders?.companyPalettes;
+      if (!cp) return true;
+      return !(cp.companyId === companyId && cp.loading);
+    },
+  },
+);
+
+export const saveMyCompanyPalette = createAsyncThunk<
+  SaveMyCompanyPaletteResponse,
+  { companyId: number } & SaveMyCompanyPalettePayload
+>(
+  'orders/saveMyCompanyPalette',
+  async ({ companyId, colors, is_shared, name, activate }) =>
+    saveMyCompanyPaletteApi(companyId, {
+      colors,
+      is_shared,
+      name,
+      activate,
+    }),
+);
+
+export const deleteMyCompanyPalette = createAsyncThunk<
+  DeleteMyCompanyPaletteResponse,
+  number
+>('orders/deleteMyCompanyPalette', async companyId =>
+  deleteMyCompanyPaletteApi(companyId),
+);
+
+export const selectActiveCompanyPalette = createAsyncThunk<
+  SelectActiveCompanyPaletteResponse,
+  { companyId: number; paletteId: number | null }
+>('orders/selectActiveCompanyPalette', async ({ companyId, paletteId }) =>
+  selectActiveCompanyPaletteApi(companyId, paletteId),
+);
+
+function resolveActiveCompanyPalette(
+  companyPalettes: CompanyPalettesState,
+): CompanyPalette | null {
+  const { activePaletteId, myPalette, sharedPalettes } = companyPalettes;
+  if (activePaletteId == null) {
+    return null;
+  }
+  if (myPalette?.id === activePaletteId) {
+    return myPalette;
+  }
+  return sharedPalettes.find(p => p.id === activePaletteId) ?? null;
+}
+
+function applyActiveCompanyPaletteOverride(state: OrdersStateType) {
+  const active = resolveActiveCompanyPalette(state.companyPalettes);
+  const label = active?.name || active?.owner_name || '';
+  const nextSignature = active?.colors?.length
+    ? JSON.stringify({ colors: active.colors, label })
+    : null;
+  if (nextSignature === state.companyPalettes.appliedSignature) {
+    return;
+  }
+  state.companyPalettes.appliedSignature = nextSignature;
+  if (active?.colors?.length) {
+    setCompanyColorPaletteOverride(active.colors, label || undefined);
+  } else {
+    setCompanyColorPaletteOverride(undefined);
+  }
+  state.companyPalettes.version += 1;
+}
+
+function resetCompanyPalettesState(state: OrdersStateType) {
+  state.companyPalettes.companyId = null;
+  state.companyPalettes.myPalette = null;
+  state.companyPalettes.sharedPalettes = [];
+  state.companyPalettes.activePaletteId = null;
+  state.companyPalettes.loaded = false;
+  state.companyPalettes.error = false;
+  state.companyPalettes.loading = false;
+  state.companyPalettes.saving = false;
+  state.companyPalettes.latestGetRequestId = null;
+  applyActiveCompanyPaletteOverride(state);
+}
+
 const setFavoriteInLists = (
   state: OrdersStateType,
   key: SliceKey,
@@ -150,7 +282,11 @@ export const ordersSlice = createSlice({
       action: PayloadAction<{ key: K; option: OptionType }>,
     ) => {
       const { key, option } = action.payload;
+      const previousCompanyId = state.companies.selectedValue?.id;
       state[key].selectedValue = option;
+      if (key === 'companies' && previousCompanyId !== option.id) {
+        resetCompanyPalettesState(state);
+      }
     },
     resetEntityFilter: <K extends SliceKey>(
       state: OrdersStateType,
@@ -166,6 +302,9 @@ export const ordersSlice = createSlice({
       const { key, value } = action.payload;
       state[key].favoritesOnly = value;
     },
+    clearCompanyPalettes: (state: OrdersStateType) => {
+      resetCompanyPalettesState(state);
+    },
   },
   extraReducers: builder => {
     builder.addCase(getUserCompanies.fulfilled, (state, action) => {
@@ -173,6 +312,12 @@ export const ordersSlice = createSlice({
       state.companies.allOptions = action.payload.options;
       state.companies.selectedValue = action.payload.selected;
       state.companies.loaded = true;
+      if (
+        state.companyPalettes.companyId !== null &&
+        state.companyPalettes.companyId !== action.payload.selected?.id
+      ) {
+        resetCompanyPalettesState(state);
+      }
     });
     builder.addCase(getFilteredCompanies.fulfilled, (state, action) => {
       state.companies.filteredOptions = action.payload.options;
@@ -226,11 +371,113 @@ export const ordersSlice = createSlice({
       const { key, id, isFavorite } = action.meta.arg;
       setFavoriteInLists(state, key, id, !isFavorite);
     });
+
+    builder.addCase(getCompanyPalettes.pending, (state, action) => {
+      const companyId = action.meta.arg;
+      if (isStaleOrdersRequest(state, companyId)) return;
+      if (state.companyPalettes.companyId !== companyId) {
+        resetCompanyPalettesState(state);
+        state.companyPalettes.companyId = companyId;
+      }
+      state.companyPalettes.error = false;
+      state.companyPalettes.loading = true;
+      state.companyPalettes.latestGetRequestId = action.meta.requestId;
+    });
+    builder.addCase(getCompanyPalettes.fulfilled, (state, action) => {
+      const companyId = action.meta.arg;
+      if (isStaleOrdersRequest(state, companyId)) return;
+      if (
+        state.companyPalettes.saving ||
+        state.companyPalettes.latestGetRequestId !== action.meta.requestId
+      ) {
+        return;
+      }
+      state.companyPalettes.loading = false;
+      state.companyPalettes.latestGetRequestId = null;
+      state.companyPalettes.companyId = companyId;
+      state.companyPalettes.myPalette = action.payload.my_palette;
+      state.companyPalettes.sharedPalettes =
+        action.payload.shared_palettes || [];
+      state.companyPalettes.activePaletteId = action.payload.active_palette_id;
+      state.companyPalettes.loaded = true;
+      state.companyPalettes.error = false;
+      applyActiveCompanyPaletteOverride(state);
+    });
+    builder.addCase(getCompanyPalettes.rejected, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg)) return;
+      if (state.companyPalettes.latestGetRequestId !== action.meta.requestId) {
+        return;
+      }
+      state.companyPalettes.latestGetRequestId = null;
+      state.companyPalettes.error = true;
+      state.companyPalettes.loading = false;
+    });
+
+    builder.addCase(saveMyCompanyPalette.pending, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
+      state.companyPalettes.latestGetRequestId = null;
+      state.companyPalettes.loading = false;
+      state.companyPalettes.saving = true;
+    });
+    builder.addCase(saveMyCompanyPalette.fulfilled, (state, action) => {
+      const { companyId } = action.meta.arg;
+      if (isStaleOrdersRequest(state, companyId)) return;
+      state.companyPalettes.companyId = companyId;
+      state.companyPalettes.myPalette = action.payload.my_palette;
+      state.companyPalettes.activePaletteId = action.payload.active_palette_id;
+      state.companyPalettes.loaded = true;
+      state.companyPalettes.error = false;
+      state.companyPalettes.saving = false;
+      applyActiveCompanyPaletteOverride(state);
+    });
+    builder.addCase(saveMyCompanyPalette.rejected, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
+      state.companyPalettes.saving = false;
+    });
+
+    builder.addCase(deleteMyCompanyPalette.pending, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg)) return;
+      state.companyPalettes.latestGetRequestId = null;
+      state.companyPalettes.loading = false;
+      state.companyPalettes.saving = true;
+    });
+    builder.addCase(deleteMyCompanyPalette.fulfilled, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg)) return;
+      state.companyPalettes.myPalette = null;
+      state.companyPalettes.activePaletteId = action.payload.active_palette_id;
+      state.companyPalettes.saving = false;
+      applyActiveCompanyPaletteOverride(state);
+    });
+    builder.addCase(deleteMyCompanyPalette.rejected, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg)) return;
+      state.companyPalettes.saving = false;
+    });
+
+    builder.addCase(selectActiveCompanyPalette.pending, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
+      state.companyPalettes.latestGetRequestId = null;
+      state.companyPalettes.loading = false;
+      state.companyPalettes.saving = true;
+    });
+    builder.addCase(selectActiveCompanyPalette.fulfilled, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
+      state.companyPalettes.activePaletteId = action.payload.active_palette_id;
+      state.companyPalettes.saving = false;
+      applyActiveCompanyPaletteOverride(state);
+    });
+    builder.addCase(selectActiveCompanyPalette.rejected, (state, action) => {
+      if (isStaleOrdersRequest(state, action.meta.arg.companyId)) return;
+      state.companyPalettes.saving = false;
+    });
   },
 });
 
-export const { updateEntity, resetEntityFilter, setFavoritesOnly } =
-  ordersSlice.actions;
+export const {
+  updateEntity,
+  resetEntityFilter,
+  setFavoritesOnly,
+  clearCompanyPalettes,
+} = ordersSlice.actions;
 
 export const selectEntityAndSetOrder = createAsyncThunk<
   void,

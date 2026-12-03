@@ -1,7 +1,15 @@
 import { SupersetClient } from '@superset-ui/core';
 import rison from 'rison';
 import { getClientErrorObject } from 'src/utils/getClientErrorObject';
-import { GetIsExternalUserResponse, OptionType } from './types';
+import {
+  CompanyPalettesResponse,
+  DeleteMyCompanyPaletteResponse,
+  GetIsExternalUserResponse,
+  OptionType,
+  SaveMyCompanyPalettePayload,
+  SaveMyCompanyPaletteResponse,
+  SelectActiveCompanyPaletteResponse,
+} from './types';
 import { mapToOptionType } from './utils';
 
 export const checkIsExternalUser =
@@ -50,4 +58,44 @@ export const fetchUserOrderOptions = async ({
     endpoint: `/api/v1/me/orders/?q=${rison.encode(params)}`,
   });
   return res.json.result.orders.map(mapToOptionType);
+};
+
+export const fetchCompanyPalettes = async (
+  companyId: number,
+): Promise<CompanyPalettesResponse> => {
+  const res = await SupersetClient.get({
+    endpoint: `/api/v1/me/companies/${companyId}/palettes/`,
+  });
+  return res.json.result;
+};
+
+export const saveMyCompanyPalette = async (
+  companyId: number,
+  payload: SaveMyCompanyPalettePayload,
+): Promise<SaveMyCompanyPaletteResponse> => {
+  const res = await SupersetClient.put({
+    endpoint: `/api/v1/me/companies/${companyId}/palettes/mine/`,
+    jsonPayload: payload,
+  });
+  return res.json.result;
+};
+
+export const deleteMyCompanyPalette = async (
+  companyId: number,
+): Promise<DeleteMyCompanyPaletteResponse> => {
+  const res = await SupersetClient.delete({
+    endpoint: `/api/v1/me/companies/${companyId}/palettes/mine/`,
+  });
+  return res.json.result;
+};
+
+export const selectActiveCompanyPalette = async (
+  companyId: number,
+  paletteId: number | null,
+): Promise<SelectActiveCompanyPaletteResponse> => {
+  const res = await SupersetClient.put({
+    endpoint: `/api/v1/me/companies/${companyId}/palettes/active/`,
+    jsonPayload: { palette_id: paletteId },
+  });
+  return res.json.result;
 };

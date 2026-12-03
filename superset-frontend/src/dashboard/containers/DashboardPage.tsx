@@ -87,7 +87,7 @@ import {
   setUseGroupSwaps,
   setHasMissingBaseFacts,
 } from '../features/facts/factsSlice';
-import { getUserCompanies } from '../reducers/ordersSlice';
+import { getCompanyPalettes, getUserCompanies } from '../reducers/ordersSlice';
 import {
   getExternalCodes,
   getPeriodMappings,
@@ -164,7 +164,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const {
     companies: { selectedValue: selectedCompany, loaded: compainesLoaded },
     orders: { loaded: ordersLoaded, selectedValue: selectedOrder },
+    companyPalettes,
   } = useSelector((state: RootState) => state.orders);
+  const paletteCompanyId = companyPalettes?.companyId ?? null;
+  const paletteLoading = companyPalettes?.loading ?? false;
 
   const readyToRender = Boolean(dashboard && charts && ordersLoaded);
 
@@ -533,6 +536,16 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       dispatch(getUserCompanies());
     }
   }, [dispatch, compainesLoaded]);
+
+  useEffect(() => {
+    if (
+      selectedCompany?.id &&
+      paletteCompanyId !== selectedCompany.id &&
+      !paletteLoading
+    ) {
+      dispatch(getCompanyPalettes(selectedCompany.id));
+    }
+  }, [dispatch, selectedCompany?.id, paletteCompanyId, paletteLoading]);
 
   if (error) throw error; // caught in error boundary
   if (!readyToRender || !hasDashboardInfoInitiated) return <Loading />;

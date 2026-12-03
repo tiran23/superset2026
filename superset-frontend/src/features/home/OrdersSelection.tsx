@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { styled } from '@superset-ui/core';
 import { useDispatch, useSelector } from 'react-redux';
 import {
+  clearCompanyPalettes,
+  getCompanyPalettes,
   getFilteredCompanies,
   getFilteredOrders,
   getUserCompanies,
@@ -12,7 +14,7 @@ import {
 } from '../../dashboard/reducers/ordersSlice';
 import { OptionType } from '../user/types';
 import { RootState } from '../../views/store';
-import { FavoriteOption } from './components';
+import { FavoriteOption, PaletteEditor } from './components';
 import { SmartSelect } from './components/SmartSelect';
 import {
   useDropdownVisibleChange,
@@ -24,6 +26,7 @@ import { useIsRouteActive } from '../../hooks/useIsRouteActive';
 
 const Wrapper = styled.div`
   display: flex;
+  align-items: center;
   gap: ${({ theme }) => theme.gridUnit * 3}px;
 
   .ant-select-selector {
@@ -111,6 +114,17 @@ export const OrdersSelection = () => {
       );
     }
   }, [dispatch, selectedCompany, dashboardId]);
+
+  useEffect(() => {
+    if (!isWelcomePage && !isDashboardPage) {
+      return;
+    }
+    if (selectedCompany?.id) {
+      dispatch(getCompanyPalettes(selectedCompany.id));
+    } else {
+      dispatch(clearCompanyPalettes());
+    }
+  }, [dispatch, selectedCompany?.id, isWelcomePage, isDashboardPage]);
 
   useEffect(() => {
     if (selectedCompany && debouncedOrderQuery) {
@@ -211,6 +225,9 @@ export const OrdersSelection = () => {
           dispatch(setFavoritesOnly({ key: 'companies', value }))
         }
       />
+      {selectedCompany && (isWelcomePage || isDashboardPage) && (
+        <PaletteEditor company={selectedCompany} />
+      )}
     </Wrapper>
   );
 };

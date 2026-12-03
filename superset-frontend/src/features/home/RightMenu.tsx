@@ -18,7 +18,7 @@
  */
 import React, { Fragment, useState, useEffect } from 'react';
 import rison from 'rison';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { useQueryParams, BooleanParam } from 'use-query-params';
 import { isEmpty, debounce } from 'lodash';
@@ -55,6 +55,7 @@ import { OrdersSelection } from './OrdersSelection';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 import { SelectionSetsSelection } from './SelectionSetsSelection';
 import { MY_SAVES_PATH } from '../mySaves/constants';
+import { clearCompanyPalettes } from '../../dashboard/reducers/ordersSlice';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -142,6 +143,7 @@ const RightMenu = ({
     datasetAdded?: boolean;
   }) => void;
 }) => {
+  const dispatch = useDispatch();
   const user = useSelector<any, UserWithPermissionsAndRoles>(
     state => state.user,
   );
@@ -368,6 +370,7 @@ const RightMenu = ({
     // Чистим localStorage от ордеров и компаний
     localStorage.removeItem(ORDERS_STORAGE_KEYS.orders);
     localStorage.removeItem(ORDERS_STORAGE_KEYS.companies);
+    dispatch(clearCompanyPalettes());
 
     // Переход на logout URL
     window.location.href = navbarRight.user_logout_url;
