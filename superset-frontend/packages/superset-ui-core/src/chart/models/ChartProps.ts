@@ -105,6 +105,8 @@ export interface ChartPropsConfig {
   inputRef?: RefObject<any>;
   /** Theme object */
   theme: SupersetTheme;
+  /** Bumps when dashboard-scoped company color palette override changes */
+  companyPaletteVersion?: number;
 }
 
 const DEFAULT_WIDTH = 800;
@@ -160,6 +162,8 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
     selectedProducts?: string[];
   };
 
+  companyPaletteVersion?: number;
+
   constructor(config: ChartPropsConfig & { formData?: FormData } = {}) {
     const {
       annotationData = {},
@@ -182,6 +186,7 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
       emitCrossFilters = false,
       theme,
       selectedSelectors,
+      companyPaletteVersion,
     } = config;
     this.width = width;
     this.height = height;
@@ -205,6 +210,7 @@ export default class ChartProps<FormData extends RawFormData = RawFormData> {
     this.emitCrossFilters = emitCrossFilters;
     this.theme = theme;
     this.selectedSelectors = selectedSelectors;
+    this.companyPaletteVersion = companyPaletteVersion;
   }
 }
 
@@ -231,6 +237,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
     input => input.emitCrossFilters,
     input => input.theme,
     input => input.selectedSelectors,
+    input => input.companyPaletteVersion,
     (
       annotationData,
       datasource,
@@ -252,6 +259,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
       emitCrossFilters,
       theme,
       selectedSelectors,
+      companyPaletteVersion,
     ) =>
       new ChartProps({
         annotationData,
@@ -274,6 +282,7 @@ ChartProps.createSelector = function create(): ChartPropsSelector {
         emitCrossFilters,
         theme,
         selectedSelectors,
+        companyPaletteVersion,
       }),
   );
 };

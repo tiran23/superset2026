@@ -216,6 +216,7 @@ function mapStateToProps(
     emitCrossFilters: !!dashboardInfo.crossFiltersEnabled,
     selectedSelectors: selectedSelectorsForSorting,
     selectorsDataLoaded,
+    companyPaletteVersion: orders?.companyPalettes?.version ?? 0,
     stateForExcel: {
       customizeOptions: {
         ...customizeOptions,

@@ -98,12 +98,14 @@ const propTypes = {
   selectedSelectors: PropTypes.object,
   /** Bumps when axis-align group siblings or runtime change (forces re-render). */
   axisAlignGroupEpoch: PropTypes.string,
+  companyPaletteVersion: PropTypes.number,
 };
 
 const defaultProps = {
   isCached: false,
   isComponentVisible: true,
   axisAlignGroupEpoch: '',
+  companyPaletteVersion: 0,
 };
 
 // we use state + shouldComponentUpdate() logic to prevent perf-wrecking
@@ -267,6 +269,7 @@ class Chart extends React.Component {
     } else if (
       // chart should re-render if color scheme or label color was changed
       nextProps.formData?.color_scheme !== this.props.formData?.color_scheme ||
+      nextProps.companyPaletteVersion !== this.props.companyPaletteVersion ||
       !areObjectsEqual(
         nextProps.formData?.label_colors,
         this.props.formData?.label_colors,
@@ -584,6 +587,7 @@ class Chart extends React.Component {
 
       selectedSelectors,
       selectorsDataLoaded,
+      companyPaletteVersion,
     } = this.props;
 
     const { width } = this.state;
@@ -664,6 +668,7 @@ class Chart extends React.Component {
                 emitCrossFilters={emitCrossFilters}
                 selectedSelectors={selectedSelectors}
                 selectorsDataLoaded={selectorsDataLoaded}
+                companyPaletteVersion={companyPaletteVersion}
               />
             );
             return (

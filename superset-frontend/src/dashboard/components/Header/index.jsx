@@ -28,6 +28,7 @@ import {
   t,
   getSharedLabelColor,
   getExtensionsRegistry,
+  hasActiveCompanyColorOverride,
 } from '@superset-ui/core';
 import { Global } from '@emotion/react';
 import {
@@ -406,9 +407,9 @@ class Header extends React.PureComponent {
       dashboardInfo?.metadata?.color_scheme || colorScheme;
     const currentColorNamespace =
       dashboardInfo?.metadata?.color_namespace || colorNamespace;
-    const currentSharedLabelColors = Object.fromEntries(
-      getSharedLabelColor().getColorMap(),
-    );
+    const currentSharedLabelColors = hasActiveCompanyColorOverride()
+      ? dashboardInfo?.metadata?.shared_label_colors || {}
+      : Object.fromEntries(getSharedLabelColor().getColorMap());
 
     const data = {
       certified_by: dashboardInfo.certified_by,

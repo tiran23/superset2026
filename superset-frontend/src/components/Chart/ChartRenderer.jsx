@@ -63,6 +63,7 @@ const propTypes = {
   postTransformProps: PropTypes.func,
   source: PropTypes.oneOf([ChartSource.Dashboard, ChartSource.Explore]),
   emitCrossFilters: PropTypes.bool,
+  companyPaletteVersion: PropTypes.number,
 };
 
 const BLANK = {};
@@ -79,6 +80,7 @@ const defaultProps = {
   initialValues: BLANK,
   setControlValue() {},
   triggerRender: false,
+  companyPaletteVersion: 0,
 };
 
 class ChartRenderer extends React.Component {
@@ -174,6 +176,7 @@ class ChartRenderer extends React.Component {
         nextProps.formData.color_scheme !== this.props.formData.color_scheme ||
         nextProps.formData.stack !== this.props.formData.stack ||
         nextProps.formData.__axisAlignKey !== this.props.formData.__axisAlignKey ||
+        nextProps.companyPaletteVersion !== this.props.companyPaletteVersion ||
         nextProps.cacheBusterProp !== this.props.cacheBusterProp ||
         nextProps.emitCrossFilters !== this.props.emitCrossFilters
       );
@@ -386,6 +389,7 @@ class ChartRenderer extends React.Component {
             emitCrossFilters={emitCrossFilters}
             legendState={this.state.legendState}
             selectedSelectors={selectedSelectors}
+            companyPaletteVersion={this.props.companyPaletteVersion}
             {...drillToDetailProps}
           />
         </div>

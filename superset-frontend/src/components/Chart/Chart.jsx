@@ -83,6 +83,7 @@ const propTypes = {
   datasetsStatus: PropTypes.oneOf(['loading', 'error', 'complete']),
   isInView: PropTypes.bool,
   emitCrossFilters: PropTypes.bool,
+  companyPaletteVersion: PropTypes.number,
 };
 
 const BLANK = {};
@@ -101,6 +102,7 @@ const defaultProps = {
   chartStackTrace: null,
   force: false,
   isInView: true,
+  companyPaletteVersion: 0,
 };
 
 const Styles = styled.div`

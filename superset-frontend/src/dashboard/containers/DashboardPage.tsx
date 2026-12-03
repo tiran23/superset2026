@@ -16,12 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  FC,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Global } from '@emotion/react';
 import { useHistory } from 'react-router-dom';
 import {
   CategoricalColorNamespace,
   getSharedLabelColor,
+  setCompanyColorOverrideScopeActive,
   SharedLabelColorSource,
   t,
   useTheme,
@@ -512,6 +520,13 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       dispatch(setDatasources(datasets));
     }
   }, [addDangerToast, datasets, datasetsApiError, dispatch]);
+
+  useLayoutEffect(() => {
+    setCompanyColorOverrideScopeActive(true);
+    return () => {
+      setCompanyColorOverrideScopeActive(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (!compainesLoaded) {

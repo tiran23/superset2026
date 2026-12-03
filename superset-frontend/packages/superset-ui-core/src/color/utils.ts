@@ -17,10 +17,21 @@
  * under the License.
  */
 import tinycolor from 'tinycolor2';
+import CategoricalScheme from './CategoricalScheme';
 import getCategoricalSchemeRegistry from './CategoricalSchemeRegistrySingleton';
+import getSequentialSchemeRegistry from './SequentialSchemeRegistrySingleton';
 import { getNamespace } from './CategoricalColorNamespace';
+import SequentialScheme from './SequentialScheme';
 import stringifyAndTrim from './stringifyAndTrim';
 import { IsolatedColorScale } from './types';
+
+let companyPaletteColors: string[] | undefined;
+let companyPaletteLabel = 'Company palette';
+let isDashboardPaletteScopeActive = false;
+
+export function hasActiveCompanyColorOverride(): boolean {
+  return Boolean(isDashboardPaletteScopeActive && companyPaletteColors?.length);
+}
 
 const rgbRegex = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/;
 export function getContrastingColor(color: string, thresholds = 186) {
@@ -124,6 +135,68 @@ export function rgbToHex(red: number, green: number, blue: number) {
   return `#${r}${g}${b}`;
 }
 
+function mixHex(hex: string, target: string, amount = 20): string {
+  const parsed = tinycolor(hex);
+  return parsed.isValid()
+    ? tinycolor.mix(parsed, target, amount).toHexString()
+    : hex;
+}
+
+const companyOverrideColorMap = new Map<string, string>();
+
+export function getCompanyOverrideColorMap(): Map<string, string> {
+  return companyOverrideColorMap;
+}
+
+function syncRegistryOverrides(): void {
+  const categoricalRegistry = getCategoricalSchemeRegistry();
+  const sequentialRegistry = getSequentialSchemeRegistry();
+
+  if (hasActiveCompanyColorOverride() && companyPaletteColors) {
+    const baseColor = companyPaletteColors[0];
+    categoricalRegistry.setOverrideScheme(
+      new CategoricalScheme({
+        id: '__company_palette__',
+        label: companyPaletteLabel,
+        colors: companyPaletteColors,
+      }),
+    );
+    sequentialRegistry.setOverrideScheme(
+      new SequentialScheme({
+        id: '__company_palette_seq__',
+        label: companyPaletteLabel,
+        colors: [
+          mixHex(baseColor, '#ffffff', 20),
+          baseColor,
+          mixHex(baseColor, '#000000', 20),
+        ],
+      }),
+    );
+    return;
+  }
+
+  categoricalRegistry.setOverrideScheme(undefined);
+  sequentialRegistry.setOverrideScheme(undefined);
+}
+
+export function setCompanyColorPaletteOverride(
+  colors?: string[],
+  label?: string,
+): void {
+  const normalized = colors?.filter(
+    color => typeof color === 'string' && color.trim().length > 0,
+  );
+  companyPaletteColors = normalized?.length ? [...normalized] : undefined;
+  companyPaletteLabel = label?.trim() || 'Company palette';
+  companyOverrideColorMap.clear();
+  syncRegistryOverrides();
+}
+
+export function setCompanyColorOverrideScopeActive(active: boolean): void {
+  isDashboardPaletteScopeActive = active;
+  syncRegistryOverrides();
+}
+
 /**
  * Создаёт изолированную функцию для получения цветов.
  * В отличие от CategoricalColorNamespace.getScale(), назначает цвета строго по порядку вызова, начиная с индекса 0, и не шарится между чартами.
@@ -138,6 +211,7 @@ export function getIsolatedColorScale(
   colorScheme?: string,
   colorNamespace?: string,
 ): IsolatedColorScale {
+  const overrideActive = hasActiveCompanyColorOverride();
   const scheme = getCategoricalSchemeRegistry().get(colorScheme);
   const schemeColors = scheme?.colors ?? [];
   const colorMap = new Map<string, string>();
@@ -145,7 +219,7 @@ export function getIsolatedColorScale(
 
   // получаем forcedItems из CategoricalColorNamespace (label_colors из JSON)
   const namespace = getNamespace(colorNamespace);
-  const forcedColors = namespace.forcedItems || {};
+  const forcedColors = overrideActive ? {} : namespace.forcedItems || {};
 
   return (value: string): string => {
     const cleanedValue = stringifyAndTrim(value);

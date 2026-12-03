@@ -20,6 +20,8 @@
 import { RegistryWithDefaultKey, OverwritePolicy } from '../models';
 
 export default class ColorSchemeRegistry<T> extends RegistryWithDefaultKey<T> {
+  private overrideScheme?: T;
+
   constructor() {
     super({
       name: 'ColorScheme',
@@ -28,7 +30,15 @@ export default class ColorSchemeRegistry<T> extends RegistryWithDefaultKey<T> {
     });
   }
 
+  setOverrideScheme(scheme?: T): void {
+    this.overrideScheme = scheme;
+  }
+
   get(key?: string, strict = false) {
+    if (!strict && this.overrideScheme) {
+      return this.overrideScheme;
+    }
+
     const target = super.get(key) as T | undefined;
 
     // fallsback to default scheme if any
@@ -39,5 +49,26 @@ export default class ColorSchemeRegistry<T> extends RegistryWithDefaultKey<T> {
       }
     }
     return target;
+  }
+
+  getMap() {
+    return this.keys().reduce<{
+      [key: string]: T | undefined;
+    }>((prev, key) => {
+      const map = prev;
+      map[key] = this.get(key, true);
+      return map;
+    }, {});
+  }
+
+  values() {
+    return this.keys().map(key => this.get(key, true));
+  }
+
+  entries() {
+    return this.keys().map(key => ({
+      key,
+      value: this.get(key, true),
+    }));
   }
 }

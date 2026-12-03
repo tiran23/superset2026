@@ -171,7 +171,7 @@ const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
           defaultColorScheme?.toString() || 'supersetColors';
         metadata.color_scheme = updatedScheme;
         metadata.color_scheme_domain =
-          categoricalSchemes.get(defaultColorScheme)?.colors || [];
+          categoricalSchemes.get(defaultColorScheme, true)?.colors || [];
 
         // reset shared_label_colors
         // TODO: Requires regenerating the shared_label_colors after

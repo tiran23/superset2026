@@ -23,7 +23,11 @@ import { ExtensibleFunction } from '../models';
 import { ColorsInitLookup, ColorsLookup } from './types';
 import stringifyAndTrim from './stringifyAndTrim';
 import getSharedLabelColor from './SharedLabelColorSingleton';
-import { getAnalogousColors } from './utils';
+import {
+  getAnalogousColors,
+  getCompanyOverrideColorMap,
+  hasActiveCompanyColorOverride,
+} from './utils';
 import { FeatureFlag, isFeatureEnabled } from '../utils';
 
 // Use type augmentation to correct the fact that
@@ -96,6 +100,31 @@ class CategoricalColorScale extends ExtensibleFunction {
 
   getColor(value?: string, sliceId?: number) {
     const cleanedValue = stringifyAndTrim(value);
+    if (hasActiveCompanyColorOverride()) {
+      const overrideMap = getCompanyOverrideColorMap();
+      const existingColor = overrideMap.get(cleanedValue);
+      if (existingColor) {
+        return existingColor;
+      }
+      if (this.originColors.length === 0) {
+        return this.scale(cleanedValue);
+      }
+      const slot = overrideMap.size;
+      let nextColor: string;
+      if (
+        isFeatureEnabled(FeatureFlag.UseAnalagousColors) &&
+        slot >= this.originColors.length
+      ) {
+        const multiple = Math.floor(slot / this.originColors.length);
+        const analogous = getAnalogousColors(this.originColors, multiple);
+        nextColor = analogous[slot % this.originColors.length];
+      } else {
+        nextColor = this.originColors[slot % this.originColors.length];
+      }
+      overrideMap.set(cleanedValue, nextColor);
+      return nextColor;
+    }
+
     const sharedLabelColor = getSharedLabelColor();
     const sharedColorMap = sharedLabelColor.getColorMap();
     const sharedColor = sharedColorMap.get(cleanedValue);

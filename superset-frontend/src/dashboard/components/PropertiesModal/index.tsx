@@ -31,6 +31,8 @@ import {
   FeatureFlag,
   getCategoricalSchemeRegistry,
   getSharedLabelColor,
+  hasActiveCompanyColorOverride,
+  setCompanyColorOverrideScopeActive,
   styled,
   SupersetClient,
   t,
@@ -454,6 +456,8 @@ const PropertiesModal = ({
     colorNamespace = metadata?.color_namespace;
 
     // filter shared_label_color from user input
+    const existingSharedLabelColors =
+      currentDashboardInfo?.metadata?.shared_label_colors;
     if (metadata?.shared_label_colors) {
       delete metadata.shared_label_colors;
     }
@@ -466,12 +470,36 @@ const PropertiesModal = ({
       CategoricalColorNamespace.getNamespace(colorNamespace);
     categoricalNamespace.resetColors();
     if (currentColorScheme) {
-      sharedLabelColor.updateColorMap(colorNamespace, currentColorScheme);
-      metadata.shared_label_colors = Object.fromEntries(
-        sharedLabelColor.getColorMap(),
-      );
-      metadata.color_scheme_domain =
-        categoricalSchemeRegistry.get(colorScheme)?.colors || [];
+      const wasCompanyOverrideActive = hasActiveCompanyColorOverride();
+      if (wasCompanyOverrideActive) {
+        setCompanyColorOverrideScopeActive(false);
+      }
+      try {
+        sharedLabelColor.updateColorMap(colorNamespace, currentColorScheme);
+        const computedSharedColors = Object.fromEntries(
+          sharedLabelColor.getColorMap(),
+        );
+        // When a company palette override was active since page load, sliceLabelMap
+        // stays empty by design; preserve existing shared_label_colors if the
+        // dashboard's color scheme itself was not changed.
+        if (
+          wasCompanyOverrideActive &&
+          Object.keys(computedSharedColors).length === 0 &&
+          currentColorScheme === currentDashboardInfo?.metadata?.color_scheme &&
+          existingSharedLabelColors &&
+          typeof existingSharedLabelColors === 'object'
+        ) {
+          metadata.shared_label_colors = existingSharedLabelColors;
+        } else {
+          metadata.shared_label_colors = computedSharedColors;
+        }
+        metadata.color_scheme_domain =
+          categoricalSchemeRegistry.get(currentColorScheme, true)?.colors || [];
+      } finally {
+        if (wasCompanyOverrideActive) {
+          setCompanyColorOverrideScopeActive(true);
+        }
+      }
     } else {
       sharedLabelColor.reset();
       metadata.shared_label_colors = {};
