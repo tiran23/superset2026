@@ -137,11 +137,6 @@ const config: ControlPanelConfig = {
         ],
         ...showValueSection,
         [
-          <ControlSubSectionHeader>
-            {t('Label alternation')}
-          </ControlSubSectionHeader>,
-        ],
-        [
           {
             name: 'label_count_hide_mode',
             config: {

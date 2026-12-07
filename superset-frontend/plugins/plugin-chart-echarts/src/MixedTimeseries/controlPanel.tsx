@@ -428,11 +428,6 @@ const config: ControlPanelConfig = {
         ],
         [minorTicks],
         [
-          <ControlSubSectionHeader>
-            {t('Label alternation')}
-          </ControlSubSectionHeader>,
-        ],
-        [
           {
             name: 'label_count_hide_mode',
             config: {

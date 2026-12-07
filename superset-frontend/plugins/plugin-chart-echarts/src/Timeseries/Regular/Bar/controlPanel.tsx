@@ -396,7 +396,6 @@ const config: ControlPanelConfig = {
         ],
         ['color_scheme'],
         ...showValueSection,
-        [dynamicTotalHideControl],
         [
           {
             name: 'label_hide_threshold',
@@ -415,16 +414,11 @@ const config: ControlPanelConfig = {
           },
         ],
         [
-          <ControlSubSectionHeader>
-            {t('Label alternation')}
-          </ControlSubSectionHeader>,
-        ],
-        [
           {
             name: 'label_count_hide_mode',
             config: {
               type: 'SelectControl',
-              label: t('Hide labels with alternation'),
+              label: t('Label alternation'),
               renderTrigger: true,
               clearable: false,
               default: 'auto',
@@ -441,6 +435,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [dynamicTotalHideControl],
         [minorTicks],
         [
           {

@@ -519,6 +519,11 @@ export default function transformProps(
   const lastIndex = xAxisPointCount - 1;
 
   const isLabelVisible = (i: number) => {
+    const labelsHidden =
+      labelHideThreshold != null &&
+      labelHideThreshold !== '' &&
+      xAxisPointCount > Number(labelHideThreshold);
+    if (labelsHidden) return labelsHidden;
     const step = resolveStep();
     return step === 'edges'
       ? i === 0 || i === lastIndex
