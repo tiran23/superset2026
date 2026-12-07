@@ -1,67 +1,112 @@
 import { ValueFormatter } from '@superset-ui/core';
 
+export type AxisValueFormatter =
+  | ValueFormatter
+  | ((value: number | string) => string);
+
+export interface ChartPaddingLike {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+}
+
+export interface StackAggregates {
+  positive: number[];
+  negative: number[];
+  totals: number[];
+  absTotals: number[];
+  topSeriesIndex: number[];
+}
+
 export interface MarketGridLayoutOptions {
-  // гэп между группами в % от общей ширины области под графики
-  groupGapPct: number;
-  // отступ по X с юзер настроек
-  xAxisMargin: number;
-  // padding from transformProps
-  chartPadding: {
-    left: number;
-    right: number;
-    top: number;
-    bottom: number;
-  };
-  // width from chartProps
+  groupGapPct?: number | string;
+  chartPadding?: ChartPaddingLike;
   chartWidth: number;
-  // calc value (самостоятельно виртуальный резерв)
+  chartHeight?: number;
   yAxisReservePx?: number;
-  // градус поворота оси X
-  xAxisLabelRotation: number;
-  // font size of x axis label
-  xAxisLabelFontSize: number;
+  xAxisLabelRotation?: number;
+  xAxisLabelFontSize?: number | string;
+  marketLabelRotation?: number;
   productLabels?: string[];
   marketLabels?: string[];
+  productMaxWidthPx?: number;
+  marketMaxWidthPx?: number;
+  xAxisMargin?: number | string;
+  hasBottomSliderZoom?: boolean;
 }
 
 export interface MarketGridEntry {
   market: string;
   gridIndex: number;
   grid: Record<string, any>;
-  // центр группы в % мы используем для подписи mkt_name (2-ой уровень)
-  centerPct: number;
-  widthPct: number;
 }
 
 export interface MarketGridLayoutResult {
   entries: MarketGridEntry[];
   grids: Record<string, any>[];
-  backgroundGrid?: Record<string, any>;
+  backgroundGrid: Record<string, any>;
+  marketRowOffsetPx: number;
 }
 
-export type SeriesLike = {
+export interface SeriesLike {
   id?: any;
-  name: any;
-  data: any[][];
+  name?: any;
+  type?: string;
+  data?: any[];
   yAxisIndex?: number;
+  xAxisIndex?: number;
+  stack?: string;
+  label?: Record<string, any>;
+  markPoint?: Record<string, any>;
   [key: string]: any;
-};
+}
 
 export interface ICompactMarketGroupsAxisBuilder {
   gridLayout: MarketGridLayoutResult;
-  xAxisLabels: string[];
-  showXaxis: any;
-  formatValue: (value: any) => string | undefined;
+  xAxisLabels: any[];
+  baseXAxisPrimary?: Record<string, any>;
+  baseXAxisSecondary?: Record<string, any>;
+  showXaxis: boolean;
+  formatValue: (value: any) => any;
   xAxisLabelRotation: number;
   xAxisMargin: number;
   bgGridIndex: number;
   minAndMaxY: {
-    min: number;
-    max: number;
+    min?: number;
+    max?: number;
   };
-  baseYAxis: any;
-  showYaxis: any;
+  baseYAxis: Record<string, any>;
+  showYaxis: boolean;
+  showSplitLineY: boolean;
   minorTicks: boolean;
-  yAxisFormatter: ValueFormatter | ((v: number | string) => string);
+  yAxisFormatter: AxisValueFormatter;
   yAxisTitle: string;
+}
+
+export interface CompactMarketGroupsPostProcessOptions {
+  chartWidth: number;
+  chartHeight: number;
+  groupGapPct?: number | string;
+  xAxisLabelRotation?: number;
+  xAxisLabelFontSize?: number | string;
+  xAxisMargin?: number | string;
+  showXaxis: boolean;
+  showYaxis: boolean;
+  minorTicks: boolean;
+  yAxisTitle: string;
+  yAxisFormatter: AxisValueFormatter;
+  formatXValue: (value: any) => any;
+  showPercent: boolean;
+  percentageThreshold?: number;
+  resolvedStackedValueLabelsMode: string;
+  formatStackValue: (value: number) => string;
+  legendState?: Record<string, boolean>;
+  legendOrientation?: string;
+  rightSideRemoveSeparator: string;
+  buildTooltipFormatter: (ctx: {
+    markets: any[];
+    products: any[];
+    resolveGridIndex: (param: any) => number;
+  }) => (params: any) => string;
 }
