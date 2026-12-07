@@ -121,6 +121,17 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
+import {
+  applyPercentTransform,
+  computeStackAggregates,
+  estimateYAxisReservePx,
+  getNiceMax,
+} from './utils';
+import {
+  buildMarketGridLayout,
+  compactMarketAxisBuilder,
+  getCompactGridIndex,
+} from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
 
@@ -229,9 +240,11 @@ export default function transformProps(
     truncateXAxis,
     truncateYAxis,
     xAxis: xAxisOrigOld,
+    xAxisMargin,
     xAxisBounds,
     xAxisForceCategorical,
     xAxisLabelRotation,
+    xAxisLabelFontSize,
     xAxisSort,
     xAxisSortAsc,
     xAxisSortSeries,
@@ -246,8 +259,9 @@ export default function transformProps(
     yAxisTitleMargin,
     yAxisTitlePosition,
     zoomable,
-    valueFontSize,
     stackByDimension,
+    compactMarketGroups,
+    compactMarketGroupsGapPct,
     showPercent,
     dynamicYAxisMax,
     stackDimension,
@@ -255,7 +269,6 @@ export default function transformProps(
     dimensionSubstitute,
     stackedValueLabelsMode,
     dynamicTotalHide,
-    labelCountHideThreshold,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
   const xAxisOrig = xAxisOrigOld.label || xAxisOrigOld;
@@ -393,10 +406,7 @@ export default function transformProps(
       legendState,
     });
 
-  const xAxisPointCount = Math.max(
-    0,
-    ...rawSeries.map(s => s.data?.length ?? 0),
-  );
+  const xAxisPointCount = rawSeries[0]?.data?.length ?? 0;
   const labelHideThreshold = formData.label_hide_threshold;
   const labelsHidden =
     labelHideThreshold != null &&
@@ -444,55 +454,6 @@ export default function transformProps(
     yAxisFormat,
     currencyFormat,
   );
-
-  const maxAbs = Math.max(0, ...sortedTotalValues.map(Math.abs));
-  const maxLabelChars = String(defaultFormatter(maxAbs)).length;
-
-  type LabelStep = 1 | 2 | 3 | 4 | 'edges';
-
-  const MANUAL_STEPS: Record<string, LabelStep> = {
-    all: 1,
-    skip_1: 2,
-    skip_2: 3,
-    skip_3: 4,
-    edges: 'edges',
-  };
-
-  const getLabelStep = (): LabelStep => {
-    if (!xAxisPointCount) return 1;
-
-    const size = isHorizontal ? height : width;
-    const plotSize = Math.max(size - 80, 0);
-    if (!plotSize) return 1;
-    const slot = plotSize / xAxisPointCount;
-
-    const labelSize = isHorizontal
-      ? valueFontSize + 6
-      : maxLabelChars * valueFontSize * 0.6 + 8;
-
-    const step = Math.ceil(labelSize / slot);
-    if (step <= 1) return 1;
-    if (step <= 4) return step as LabelStep;
-    return 'edges';
-  };
-
-  const labelStep: LabelStep =
-    labelCountHideThreshold && labelCountHideThreshold !== 'auto'
-      ? MANUAL_STEPS[labelCountHideThreshold]
-      : getLabelStep();
-  console.log({
-    labelCountHideThreshold,
-    xAxisPointCount,
-    width,
-    slot: (width - 80) / xAxisPointCount,
-    labelStep,
-  });
-  const lastIndex = xAxisPointCount - 1;
-
-  const isLabelVisible = (i: number) =>
-    labelStep === 'edges'
-      ? i === 0 || i === lastIndex
-      : (lastIndex - i) % labelStep === 0;
 
   const array = ensureIsArray(chartProps.rawFormData?.time_compare);
   const inverted = invert(verboseMap);
@@ -790,6 +751,9 @@ export default function transformProps(
     chartProps.rawFormData.groupby &&
     [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
 
+  const useCompactMarketGroups =
+    compactMarketGroups && useGroup && !isHorizontal;
+
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
     rawDataInfo: {
@@ -810,7 +774,7 @@ export default function transformProps(
         name: isSerArray ? ser.join(rightSideRemoveSeaprator) : ser,
         type: 'bar',
         label: {
-          show: showValue,
+          show: showValue && !labelsHidden,
           position:
             resolvedStackedValueLabelsMode === 'total'
               ? isHorizontal
@@ -868,34 +832,18 @@ export default function transformProps(
         }),
       };
     });
-    const totalsByDataIndex: number[] = [];
-    const absTotalsByDataIndex: number[] = [];
-    const topSeriesIndexByDataIndex: number[] = [];
-    const dataLength = preparedSeries[0]?.data?.length || 0;
+    const aggregates = computeStackAggregates(preparedSeries);
+    const {
+      totals: totalsByDataIndex,
+      absTotals: absTotalsByDataIndex,
+      topSeriesIndex: topSeriesIndexByDataIndex,
+    } = aggregates;
 
-    for (let dataIndex = 0; dataIndex < dataLength; dataIndex += 1) {
-      let total = 0;
-      let absTotal = 0;
-      let topSeriesIndex = 0;
-      preparedSeries.forEach((seriesItem, seriesIndex) => {
-        const rawValue = seriesItem.data?.[dataIndex]?.[1];
-        if (typeof rawValue === 'number') {
-          total += rawValue;
-          absTotal += Math.abs(rawValue);
-          topSeriesIndex = seriesIndex;
-        }
-      });
-      totalsByDataIndex[dataIndex] = total;
-      absTotalsByDataIndex[dataIndex] = absTotal;
-      topSeriesIndexByDataIndex[dataIndex] = topSeriesIndex;
-    }
-
-    return preparedSeries.map((seriesItem, seriesIndex) => ({
+    const decoratedSeries = preparedSeries.map((seriesItem, seriesIndex) => ({
       ...seriesItem,
       label: {
         ...seriesItem.label,
         formatter: params => {
-          if (!isLabelVisible(params.dataIndex)) return '';
           const value = params.value?.[1];
           if (typeof value !== 'number' || value === 0) {
             return '';
@@ -940,7 +888,6 @@ export default function transformProps(
                 const isNegativeTotal = totalValue < 0;
                 acc.push({
                   name: '',
-                  xIndex: dataIndex,
                   coord: isHorizontal
                     ? [totalValue, axisValue]
                     : [axisValue, totalValue],
@@ -967,11 +914,7 @@ export default function transformProps(
                 distance: 6,
                 fontSize: 11,
                 color: 'black',
-                formatter: (params: {
-                  value: number;
-                  data?: { xIndex: number };
-                }) =>
-                  !isLabelVisible(params.data?.xIndex ?? -1) ||
+                formatter: (params: { value: number }) =>
                   isTotalHidden(params.value)
                     ? ''
                     : formatStackValue(params.value),
@@ -979,6 +922,8 @@ export default function transformProps(
             }
           : undefined,
     }));
+
+    return { series: decoratedSeries, aggregates };
   };
 
   // вспомогательная функция сортировки тиков оси Х
@@ -1214,6 +1159,15 @@ export default function transformProps(
         .map(s => xAxisLabels.map(x => ({ x, dim: s })))
         .flat();
 
+      const sortedMarketDims = formXAxisOrder(
+        unsortedNewSeriesDim,
+        formSeriesData(unsortedRawDataInfo, serNames).series,
+        unsortedRawDataInfo,
+      );
+
+      const xAxisOrder = xAxisSortSeriesAscending
+        ? sortedMarketDims
+        : sortedMarketDims.reverse();
       // «X-Axis Sort Ascending» зеркалит внешнюю ось целиком, вместе с 100%
       const pinnedXAxisOrder = pinTotalsFirst(
         formXAxisOrder(
@@ -1253,7 +1207,7 @@ export default function transformProps(
             rotate: xAxisLabelRotation,
           },
 
-          data: newSeriesDim.map(s => xAxisLabels).flat(),
+          data: newSeriesDim.flatMap(() => xAxisLabels),
         },
         {
           show: showXaxis,
@@ -1279,7 +1233,23 @@ export default function transformProps(
         .map(s => xAxisLabels.map(x => ({ x, dim: s })))
         .flat();
 
-      const unsortedSeries = formSeriesData(rawDataInfo, serNames);
+      const seriesGroups =
+        useCompactMarketGroups && newSeriesDim.length
+          ? newSeriesDim.map(market =>
+              formSeriesData(
+                xAxisLabels.map(x => ({ x, dim: market })),
+                serNames,
+              ),
+            )
+          : [formSeriesData(rawDataInfo, serNames)];
+
+      const unsortedSeries =
+        seriesGroups.length === 1
+          ? seriesGroups[0].series
+          : seriesGroups[0].series.map((seriesItem, seriesIdx) => ({
+              ...seriesItem,
+              data: seriesGroups.flatMap(group => group.series[seriesIdx].data),
+            }));
 
       const seriesOrder = () => {
         // console.log('series order', sortSeriesType);
@@ -1348,6 +1318,118 @@ export default function transformProps(
       // console.log('final series order', seriesOrders);
 
       const sortedColorScale = getIsolatedColorScale(colorScheme as string);
+
+
+      if (useCompactMarketGroups) {
+
+        const perMarketSeries = newSeriesDim.flatMap((market, gridIndex) => {
+          const { series: marketSeries, aggregates } = seriesGroups[gridIndex];
+
+          const orderedSeries = marketSeries
+            .map(s => ({
+              ...s,
+              order: seriesOrders.indexOf(s.name),
+            }))
+            .sort((a, b) => a.order - b.order)
+            .map(s => ({
+              ...s,
+              id: `${s.id}${rightSideRemoveSeaprator}${market}`,
+              stack: `one${rightSideRemoveSeaprator}${gridIndex}`,
+              itemStyle: { color: colorScale(s.name) },
+              xAxisIndex: gridIndex * 2,
+              yAxisIndex: gridIndex,
+            }));
+
+          return showPercent
+            ? applyPercentTransform(orderedSeries, aggregates.totals)
+            : orderedSeries;
+        });
+
+        const yAxisFormatter =
+          (showPercent
+            ? (v: number | string) => `${v} %`
+            : getYAxisFormatter(
+                metrics,
+                forcePercentFormatter,
+                customFormatters,
+                defaultFormatter,
+                yAxisFormat,
+              )) ??
+          defaultFormatter ??
+          ((value: number | string) => String(value));
+
+        // теперь пропускаем Y max через ютиль функцию получения красивого числа
+        const rawYAxisMax =
+          yAxisMax ??
+          Math.max(
+            0,
+            ...seriesGroups.flatMap(group => group.aggregates.positive),
+          );
+        const sharedYAxisMax = getNiceMax({ rawMax: rawYAxisMax }).max;
+        const sharedYAxisMin =
+          yAxisMin ??
+          Math.min(
+            0,
+            ...seriesGroups.flatMap(group => group.aggregates.negative),
+          );
+
+        const minAndMaxY = {
+          min: showPercent ? 0 : sharedYAxisMin,
+          max: showPercent ? 100 : sharedYAxisMax,
+        };
+
+        // резервируем ось Y (virtual containLabel: true values)
+        const yAxisReservePx = showYaxis
+          ? estimateYAxisReservePx({
+              min: minAndMaxY.min,
+              max: minAndMaxY.max,
+              formatter: yAxisFormatter,
+            })
+          : 0;
+
+        const gridLayout = buildMarketGridLayout(newSeriesDim, {
+          groupGapPct: compactMarketGroupsGapPct,
+          xAxisMargin,
+          chartPadding: padding,
+          chartWidth: width,
+          yAxisReservePx,
+          xAxisLabelRotation,
+          xAxisLabelFontSize,
+          productLabels: xAxisLabels.map(l => String(formattedValue(l) ?? l)),
+          marketLabels: newSeriesDim.map(m => String(formattedValue(m) ?? m)),
+        });
+
+        // сплитим в один массив все сетки, при этом зная, что бэкграунд сетку положим в последний индекс
+        const allGrids = [...gridLayout.grids, gridLayout.backgroundGrid];
+        const bgGridIndex = allGrids.length - 1;
+
+        const { compactXAxis, compactYAxis } = compactMarketAxisBuilder({
+          gridLayout,
+          xAxisLabels,
+          showXaxis,
+          formatValue: formattedValue,
+          xAxisLabelRotation,
+          xAxisMargin,
+          bgGridIndex,
+          minAndMaxY,
+          baseYAxis: yAxis,
+          showYaxis,
+          minorTicks,
+          yAxisFormatter,
+          yAxisTitle,
+        });
+
+        return {
+          xAxis: compactXAxis,
+          series: perMarketSeries,
+          yAxis: compactYAxis,
+          grid: allGrids,
+          dataMap: rawDataInfo,
+          othersDataMap: rawDataInfo,
+          newSeriesDim,
+        };
+      }
+
       const newSeries = unsortedSeries
         .map(s => ({ ...s, order: seriesOrders.indexOf(s.name) }))
         .sort((a, b) => a.order - b.order)
@@ -1359,25 +1441,11 @@ export default function transformProps(
         }));
 
       if (showPercent) {
-        const percentedSeries = newSeries.map(ser => ({
-          ...ser,
-          data: ser.data.map((record, recordIndex) => {
-            const value = record[1];
-            const sum = newSeries.reduce(
-              (pv, cv) => pv + (cv.data[recordIndex][1] || 0),
-              0,
-            );
-
-            if (typeof sum === 'number') {
-              return [record[0], (value / sum) * 100];
-            }
-
-            return [record[0], 0];
-          }),
-        }));
-
         return {
-          series: percentedSeries,
+          series: applyPercentTransform(
+            newSeries,
+            seriesGroups[0].aggregates.totals,
+          ),
           xAxis: newXAxis,
           dataMap: rawDataInfo,
           othersDataMap,
@@ -1410,8 +1478,12 @@ export default function transformProps(
   const {
     xAxis: newXaxis,
     series: newSeries,
+    yAxis: newYAxis,
+    grid: newGrid,
+    graphic: newGraphic,
     dataMap,
     othersDataMap,
+    newSeriesDim,
     xAxisOriginalValues,
   } = formSeries(series);
 
@@ -1436,12 +1508,14 @@ export default function transformProps(
 
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
-    grid: {
-      ...defaultGrid,
-      ...padding,
-    },
+    grid: useCompactMarketGroups
+      ? newGrid
+      : {
+          ...defaultGrid,
+          ...padding,
+        },
     xAxis: newXaxis,
-    yAxis,
+    yAxis: useCompactMarketGroups ? newYAxis : yAxis,
     __dynamicAxisBounds: dynamicAxisBounds,
     // для факт-лимита: исходные значения подменённой оси (L1 в режиме стека)
     // и признак, что точки адресуют категорию индексом
@@ -1475,6 +1549,15 @@ export default function transformProps(
             })),
             isHorizontal,
           );
+
+        const compactGridIdx = useCompactMarketGroups
+          ? getCompactGridIndex(richTooltip ? params[0] : params, newSeries)
+          : 0;
+        const productsPerMarket = useCompactMarketGroups
+          ? (dataMap?.length || 0) / Math.max(newSeriesDim?.length || 1, 1)
+          : 0;
+        const compactDataMapIndex =
+          compactGridIdx * productsPerMarket + +xValue;
 
         Object.keys(forecastValues).forEach(key => {
           const value = forecastValues[key];
@@ -1512,7 +1595,11 @@ export default function transformProps(
               ? `${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
-                )?.(dataMap?.[+xValue]?.dim)} ${getXAxisCategoryFormatter(
+                )?.(
+                  dataMap?.[
+                    useCompactMarketGroups ? compactDataMapIndex : +xValue
+                  ]?.dim,
+                )} ${getXAxisCategoryFormatter(
                   true,
                   chartLevel,
                 )?.(dataMap?.[+xValue]?.x)}`
@@ -1533,11 +1620,20 @@ export default function transformProps(
         legendState,
       ),
       padding: [5, 0, 0, 0],
-      data: useGroup
-        ? newSeries?.map(s => s.name)
-        : // .reverse()
-          (legendData as string[]),
-      formatter: value => {
+      // в режиме компактинга выпадает в X markets раз больше сериэсев
+      data: useCompactMarketGroups
+        ? Array.from(
+            new Set(
+              (newSeries ?? [])
+                .map((s: any) => s.name)
+                .filter((name: any): name is string => Boolean(name)),
+            ),
+          )
+        : useGroup
+          ? newSeries?.map((s: any) => s.name)
+          : // .reverse()
+            (legendData as string[]),
+      formatter: (value: string) => {
         const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },

@@ -6632,6 +6632,11 @@
       "Font size for the labels rendered by \"Series label auto indent\"": [
         "Размер шрифта для меток, отображаемых с использованием функции автоматического отступа меток ряда"
       ],
+      "Reduce the distance between bars within the same group": ["Сократить дистанцию между барами одной группы"],
+      "Compact categories within groups": ["Компактные категории внутри групп"],
+      "Value of gap": ["Значение зазора"],
+      "Value of group gap for compacting within groups": ["Значение зазора внутри групп"],
+      "Fact customization": ["Кастомизация факта"],
       "Help": ["О дашборде"],
       "BI_FACTS": ["Используемые Факты"],
       "Show Tab About Dashboards": ["Показать вкладку О дашборде"],

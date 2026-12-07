@@ -90,8 +90,15 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   sort_series_type: 'name',
   sort_series_ascending: true,
   stackByDimension: false,
+  compactMarketGroups: false,
+  compactMarketGroupsGapPct: 2,
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(
   'When using other than adaptive formatting, labels may overlap',
 );
+
+export const DEFAULTS = {
+  leftPadding: 3,
+  rightPadding: 2,
+};

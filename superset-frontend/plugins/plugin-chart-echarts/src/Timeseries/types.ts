@@ -110,6 +110,8 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   dynamicTotalHide?: boolean;
   showExtraControls: boolean;
   percentageThreshold: number;
+  compactMarketGroups?: boolean;
+  compactMarketGroupsGapPct: number;
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;

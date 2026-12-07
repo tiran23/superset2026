@@ -71,6 +71,7 @@ const {
   zoomable,
   orientation,
   stackByDimension,
+  compactMarketGroups,
   showXaxis,
   showYaxis,
   sort_series_type,
@@ -503,6 +504,48 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        // компакт настройка в виде чекбокса
+        [
+          {
+            name: 'compactMarketGroups',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Compact categories within groups'),
+              default: compactMarketGroups,
+              renderTrigger: true,
+              description: t(
+                'Reduce the distance between bars within the same group',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) => {
+                const arr = controls.groupby?.value;
+                return (
+                  Array.isArray(arr) &&
+                  [2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value) &&
+                  controls?.orientation?.value === OrientationType.Vertical
+                );
+              },
+            },
+          },
+        ],
+        // числовые значения гэпа в процентах для compactMarketGroups
+        [
+          {
+            name: 'compactMarketGroupsGapPct',
+            config: {
+              type: 'TextControl',
+              label: t('Value of gap'),
+              renderTrigger: true,
+              isInt: true,
+              default: DEFAULT_FORM_DATA.compactMarketGroupsGapPct,
+              description: t(
+                'Value of group gap for compacting within groups',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.compactMarketGroups?.value),
+            },
+          },
+        ],
         [
           {
             name: 'showPercent',
@@ -587,28 +630,6 @@ const config: ControlPanelConfig = {
         ['color_scheme'],
         ...showValueSection,
         [dynamicTotalHideControl],
-        [
-          {
-            name: 'label_count_hide_threshold',
-            config: {
-              type: 'SelectControl',
-              label: t('Hide labels with alternation'),
-              renderTrigger: true,
-              clearable: false,
-              default: 'auto',
-              choices: [
-                ['auto', t('Auto')],
-                ['all', t('Show all')],
-                ['skip_1', t('Every second label (skip 1)')],
-                ['skip_2', t('Every third label (skip 2)')],
-                ['skip_3', t('Every fourth label (skip 3)')],
-                ['edges', t('First and last only')],
-              ],
-              visibility: ({ controls }) =>
-                Boolean(controls?.show_value?.value),
-            },
-          },
-        ],
         [minorTicks],
         [
           {
@@ -636,12 +657,12 @@ const config: ControlPanelConfig = {
       ],
     },
     sections.factsSettingsControls,
-    sections.factLimitsCustomBarSection,
-    {
-      label: t('Others'),
-      expanded: true,
-      controlSetRows: othersSection,
-    },
+    // sections.factLimitsCustomBarSection,
+    // {
+    //   label: t('Others'),
+    //   expanded: true,
+    //   controlSetRows: othersSection,
+    // },
   ],
   formDataOverrides: formData => ({
     ...formData,
