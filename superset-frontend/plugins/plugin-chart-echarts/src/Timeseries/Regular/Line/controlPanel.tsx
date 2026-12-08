@@ -138,6 +138,23 @@ const config: ControlPanelConfig = {
         ...showValueSection,
         [
           {
+            name: 'label_hide_threshold',
+            config: {
+              type: 'TextControl',
+              label: t('Hide labels when X points exceed'),
+              renderTrigger: true,
+              isInt: true,
+              default: null,
+              description: t(
+                'Hide value labels when the number of X axis points exceeds this value. Leave empty to always show labels.',
+              ),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(controls?.show_value?.value),
+            },
+          },
+        ],
+        [
+          {
             name: 'label_count_hide_mode',
             config: {
               type: 'SelectControl',

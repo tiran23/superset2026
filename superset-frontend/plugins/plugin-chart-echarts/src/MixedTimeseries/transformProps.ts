@@ -357,6 +357,7 @@ export default function transformProps(
     metricsB = [],
     valueFontSize: valueFontSizeRaw,
     labelCountHideMode,
+    labelHideThreshold,
   }: EchartsMixedTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
   // the control is a TextControl, so clearing it yields '' rather than undefined
@@ -662,6 +663,11 @@ export default function transformProps(
   };
 
   const isLabelVisible = (i: number, x?: unknown): boolean => {
+    const labelsHidden =
+      labelHideThreshold != null &&
+      labelHideThreshold !== '' &&
+      xAxisPointCount > Number(labelHideThreshold);
+    if (labelsHidden) return !labelsHidden;
     const pos = x !== undefined ? xRank.get(String(x)) ?? i : i;
     const step = resolveStep();
     return step === 'edges'

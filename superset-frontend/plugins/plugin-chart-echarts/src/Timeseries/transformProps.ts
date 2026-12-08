@@ -523,7 +523,7 @@ export default function transformProps(
       labelHideThreshold != null &&
       labelHideThreshold !== '' &&
       xAxisPointCount > Number(labelHideThreshold);
-    if (labelsHidden) return labelsHidden;
+    if (labelsHidden) return !labelsHidden;
     const step = resolveStep();
     return step === 'edges'
       ? i === 0 || i === lastIndex
