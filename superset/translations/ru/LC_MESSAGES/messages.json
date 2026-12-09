@@ -6635,7 +6635,7 @@
       "Reduce the distance between bars within the same group": ["Сократить дистанцию между барами одной группы"],
       "Compact categories within groups": ["Компактные категории внутри групп"],
       "Value of gap": ["Значение зазора"],
-      "Value of group gap for compacting within groups": ["Значение зазора внутри групп"],
+      "Value of group gap for compacting within groups": ["Значение зазора между группами"],
       "Fact customization": ["Кастомизация факта"],
       "Help": ["О дашборде"],
       "BI_FACTS": ["Используемые Факты"],

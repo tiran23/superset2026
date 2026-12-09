@@ -230,7 +230,7 @@ export default function CustomBarStack({
       }
       const pointInPixel = [params.offsetX, params.offsetY];
       const echartInstance = echartRef.current?.getEchartInstance();
-      if (echartInstance?.containPixel('grid', pointInPixel)) {
+      if (echartInstance?.containPixel({ gridIndex: 'all' }, pointInPixel)) {
         // do not trigger if click unstacked chart's blank area
         if (!stack && params.target?.type === 'ec-polygon') return;
         // @ts-ignore
