@@ -396,45 +396,6 @@ const config: ControlPanelConfig = {
         ],
         ['color_scheme'],
         ...showValueSection,
-        [
-          {
-            name: 'label_hide_threshold',
-            config: {
-              type: 'TextControl',
-              label: t('Hide labels when X points exceed'),
-              renderTrigger: true,
-              isInt: true,
-              default: null,
-              description: t(
-                'Hide value labels when the number of X axis points exceeds this value. Leave empty to always show labels.',
-              ),
-              visibility: ({ controls }: ControlPanelsContainerProps) =>
-                Boolean(controls?.show_value?.value),
-            },
-          },
-        ],
-        [
-          {
-            name: 'label_count_hide_mode',
-            config: {
-              type: 'SelectControl',
-              label: t('Label alternation'),
-              renderTrigger: true,
-              clearable: false,
-              default: 'auto',
-              choices: [
-                ['auto', t('Auto')],
-                ['all', t('Show all')],
-                ['skip_1', t('Every second label (skip 1)')],
-                ['skip_2', t('Every third label (skip 2)')],
-                ['skip_3', t('Every fourth label (skip 3)')],
-                ['edges', t('First and last only')],
-              ],
-              visibility: ({ controls }) =>
-                Boolean(controls?.show_value?.value),
-            },
-          },
-        ],
         [dynamicTotalHideControl],
         [minorTicks],
         [
