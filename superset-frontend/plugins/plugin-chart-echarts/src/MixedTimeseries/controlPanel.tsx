@@ -375,22 +375,25 @@ const config: ControlPanelConfig = {
       expanded: true,
       controlSetRows: [
         ['color_scheme'],
-        ...createCustomizeSection(t('Query A'), ''),
-        ...createCustomizeSection(t('Query B'), 'B'),
         [
           {
-            name: 'valueFontSize',
+            name: 'label_count_hide_mode',
             config: {
-              type: 'TextControl',
-              label: t('Value font size'),
+              type: 'SelectControl',
+              label: t('Hide labels with alternation'),
               renderTrigger: true,
-              isInt: true,
-              default: DEFAULT_FORM_DATA.valueFontSize,
-              description: t('Font size for value labels'),
-              visibility: ({ controls }: any) =>
-                Boolean(
-                  controls?.show_value?.value || controls?.show_valueB?.value,
-                ),
+              clearable: false,
+              default: 'auto',
+              choices: [
+                ['auto', t('Auto')],
+                ['all', t('Show all')],
+                ['skip_1', t('Every second label (skip 1)')],
+                ['skip_2', t('Every third label (skip 2)')],
+                ['skip_3', t('Every fourth label (skip 3)')],
+                ['edges', t('First and last only')],
+              ],
+              visibility: ({ controls }) =>
+                Boolean(controls?.show_value?.value),
             },
           },
         ],
@@ -411,25 +414,22 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        ...createCustomizeSection(t('Query A'), ''),
+        ...createCustomizeSection(t('Query B'), 'B'),
         [
           {
-            name: 'label_count_hide_mode',
+            name: 'valueFontSize',
             config: {
-              type: 'SelectControl',
-              label: t('Hide labels with alternation'),
+              type: 'TextControl',
+              label: t('Value font size'),
               renderTrigger: true,
-              clearable: false,
-              default: 'auto',
-              choices: [
-                ['auto', t('Auto')],
-                ['all', t('Show all')],
-                ['skip_1', t('Every second label (skip 1)')],
-                ['skip_2', t('Every third label (skip 2)')],
-                ['skip_3', t('Every fourth label (skip 3)')],
-                ['edges', t('First and last only')],
-              ],
-              visibility: ({ controls }) =>
-                Boolean(controls?.show_value?.value),
+              isInt: true,
+              default: DEFAULT_FORM_DATA.valueFontSize,
+              description: t('Font size for value labels'),
+              visibility: ({ controls }: any) =>
+                Boolean(
+                  controls?.show_value?.value || controls?.show_valueB?.value,
+                ),
             },
           },
         ],

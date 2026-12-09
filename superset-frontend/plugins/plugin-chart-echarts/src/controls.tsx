@@ -348,6 +348,47 @@ export const showValueControl: ControlSetItem = {
   },
 };
 
+const labelHideThresholdControl: ControlSetItem = {
+  name: 'label_hide_threshold',
+  config: {
+    type: 'TextControl',
+    label: t('Hide labels when X points exceed'),
+    renderTrigger: true,
+    isInt: true,
+    default: null,
+    description: t(
+      'Hide value labels when the number of X axis points exceeds this value. Leave empty to always show labels.',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value),
+  },
+};
+
+const labelCountHideModeControl: ControlSetItem = {
+  name: 'label_count_hide_mode',
+  config: {
+    type: 'SelectControl',
+    label: t('Hide labels with alternation'),
+    renderTrigger: true,
+    clearable: false,
+    default: 'auto',
+    choices: [
+      ['auto', t('Auto')],
+      ['all', t('Show all')],
+      ['skip_1', t('Every second label (skip 1)')],
+      ['skip_2', t('Every third label (skip 2)')],
+      ['skip_3', t('Every fourth label (skip 3)')],
+      ['edges', t('First and last only')],
+    ],
+    visibility: ({ controls }) => Boolean(controls?.show_value?.value),
+  },
+};
+
+export const alternationLabelsControls: ControlSetRow[] = [
+  [labelCountHideModeControl],
+  [labelHideThresholdControl],
+];
+
 const valueFontSizeControl: ControlSetItem = {
   name: 'valueFontSize',
   config: {
@@ -519,6 +560,7 @@ export const seriesLabelPlacementSection: ControlSetRow[] = [
 
 export const showValueSection: ControlSetRow[] = [
   [showValueControl],
+  ...alternationLabelsControls,
   [valueFontSizeControl],
   [stackControl],
   [stackedValueLabelsModeControl],
