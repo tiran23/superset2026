@@ -17,16 +17,19 @@ export const useScrollbarWidth = () => {
     const content = ref.current;
     if (!content) return;
 
-    const scroller = findScrollParent(content);
     const root = document.documentElement;
-    const sync = () =>
+    const sync = () => {
+      if (!content.isConnected) return;
+      const scroller = findScrollParent(content);
+      if (scroller.offsetWidth === 0) return;
       root.style.setProperty(
         '--sbw',
         `${scroller.offsetWidth - scroller.clientWidth}px`,
       );
+    };
 
     const ro = new ResizeObserver(sync);
-    ro.observe(scroller);
+    ro.observe(findScrollParent(content));
     ro.observe(content);
     sync();
 
