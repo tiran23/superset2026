@@ -38,7 +38,7 @@ import {
   paddingSection,
   minorTicks,
   richTooltipSection,
-  // showValueSectionWithLabelAutoFit,
+  showValueSectionWithLabelAutoFit,
   truncateXAxis,
   xAxisBounds,
   xAxisLabelRotation,
@@ -395,9 +395,40 @@ const config: ControlPanelConfig = {
           },
         ],
         ['color_scheme'],
-        ...showValueSection,
-        [dynamicTotalHideControl],
+        [
+          {
+            name: 'allow_color_binding',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Allow color binding'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'Allow the dashboard to bind colors for this chart',
+              ),
+            },
+          },
+        ],
+        [
+          {
+            name: 'use_period_hatching',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Use hatching'),
+              default: false,
+              renderTrigger: true,
+              description: t(
+                'Use hatching for periods when color binding is allowed',
+              ),
+              resetOnHide: false,
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                controls?.allow_color_binding?.value === true,
+            },
+          },
+        ],
+        ...showValueSectionWithLabelAutoFit,
         [minorTicks],
+        [dynamicTotalHideControl],
         [
           {
             name: 'zoomable',

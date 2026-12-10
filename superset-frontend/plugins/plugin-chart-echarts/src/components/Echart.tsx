@@ -29,7 +29,23 @@ import React, {
 import { LegendState, styled } from '@superset-ui/core';
 import { ECharts, init } from 'echarts';
 import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
+import { alignEchartsLayout, AxisAlignLayout } from '../utils/axisAlignLayout';
 import CustomLegend, { CustomLegendItem } from './CustomLegend';
+import {
+  applyLabelAutoFit,
+  LABEL_AUTO_FIT_KEY,
+  LabelAutoFitSpec,
+} from '../utils/labelAutoFit';
+
+// После этих событий раскладка баров меняется без нового setOption
+const LABEL_AUTO_FIT_EVENTS = [
+  'datazoom',
+  'legendselectchanged',
+  'legendselected',
+  'legendunselected',
+  'legendselectall',
+  'legendinverseselect',
+];
 
 // Mirrors CustomLegendInfo from customSettingsHelpers — kept local to avoid
 // a cross-package deep import.
@@ -84,13 +100,42 @@ function Echart(
     getEchartInstance: () => chartRef.current,
   }));
 
-  // Extract the custom legend side-channel and strip it before passing to
-  // ECharts (which would warn about unknown keys).
+  // Служебные настройки легенды, осей и подписей не передаём в ECharts.
   const {
     __customLegend: customLegendInfo,
+    __axisAlignLayout: axisAlignLayout,
+    [LABEL_AUTO_FIT_KEY]: labelAutoFit,
     legendSwatches,
     ...setOptionReady
   } = (echartOptions || {}) as Record<string, any>;
+
+  // Стабильные обработчики resize и событий читают актуальные настройки.
+  const labelAutoFitRef = useRef<LabelAutoFitSpec | undefined>();
+  labelAutoFitRef.current = labelAutoFit;
+  const labelAutoFitOptionsRef = useRef<Record<string, any>>(setOptionReady);
+  labelAutoFitOptionsRef.current = setOptionReady;
+  const labelAutoFitSizeRef = useRef<number | null>(null);
+  const labelAutoFitFrameRef = useRef<number | null>(null);
+
+  const runLabelAutoFit = useCallback(() => {
+    const spec = labelAutoFitRef.current;
+    if (!chartRef.current || !spec) return;
+    labelAutoFitSizeRef.current = applyLabelAutoFit(
+      chartRef.current,
+      labelAutoFitOptionsRef.current,
+      spec,
+      labelAutoFitSizeRef.current,
+    );
+  }, []);
+
+  // В обработчике события ECharts setOption откладываем до следующего кадра.
+  const scheduleLabelAutoFit = useCallback(() => {
+    if (labelAutoFitFrameRef.current !== null) return;
+    labelAutoFitFrameRef.current = requestAnimationFrame(() => {
+      labelAutoFitFrameRef.current = null;
+      runLabelAutoFit();
+    });
+  }, [runLabelAutoFit]);
 
   const hasCustomLegend = !!customLegendInfo;
 
@@ -228,6 +273,9 @@ function Echart(
     ? Math.max(0, width - (info?.maxWidth ?? 0))
     : width;
 
+  const alignmentWidth = axisAlignLayout ? canvasWidth : undefined;
+  const alignmentHeight = axisAlignLayout ? canvasHeight : undefined;
+
   useEffect(() => {
     if (!divRef.current) return;
     if (!chartRef.current) {
@@ -257,6 +305,14 @@ function Echart(
       chartRef.current?.getZr().on(name, handler);
     });
 
+    // Регистрируем после внешних обработчиков: off(name) снимает и наш.
+    LABEL_AUTO_FIT_EVENTS.forEach(name => {
+      chartRef.current?.off(name, scheduleLabelAutoFit);
+      if (labelAutoFit) {
+        chartRef.current?.on(name, scheduleLabelAutoFit);
+      }
+    });
+
     // The custom legend hides ECharts' built-in legend (show: false), but
     // the legend model still controls series/slice visibility via
     // legend.selected.  notMerge=true resets selected to all-true on every
@@ -273,13 +329,30 @@ function Echart(
         }
       : setOptionReady;
 
+    // Для выравнивания измеряем canvas после вычета места под легенду.
+    if (alignmentWidth !== undefined && alignmentHeight !== undefined) {
+      chartRef.current.resize({
+        width: alignmentWidth,
+        height: alignmentHeight,
+      });
+    }
     chartRef.current.setOption(optionsToApply, true);
+    alignEchartsLayout(chartRef.current, axisAlignLayout as AxisAlignLayout);
+    // После сброса настроек подбираем подписи по выровненной геометрии.
+    labelAutoFitSizeRef.current = null;
+    runLabelAutoFit();
   }, [
     echartOptions,
     eventHandlers,
     zrEventHandlers,
     hasCustomLegend,
     selectedState,
+    alignmentWidth,
+    alignmentHeight,
+    axisAlignLayout,
+    labelAutoFit,
+    runLabelAutoFit,
+    scheduleLabelAutoFit,
   ]);
 
   // Resize the ECharts canvas whenever the available canvas dimensions change.
@@ -308,13 +381,19 @@ function Echart(
   // did mount / unmount
   useEffect(() => {
     chartRef.current?.resize({ width: canvasWidth, height: canvasHeight });
-    return () => chartRef.current?.dispose();
+    return () => {
+      if (labelAutoFitFrameRef.current !== null) {
+        cancelAnimationFrame(labelAutoFitFrameRef.current);
+      }
+      chartRef.current?.dispose();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useLayoutEffect(() => {
     chartRef.current?.resize({ width: canvasWidth, height: canvasHeight });
-  }, [canvasWidth, canvasHeight]);
+    runLabelAutoFit();
+  }, [canvasWidth, canvasHeight, runLabelAutoFit]);
 
   const canvas = (
     <Styles ref={divRef} height={canvasHeight} width={canvasWidth} />

@@ -30,6 +30,7 @@ import {
   CurrencyFormatter,
   ensureIsArray,
   GenericDataType,
+  getAxisLabelThreshold,
   getCustomFormatter,
   getMetricLabel,
   getNumberFormatter,
@@ -38,6 +39,7 @@ import {
   getXAxisLabel,
   getXAxisColumn,
   makeFactStarDecorator,
+  isBelowLabelThreshold,
   isDefined,
   isEventAnnotationLayer,
   isFormulaAnnotationLayer,
@@ -49,7 +51,12 @@ import {
   ValueFormatter,
   getColumnLabel,
 } from '@superset-ui/core';
-import { EChartsCoreOption, SeriesOption } from 'echarts';
+import {
+  BarSeriesOption,
+  EChartsCoreOption,
+  ScatterSeriesOption,
+  SeriesOption,
+} from 'echarts';
 import { LineStyleOption } from 'echarts/types/src/util/types';
 import { invert, isEmpty, isNumber } from 'lodash';
 import {
@@ -403,21 +410,6 @@ export default function transformProps(
   const [xAxisMin, xAxisMax] = (xAxisBounds || []).map(parseAxisBound);
   let [yAxisMin, yAxisMax] = (yAxisBounds || []).map(parseAxisBound);
 
-  const totalStackedValuesArray: any[] = [];
-  const thresholdValuesArray: any[] = [];
-  queriesData.forEach((queryData, index) => {
-    const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-      rebasedDataArray[index],
-      {
-        stack,
-        percentageThreshold,
-        xAxisCol: xAxisLabelArray[index],
-        legendState,
-      },
-    );
-    totalStackedValuesArray.push(totalStackedValues);
-    thresholdValuesArray.push(thresholdValues);
-  });
   const extraMetricLabelsArray = metrics.map(metricCollection => {
     const collectionMetrics = Array.isArray(metricCollection)
       ? metricCollection
@@ -467,6 +459,11 @@ export default function transformProps(
   const inverted = invert(verboseMap);
 
   rebasedDataArray.forEach((rebasedData, index) => {
+    const { totalStackedValues } = extractDataTotalValues(rebasedData, {
+      stack,
+      xAxisCol: xAxisLabelArray[index],
+      legendState,
+    });
     const [rawSeries, sortedTotalValues, minPositiveValue] = extractSeries(
       rebasedData,
       {
@@ -474,7 +471,7 @@ export default function transformProps(
         xAxis: substituteColumn || xAxisLabelArray[index],
         extraMetricLabels: extraMetricLabelsArray[index],
         stack,
-        totalStackedValues: totalStackedValuesArray[index],
+        totalStackedValues,
         isHorizontal,
         sortSeriesType,
         sortSeriesAscending,
@@ -682,7 +679,6 @@ export default function transformProps(
           positiveStackedValues,
           negativeStackedValues,
           showValueIndexes: adjustedShowValueIndexes,
-          thresholdValues: thresholdValuesArray[index],
           richTooltip,
           sliceId,
           isHorizontal,
@@ -1037,6 +1033,66 @@ export default function transformProps(
     ? (allSeries[0]?.data as any)?.map((r: any) => (isHorizontal ? r[1] : r[0]))
     : undefined;
 
+  const uniqueSeries = dedupSeries(allSeries);
+  const plottedSeries = substituteColumn
+    ? uniqueSeries
+        .filter(s => s.name !== substituteColumn)
+        .map(s => ({
+          ...s,
+          data: (s.data as any).map((r: any, i: number) =>
+            isHorizontal ? [r[0], i] : [i, r[1]],
+          ),
+        }))
+    : uniqueSeries;
+
+  const percentage = Number(percentageThreshold);
+  if (stack && showValue && !onlyTotal && percentage > 0) {
+    const valueIndex = isHorizontal ? 0 : 1;
+    const barsByAxis = allGrids.map(
+      (): (BarSeriesOption | ScatterSeriesOption)[] => [],
+    );
+    plottedSeries.forEach(s => {
+      if (
+        (s.type === 'bar' || s.type === 'scatter') &&
+        s.stack &&
+        legendState?.[String(s.name)] !== false
+      ) {
+        const axisIndex = (isHorizontal ? s.xAxisIndex : s.yAxisIndex) ?? 0;
+        barsByAxis[axisIndex].push(s);
+      }
+    });
+    barsByAxis.forEach(axisSeries => {
+      const threshold = getAxisLabelThreshold(
+        axisSeries,
+        percentage,
+        isHorizontal,
+      );
+      for (let i = 0; i < axisSeries.length; i += 1) {
+        const series = axisSeries[i];
+        const formatLabel = series.label?.formatter;
+        if (typeof formatLabel === 'function') {
+          series.label = {
+            ...series.label,
+            formatter: params => {
+              const value = Array.isArray(params.value)
+                ? params.value[valueIndex]
+                : undefined;
+              const numericValue =
+                typeof value === 'string' && value.trim()
+                  ? Number(value)
+                  : value;
+              return typeof numericValue === 'number' &&
+                Number.isFinite(numericValue) &&
+                isBelowLabelThreshold(numericValue, threshold)
+                ? ''
+                : formatLabel(params);
+            },
+          };
+        }
+      }
+    });
+  }
+
   // Use the multiple axes and grids we created
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
@@ -1125,16 +1181,7 @@ export default function transformProps(
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },
-    series: substituteColumn
-      ? dedupSeries(allSeries)
-          .filter(s => s.name !== substituteColumn)
-          .map(s => ({
-            ...s,
-            data: (s.data as any).map((r: any, i: number) =>
-              isHorizontal ? [r[0], i] : [i, r[1]],
-            ),
-          }))
-      : dedupSeries(allSeries),
+    series: plottedSeries,
     toolbox: {
       show: zoomable,
       top: TIMESERIES_CONSTANTS.toolboxTop,

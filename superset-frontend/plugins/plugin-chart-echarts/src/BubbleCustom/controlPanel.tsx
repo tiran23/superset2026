@@ -34,6 +34,10 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   showHeaderMetrics,
+  showHeaderMarket,
+  showHeader100Market,
+  showHeaderProduct,
+  showHeader100Product,
   showHeaderPeriod,
   showXAxisControl,
   showYAxisControl,
@@ -100,6 +104,23 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [
+          {
+            name: 'fit_axes_to_xy',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Fit dashboard axes to x = y'),
+              description: t(
+                'On the dashboard, when this option is off, x = y is visible only where the X and Y ranges overlap.',
+              ),
+              renderTrigger: true,
+              default: false,
+              visibility: ({ controls }) =>
+                controls.show_xy_axis?.value === true,
+              resetOnHide: false,
+            },
+          },
+        ],
         ['row_limit'],
         [
           {
@@ -142,6 +163,10 @@ const config: ControlPanelConfig = {
         [headerRowLimit],
         [subheaderRowLimit],
         [showHeaderMetrics],
+        [showHeaderMarket],
+        [showHeader100Market],
+        [showHeaderProduct],
+        [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
         [headerPeriodSource],

@@ -36,6 +36,10 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   showHeaderMetrics,
+  showHeaderMarket,
+  showHeader100Market,
+  showHeaderProduct,
+  showHeader100Product,
   showHeaderPeriod,
 } from '../../controls';
 
@@ -59,6 +63,10 @@ const config: ControlPanelConfig = {
         [headerRowLimit],
         [subheaderRowLimit],
         [showHeaderMetrics],
+        [showHeaderMarket],
+        [showHeader100Market],
+        [showHeaderProduct],
+        [showHeader100Product],
         [showHeaderPeriod],
         [showHeaderComparisonPeriod],
         [headerPeriodSource],

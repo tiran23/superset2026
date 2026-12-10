@@ -364,12 +364,12 @@ const config: ControlPanelConfig = {
               default: stackByDimension,
               renderTrigger: true,
               description: t(
-                'Stack in groups, where each group corresponds to a dimension',
+                'Turn on to build a second X axis. Leave off to draw a regular bar with any number of dimensions.',
               ),
               visibility: ({ controls }) => {
                 const arr = controls.groupby?.value;
                 return Array.isArray(arr)
-                  ? [2, 3, 4].includes(arr.length)
+                  ? [1, 2, 3, 4].includes(arr.length)
                   : false;
               },
             },
@@ -384,13 +384,13 @@ const config: ControlPanelConfig = {
               visibility: ({ controls }) => {
                 const arr = controls.groupby?.value;
                 return Array.isArray(arr)
-                  ? [2, 3, 4].includes(arr.length) &&
+                  ? [1, 2, 3, 4].includes(arr.length) &&
                       Boolean(controls?.stackByDimension?.value)
                   : false;
               },
               renderTrigger: true,
               description: t(
-                'Stack in groups, where each group corresponds to a dimension',
+                'Dimension used as the second X axis. It must be one of the selected dimensions. Leave empty for a regular bar.',
               ),
               shouldMapStateToProps: (
                 prevState,

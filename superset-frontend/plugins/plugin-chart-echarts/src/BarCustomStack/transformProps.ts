@@ -26,6 +26,7 @@ import {
 import {
   AdhocColumn,
   AnnotationLayer,
+  applyStackedLabelThreshold,
   applyCustomSettings,
   AXIS_ORIGINAL_VALUES,
   AXIS_POINTS_BY_INDEX,
@@ -52,6 +53,7 @@ import {
   isPhysicalColumn,
   isTimeseriesAnnotationLayer,
   isTotalWithinHideRange,
+  normalizeBarSeriesToPercent,
   pinTotalsFirst,
   reverseKeepingTotals,
   NumberFormatter,
@@ -304,16 +306,26 @@ export default function transformProps(
   ) {
     xAxisLabel = verboseMap[xAxisLabel];
   }
-  const isHorizontal = orientation === OrientationType.Horizontal;
-  const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-    rebasedData,
-    {
-      stack,
-      percentageThreshold,
-      xAxisCol: xAxisLabel,
-      legendState,
-    },
+  const groupByLabels = ensureIsArray(chartProps.rawFormData.groupby).map(
+    (column: { label?: string } | string) =>
+      column && typeof column === 'object' ? column.label || column : column,
   );
+  // Вторая ось X только когда stackDimension — одно из измерений.
+  // Иначе серии строятся как у обычного барчарта, измерений может быть сколько угодно.
+  const useGroup =
+    Boolean(stackByDimension) &&
+    Boolean(stackDimension) &&
+    groupByLabels.includes(stackDimension) &&
+    [1, 2, 3, 4].includes(groupByLabels.length);
+
+  // Групповой стек строит обе категориальные оси по X и хранит точки как [позиция, значение].
+  const barOrientation = useGroup ? OrientationType.Vertical : orientation;
+  const isHorizontal = barOrientation === OrientationType.Horizontal;
+  const { totalStackedValues } = extractDataTotalValues(rebasedData, {
+    stack,
+    xAxisCol: xAxisLabel,
+    legendState,
+  });
   const extraMetricLabels = extractExtraMetrics(chartProps.rawFormData).map(
     getMetricLabel,
   );
@@ -377,7 +389,9 @@ export default function transformProps(
           : undefined,
         totalsRank,
       },
-      getSelectedSelectorsByXAxis(),
+      // В обычном баре серии — это значения измерения. Им нужен весь набор
+      // селекторов, а не список оси X: иначе порядок серий становится алфавитным.
+      useGroup ? getSelectedSelectorsByXAxis() : selectorsMap,
       getSelectedSelectorsByGroup(),
     );
 
@@ -393,10 +407,7 @@ export default function transformProps(
       legendState,
     });
 
-  const xAxisPointCount = Math.max(
-    0,
-    ...rawSeries.map(s => s.data?.length ?? 0),
-  );
+  const xAxisPointCount = rawSeries[0]?.data?.length ?? 0;
   const labelHideThreshold = formData.label_hide_threshold;
   const labelsHidden =
     labelHideThreshold != null &&
@@ -444,55 +455,6 @@ export default function transformProps(
     yAxisFormat,
     currencyFormat,
   );
-
-  const maxAbs = Math.max(0, ...sortedTotalValues.map(Math.abs));
-  const maxLabelChars = String(defaultFormatter(maxAbs)).length;
-
-  type LabelStep = 1 | 2 | 3 | 4 | 'edges';
-
-  const MANUAL_STEPS: Record<string, LabelStep> = {
-    all: 1,
-    skip_1: 2,
-    skip_2: 3,
-    skip_3: 4,
-    edges: 'edges',
-  };
-
-  const getLabelStep = (): LabelStep => {
-    if (!xAxisPointCount) return 1;
-
-    const size = isHorizontal ? height : width;
-    const plotSize = Math.max(size - 80, 0);
-    if (!plotSize) return 1;
-    const slot = plotSize / xAxisPointCount;
-
-    const labelSize = isHorizontal
-      ? valueFontSize + 6
-      : maxLabelChars * valueFontSize * 0.6 + 8;
-
-    const step = Math.ceil(labelSize / slot);
-    if (step <= 1) return 1;
-    if (step <= 4) return step as LabelStep;
-    return 'edges';
-  };
-
-  const labelStep: LabelStep =
-    labelCountHideThreshold && labelCountHideThreshold !== 'auto'
-      ? MANUAL_STEPS[labelCountHideThreshold]
-      : getLabelStep();
-  console.log({
-    labelCountHideThreshold,
-    xAxisPointCount,
-    width,
-    slot: (width - 80) / xAxisPointCount,
-    labelStep,
-  });
-  const lastIndex = xAxisPointCount - 1;
-
-  const isLabelVisible = (i: number) =>
-    labelStep === 'edges'
-      ? i === 0 || i === lastIndex
-      : (lastIndex - i) % labelStep === 0;
 
   const array = ensureIsArray(chartProps.rawFormData?.time_compare);
   const inverted = invert(verboseMap);
@@ -549,7 +511,6 @@ export default function transformProps(
         positiveStackedValues,
         negativeStackedValues,
         showValueIndexes,
-        thresholdValues,
         richTooltip,
         sliceId,
         isHorizontal,
@@ -784,12 +745,6 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
-  const useGroup =
-    stackByDimension &&
-    stackDimension &&
-    chartProps.rawFormData.groupby &&
-    [2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
-
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
     rawDataInfo: {
@@ -807,10 +762,12 @@ export default function transformProps(
             rightSideRemoveSeaprator +
             serIdx
           : ser + rightSideRemoveSeaprator + serIdx,
-        name: isSerArray ? ser.join(rightSideRemoveSeaprator) : ser,
+        name: isSerArray
+          ? ser.join(rightSideRemoveSeaprator)
+          : ser || (formData.metric ? getMetricLabel(formData.metric) : ''),
         type: 'bar',
         label: {
-          show: showValue,
+          show: showValue && !labelsHidden,
           position:
             resolvedStackedValueLabelsMode === 'total'
               ? isHorizontal
@@ -819,7 +776,7 @@ export default function transformProps(
               : 'inside',
           formatter: v => {
             const value = v.value?.[1];
-            if (typeof value !== 'number' || value === 0) {
+            if (onlyTotal || typeof value !== 'number' || value === 0) {
               return '';
             }
             return formatStackValue(value);
@@ -842,7 +799,7 @@ export default function transformProps(
             Object.keys(dataRecord).filter(key => {
               // TODO fix
               const subs = info.dim?.split?.(rightSideRemoveSeaprator);
-              const sers = isSerArray ? ser : [ser];
+              const sers = isSerArray ? ser : ser ? [ser] : [];
               const newKey = [...sers, ...(subs || [])]
                 .map(e => e.split(', '))
                 .flat()
@@ -869,48 +826,25 @@ export default function transformProps(
       };
     });
     const totalsByDataIndex: number[] = [];
-    const absTotalsByDataIndex: number[] = [];
     const topSeriesIndexByDataIndex: number[] = [];
     const dataLength = preparedSeries[0]?.data?.length || 0;
 
     for (let dataIndex = 0; dataIndex < dataLength; dataIndex += 1) {
       let total = 0;
-      let absTotal = 0;
       let topSeriesIndex = 0;
       preparedSeries.forEach((seriesItem, seriesIndex) => {
         const rawValue = seriesItem.data?.[dataIndex]?.[1];
         if (typeof rawValue === 'number') {
           total += rawValue;
-          absTotal += Math.abs(rawValue);
           topSeriesIndex = seriesIndex;
         }
       });
       totalsByDataIndex[dataIndex] = total;
-      absTotalsByDataIndex[dataIndex] = absTotal;
       topSeriesIndexByDataIndex[dataIndex] = topSeriesIndex;
     }
 
     return preparedSeries.map((seriesItem, seriesIndex) => ({
       ...seriesItem,
-      label: {
-        ...seriesItem.label,
-        formatter: params => {
-          if (!isLabelVisible(params.dataIndex)) return '';
-          const value = params.value?.[1];
-          if (typeof value !== 'number' || value === 0) {
-            return '';
-          }
-          const absTotal = absTotalsByDataIndex[params.dataIndex];
-          const threshold = ((percentageThreshold || 0) / 100) * absTotal;
-          if (threshold > 0 && Math.abs(value) < threshold) {
-            return '';
-          }
-          if (resolvedStackedValueLabelsMode === 'total') {
-            return '';
-          }
-          return formatStackValue(value);
-        },
-      },
       markPoint:
         resolvedStackedValueLabelsMode !== 'segments'
           ? {
@@ -940,7 +874,6 @@ export default function transformProps(
                 const isNegativeTotal = totalValue < 0;
                 acc.push({
                   name: '',
-                  xIndex: dataIndex,
                   coord: isHorizontal
                     ? [totalValue, axisValue]
                     : [axisValue, totalValue],
@@ -967,11 +900,7 @@ export default function transformProps(
                 distance: 6,
                 fontSize: 11,
                 color: 'black',
-                formatter: (params: {
-                  value: number;
-                  data?: { xIndex: number };
-                }) =>
-                  !isLabelVisible(params.data?.xIndex ?? -1) ||
+                formatter: (params: { value: number }) =>
                   isTotalHidden(params.value)
                     ? ''
                     : formatStackValue(params.value),
@@ -1162,27 +1091,30 @@ export default function transformProps(
         }
       }
 
-      const serNames = [
-        ...new Set(
-          series
-            ?.map(s => {
-              if (s.id) {
-                const columnsArr = labelMap[s.id] || s.id.split(' | ');
+      const hasSeriesDimension = idxNotSelectedDimension !== -1;
+      const serNames = hasSeriesDimension
+        ? [
+            ...new Set(
+              series
+                ?.map(s => {
+                  if (s.id) {
+                    const columnsArr = labelMap[s.id] || s.id.split(' | ');
 
-                const hasSubCol = idxDimensionSubstitute !== -1;
+                    const hasSubCol = idxDimensionSubstitute !== -1;
 
-                return hasSubCol
-                  ? [
-                      columnsArr[idxNotSelectedDimension],
-                      columnsArr[idxDimensionSubstitute],
-                    ]
-                  : columnsArr[idxNotSelectedDimension];
-              }
-              return '';
-            })
-            .map(e => JSON.stringify(e)),
-        ),
-      ].map(e => JSON.parse(e));
+                    return hasSubCol
+                      ? [
+                          columnsArr[idxNotSelectedDimension],
+                          columnsArr[idxDimensionSubstitute],
+                        ]
+                      : columnsArr[idxNotSelectedDimension];
+                  }
+                  return '';
+                })
+                .map(e => JSON.stringify(e)),
+            ),
+          ].map(e => JSON.parse(e))
+        : [''];
 
       const unsortedNewSeriesDim = [
         ...new Set(
@@ -1358,35 +1290,11 @@ export default function transformProps(
           },
         }));
 
-      if (showPercent) {
-        const percentedSeries = newSeries.map(ser => ({
-          ...ser,
-          data: ser.data.map((record, recordIndex) => {
-            const value = record[1];
-            const sum = newSeries.reduce(
-              (pv, cv) => pv + (cv.data[recordIndex][1] || 0),
-              0,
-            );
-
-            if (typeof sum === 'number') {
-              return [record[0], (value / sum) * 100];
-            }
-
-            return [record[0], 0];
-          }),
-        }));
-
-        return {
-          series: percentedSeries,
-          xAxis: newXAxis,
-          dataMap: rawDataInfo,
-          othersDataMap,
-          xAxisOriginalValues: level1OriginalValues,
-        };
-      }
-
       return {
-        series: newSeries,
+        series:
+          showPercent && !formData.addOthersInResult
+            ? normalizeBarSeriesToPercent(newSeries)
+            : newSeries,
         xAxis: newXAxis,
         dataMap: rawDataInfo,
         othersDataMap,
@@ -1580,12 +1488,34 @@ export default function transformProps(
   const onFocusedSeries = (seriesName: string | null) => {
     focusedSeries = seriesName;
   };
+  const customizedOptions = applyCustomSettings(
+    echartOptions,
+    { ...formData, orientation: barOrientation, othersDataMap },
+    chartProps,
+  );
+  // Others и итоги рассчитываются в абсолютных значениях до перевода в проценты.
+  if (showPercent && useGroup && formData.addOthersInResult) {
+    customizedOptions.series = normalizeBarSeriesToPercent(
+      customizedOptions.series,
+    );
+  }
+  if (
+    (stack || useGroup) &&
+    showValue &&
+    !labelsHidden &&
+    !onlyTotal &&
+    Number(percentageThreshold) > 0
+  ) {
+    customizedOptions.series = applyStackedLabelThreshold(
+      customizedOptions.series,
+      Number(percentageThreshold),
+      isHorizontal,
+      legendState,
+    );
+  }
+
   return {
-    echartOptions: applyCustomSettings(
-      echartOptions,
-      { ...formData, othersDataMap },
-      chartProps,
-    ),
+    echartOptions: customizedOptions,
     emitCrossFilters,
     formData,
     groupby: groupBy,

@@ -21,9 +21,14 @@ import { CallbackDataParams } from 'echarts/types/src/util/types';
 import { TOOLTIP_OVERFLOW_MARGIN, TOOLTIP_POINTER_MARGIN } from '../constants';
 import { Refs } from '../types';
 
-export function getDefaultTooltip(refs: Refs) {
+export function getDefaultTooltip(refs: Refs, seriesCount?: number) {
   return {
     appendToBody: true,
+    enterable: true,
+    transitionDuration: seriesCount === 1 ? 0 : 0.4,
+    extraCssText: `max-height: calc(100vh - ${
+      TOOLTIP_OVERFLOW_MARGIN * 2
+    }px); max-width: 50vw; overflow-y: auto; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box;`,
     position: (
       canvasMousePos: [number, number],
       params: CallbackDataParams,

@@ -36,6 +36,7 @@ export type EchartsBubbleFormData = QueryFormData &
     yAXisFormat: string;
     logXAxis: boolean;
     logYAxis: boolean;
+    fitAxesToXy?: boolean;
     xAxisBounds: [number | undefined | null, number | undefined | null];
     yAxisBounds: [number | undefined | null, number | undefined | null];
     xAxisLabel?: string;

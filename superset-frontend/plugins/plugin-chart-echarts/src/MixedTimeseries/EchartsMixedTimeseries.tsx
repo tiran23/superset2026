@@ -53,8 +53,18 @@ export default function EchartsMixedTimeseries({
   coltypeMapping,
 }: EchartsMixedTimeseriesChartTransformedProps) {
   const isFirstQuery = useCallback(
-    (seriesIndex: number) => seriesIndex < seriesBreakdown,
-    [seriesBreakdown],
+    (seriesIndex: number) => {
+      const series = Array.isArray(echartOptions.series)
+        ? echartOptions.series[seriesIndex]
+        : echartOptions.series;
+      const queryIndex = (series as { queryIndex?: number })?.queryIndex;
+
+      if (queryIndex === 0 || queryIndex === 1) {
+        return queryIndex === 0;
+      }
+      return seriesIndex < seriesBreakdown;
+    },
+    [echartOptions.series, seriesBreakdown],
   );
 
   const getCrossFilterDataMask = useCallback(
@@ -131,6 +141,9 @@ export default function EchartsMixedTimeseries({
     mouseover: params => {
       onFocusedSeries(params.seriesName);
     },
+    legendselectchanged: payload => onLegendStateChanged?.(payload.selected),
+    legendselectall: payload => onLegendStateChanged?.(payload.selected),
+    legendinverseselect: payload => onLegendStateChanged?.(payload.selected),
     contextmenu: async eventParams => {
       if (onContextMenu) {
         eventParams.event.stop();

@@ -38,6 +38,7 @@ import {
   HEADER_PERIOD_MAPPING_MODE_CHOICES,
   HEADER_PERIOD_SOURCE_CHOICES,
   HeaderPeriodSource,
+  EXTENDED_SHOW_HEADER_CHOICES,
   SHOW_HEADER_CHOICES,
   ShowHeaderMode,
   StackControlOptions,
@@ -399,9 +400,42 @@ const valueFontSizeControl: ControlSetItem = {
     default: DEFAULT_FORM_DATA.valueFontSize,
     description: t('Font size for value labels'),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value) && !controls?.labelAutoFit?.value,
+  },
+};
+
+const labelAutoFitControl: ControlSetItem = {
+  name: 'labelAutoFit',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Auto-fit value labels font size'),
+    renderTrigger: true,
+    default: DEFAULT_FORM_DATA.labelAutoFit,
+    description: t(
+      'Pick the largest font size at which every value label fits its bar segment, ' +
+        'within the min/max bounds. The size is shared by all value labels and totals',
+    ),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
       Boolean(controls?.show_value?.value),
   },
 };
+
+const labelAutoFitBoundControl = (
+  name: 'labelFontSizeMin' | 'labelFontSizeMax',
+  label: string,
+): ControlSetItem => ({
+  name,
+  config: {
+    type: 'TextControl',
+    label,
+    renderTrigger: true,
+    isInt: true,
+    default: DEFAULT_FORM_DATA[name],
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      Boolean(controls?.show_value?.value) &&
+      Boolean(controls?.labelAutoFit?.value),
+  },
+});
 
 export const stackControl: ControlSetItem = {
   name: 'stack',
@@ -470,7 +504,7 @@ export const dynamicTotalHideControl: ControlSetItem = {
   },
 };
 
-export const percentageThresholdControl: ControlSetItem = {
+export const percentageThresholdControl: CustomControlItem = {
   name: 'percentage_threshold',
   config: {
     type: 'TextControl',
@@ -479,7 +513,7 @@ export const percentageThresholdControl: ControlSetItem = {
     isFloat: true,
     default: DEFAULT_FORM_DATA.percentageThreshold,
     description: t(
-      'Minimum threshold in percentage points for showing labels. Comparison is done using the absolute value — a label is shown only if its absolute value is greater than or equal to this percentage of the total (sum of absolute values).',
+      'Show a stacked value label when its absolute value reaches this percentage of the sum of the absolute data extremes on its numeric axis.',
     ),
     visibility: ({ controls }: ControlPanelsContainerProps) =>
       Boolean(controls?.show_value?.value) &&
@@ -561,6 +595,21 @@ export const seriesLabelPlacementSection: ControlSetRow[] = [
 export const showValueSection: ControlSetRow[] = [
   [showValueControl],
   ...alternationLabelsControls,
+  [valueFontSizeControl],
+  [stackControl],
+  [stackedValueLabelsModeControl],
+  [percentageThresholdControl],
+  ...seriesLabelPlacementSection,
+];
+
+// showValueSection с автоподбором размера подписей (только Bar Chart)
+export const showValueSectionWithLabelAutoFit: ControlSetRow[] = [
+  [showValueControl],
+  [labelAutoFitControl],
+  [
+    labelAutoFitBoundControl('labelFontSizeMin', t('Min value font size')),
+    labelAutoFitBoundControl('labelFontSizeMax', t('Max value font size')),
+  ],
   [valueFontSizeControl],
   [stackControl],
   [stackedValueLabelsModeControl],
@@ -807,7 +856,7 @@ export const showHeaderMarket: CustomControlItem = {
     freeForm: false,
     clearable: false,
     label: t('Market'),
-    choices: SHOW_HEADER_CHOICES,
+    choices: EXTENDED_SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
     description: t('Allows you to show market in the chart header/subheader'),
@@ -821,7 +870,7 @@ export const showHeader100Market: CustomControlItem = {
     freeForm: false,
     clearable: false,
     label: t('100% Market'),
-    choices: SHOW_HEADER_CHOICES,
+    choices: EXTENDED_SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
     description: t(
@@ -837,7 +886,7 @@ export const showHeaderProduct: CustomControlItem = {
     freeForm: false,
     clearable: false,
     label: t('Product'),
-    choices: SHOW_HEADER_CHOICES,
+    choices: EXTENDED_SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
     description: t('Allows you to show product in the chart header/subheader'),
@@ -851,7 +900,7 @@ export const showHeader100Product: CustomControlItem = {
     freeForm: false,
     clearable: false,
     label: t('100% Product'),
-    choices: SHOW_HEADER_CHOICES,
+    choices: EXTENDED_SHOW_HEADER_CHOICES,
     renderTrigger: false,
     default: DEFAULT_SHOW_HEADER,
     description: t(

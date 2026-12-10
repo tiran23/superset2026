@@ -53,6 +53,7 @@ import {
   xAxisTruncateSection,
   yAxisTruncateSection,
   seriesLabelPlacementSection,
+  percentageThresholdControl,
   othersSection,
   showHeaderPeriod,
   showHeaderComparisonPeriod,
@@ -375,6 +376,19 @@ const config: ControlPanelConfig = {
       expanded: true,
       controlSetRows: [
         ['color_scheme'],
+        [
+          {
+            ...percentageThresholdControl,
+            config: {
+              ...percentageThresholdControl.config,
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                Boolean(
+                  (controls.show_value?.value && controls.stack?.value) ||
+                    (controls.show_valueB?.value && controls.stackB?.value),
+                ),
+            },
+          },
+        ],
         [
           {
             name: 'label_count_hide_mode',

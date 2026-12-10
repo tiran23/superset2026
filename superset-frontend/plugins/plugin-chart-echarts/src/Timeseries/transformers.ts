@@ -167,7 +167,6 @@ export function transformSeries(
     positiveStackedValues?: number[];
     negativeStackedValues?: number[];
     showValueIndexes?: number[];
-    thresholdValues?: number[];
     richTooltip?: boolean;
     seriesKey?: OptionName;
     sliceId?: number;
@@ -203,7 +202,6 @@ export function transformSeries(
     positiveStackedValues = [],
     negativeStackedValues = [],
     showValueIndexes = [],
-    thresholdValues = [],
     richTooltip,
     sliceId,
     isHorizontal = false,
@@ -420,21 +418,10 @@ export function transformSeries(
         if (!stack && isSelectedLegend) {
           return formatter(numericValue);
         }
-        if (showTotalWithSegments) {
-          const threshold =
-            thresholdValues[dataIndex] || Number.MIN_SAFE_INTEGER;
-          return Math.abs(numericValue) >= threshold
+        if (!showTotalOnly) {
+          return numericValue != null && !Number.isNaN(Number(numericValue))
             ? formatter(numericValue)
             : '';
-        }
-        if (!showTotalOnly) {
-          if (
-            Math.abs(numericValue) >=
-            (thresholdValues[dataIndex] || Number.MIN_SAFE_INTEGER)
-          ) {
-            return formatter(numericValue);
-          }
-          return '';
         }
         if (seriesIndex === showValueIndexes[dataIndex]) {
           const totalValue = isAreaExpand ? 1 : totalStackedValues[dataIndex];

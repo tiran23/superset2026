@@ -19,7 +19,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { useDispatch } from 'react-redux';
-import { ScatterSeriesOption } from 'echarts';
+import {
+  LineSeriesOption,
+  ScatterSeriesOption,
+  XAXisComponentOption,
+  YAXisComponentOption,
+} from 'echarts';
 import { extent } from 'd3-array';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import {
@@ -31,7 +36,7 @@ import Echart from '../components/Echart';
 import { isLegendShown } from '../utils/series';
 import { BubbleLegend } from './components/BubbleLegend/BubbleLegend';
 import { MINIMUM_BUBBLE_SIZE, XY_AXIS_SERIES_NAME } from './constants';
-import { sortBubbles } from './utils';
+import { getDashboardBubbleRanges, sortBubbles } from './utils';
 // import { styled, t } from '@superset-ui/core';
 // import { SelectItem } from './components/SelectItem/SelectItem';
 // import { Quadrant } from './components/Quadrant/Quadrant';
@@ -120,60 +125,108 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
   //   setRowLimit(newRowLimit);
   // };
 
-  function normalizeSymbolSize(
-    nodes: ScatterSeriesOption[],
-    maxBubbleValue: number,
-  ) {
-    const [bubbleMinValue, bubbleMaxValue] = extent(nodes, x => x.data![0][2]);
-    const nodeSpread = bubbleMaxValue - bubbleMinValue;
-    const sortedNodes = sortBubbles([...nodes], formData.bubbleSortOrder);
-    const slicedNodes = sortedNodes.slice(0, rowLimit);
-    return slicedNodes.map(node => ({
-      ...node,
-      symbolSize:
-        (((node.data![0][2] - bubbleMinValue) / nodeSpread) *
-          (maxBubbleValue * 2) || 0) + MINIMUM_BUBBLE_SIZE,
-    }));
-  }
+  const showSelect = window.location.pathname.includes('dashboard');
 
   const updatedChartOptions = useMemo(() => {
-    const allSeries = echartOptions.series as ScatterSeriesOption[];
-    const bubbleSeries = allSeries.filter(s => s.name !== XY_AXIS_SERIES_NAME);
-    const xySeries = allSeries.filter(s => s.name === XY_AXIS_SERIES_NAME);
+    if (!showSelect) return echartOptions;
 
-    const normalizedBubbles = normalizeSymbolSize(bubbleSeries, maxBubbleSize);
-    const xValues = normalizedBubbles.map(el => el?.data[0][0]);
-    const yValues = normalizedBubbles.map(el => el?.data[0][1]);
+    const allSeries = echartOptions.series as (
+      | ScatterSeriesOption
+      | LineSeriesOption
+    )[];
+    const bubbleSeries = allSeries.filter(
+      (series): series is ScatterSeriesOption =>
+        series.name !== XY_AXIS_SERIES_NAME,
+    );
+    const [bubbleMinValue, bubbleMaxValue] = extent(
+      bubbleSeries,
+      bubble => bubble.data![0][2],
+    );
+    const nodeSpread = bubbleMaxValue - bubbleMinValue;
+    const normalizedBubbles = sortBubbles(
+      bubbleSeries,
+      formData.bubbleSortOrder,
+    )
+      .slice(0, rowLimit)
+      .map(bubble => ({
+        ...bubble,
+        symbolSize:
+          (((bubble.data![0][2] - bubbleMinValue) / nodeSpread) *
+            (maxBubbleSize * 2) || 0) + MINIMUM_BUBBLE_SIZE,
+      }));
+    const points = normalizedBubbles
+      .map(bubble => bubble.data?.[0])
+      .filter(Array.isArray);
+    const markLine = normalizedBubbles[0]?.markLine;
+    const markers = (markLine?.data ?? []).flatMap(line =>
+      Array.isArray(line) ? [] : [line],
+    );
+    const { xAxis, yAxis, diagonal } = getDashboardBubbleRanges(
+      {
+        values: points.map(point => point[0]),
+        dottedValue: markers.find(line => line.xAxis !== undefined)?.xAxis,
+        logarithmic: formData.logXAxis,
+      },
+      {
+        values: points.map(point => point[1]),
+        dottedValue: markers.find(line => line.yAxis !== undefined)?.yAxis,
+        logarithmic: formData.logYAxis,
+      },
+      Number(formData.axisPadding),
+      legendData.xyAxis,
+      formData.fitAxesToXy,
+    );
 
-    const minX = Math.min(...xValues);
-    const maxX = Math.max(...xValues);
-    const minY = Math.min(...yValues);
-    const maxY = Math.max(...yValues);
-
-    const { axisPadding } = formData;
-
-    const absYDiff = Math.abs(maxY - minY);
-    const absXDiff = Math.abs(maxX - minX);
-
-    const paddingY = absYDiff * (Number(axisPadding) / 100);
-    const paddingX = absXDiff * ((Number(axisPadding) * 2) / 100);
+    const series: (ScatterSeriesOption | LineSeriesOption)[] =
+      normalizedBubbles;
+    if (diagonal) {
+      const originalDiagonal = allSeries.find(
+        (item): item is LineSeriesOption =>
+          item.name === XY_AXIS_SERIES_NAME && item.type === 'line',
+      );
+      series.push({
+        ...(originalDiagonal ?? {
+          name: XY_AXIS_SERIES_NAME,
+          type: 'line',
+          silent: true,
+          showSymbol: false,
+          animation: false,
+          z: 0,
+          lineStyle: {
+            type: 'dashed',
+            color: markLine?.lineStyle?.color,
+            width: 1,
+          },
+        }),
+        data: [
+          [diagonal.min, diagonal.min],
+          [diagonal.max, diagonal.max],
+        ],
+      });
+    }
 
     return {
       ...echartOptions,
-      // @ts-ignore
-      series: [...normalizedBubbles, ...xySeries],
+      series,
       xAxis: {
-        ...echartOptions.xAxis,
-        min: minX - paddingX,
-        max: maxX + paddingX,
+        ...(echartOptions.xAxis as XAXisComponentOption),
+        min: xAxis?.min,
+        max: xAxis?.max,
       },
       yAxis: {
-        ...echartOptions.yAxis,
-        min: minY - paddingY,
-        max: maxY + paddingY,
+        ...(echartOptions.yAxis as YAXisComponentOption),
+        min: yAxis?.min,
+        max: yAxis?.max,
       },
     };
-  }, [maxBubbleSize, rowLimit, echartOptions]);
+  }, [
+    echartOptions,
+    formData,
+    legendData.xyAxis,
+    maxBubbleSize,
+    rowLimit,
+    showSelect,
+  ]);
 
   const slicedChartOptions = (() => {
     const allSeries = echartOptions.series as ScatterSeriesOption[];
@@ -191,7 +244,6 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     };
   })();
 
-  const showSelect = window.location.pathname.includes('dashboard');
   const SELECTS_HEIGHT = 42;
 
   const chartHeight = showSelect

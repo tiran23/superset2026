@@ -100,17 +100,14 @@ export function extractDataTotalValues(
   data: DataRecord[],
   opts: {
     stack: StackType;
-    percentageThreshold: number;
     xAxisCol: string;
     legendState?: LegendState;
   },
 ): {
   totalStackedValues: number[];
-  thresholdValues: number[];
 } {
   const totalStackedValues: number[] = [];
-  const thresholdValues: number[] = [];
-  const { stack, percentageThreshold, xAxisCol, legendState } = opts;
+  const { stack, xAxisCol, legendState } = opts;
   if (stack) {
     data.forEach(datum => {
       const keys = Object.keys(datum).filter(curr => {
@@ -130,19 +127,11 @@ export function extractDataTotalValues(
         return prev + (value as number);
       }, 0);
 
-      // сумма по модулю для расчета в фильтре "процентный порог"
-      const absValues = keys.reduce((prev, curr) => {
-        const value = transformNumeric(datum[curr]) || 0;
-        return prev + Math.abs(value as number);
-      }, 0);
-
       totalStackedValues.push(values);
-      thresholdValues.push(((percentageThreshold || 0) / 100) * absValues);
     });
   }
   return {
     totalStackedValues,
-    thresholdValues,
   };
 }
 
@@ -653,9 +642,8 @@ export function getFactLimitedIndices(
  * `x_axis_sort_asc`.
  *
  * Применяется до сборки серий, а не в applyFactLimitsToOptions, потому что
- * зеркалить порядок можно только здесь: showValueIndexes, totalStackedValues
- * и thresholdValues захватываются форматтерами лейблов и адресуются по
- * dataIndex.
+ * форматтеры итогов используют showValueIndexes и totalStackedValues
+ * в порядке отображения категорий.
  *
  * Дженерик, потому что отбор нужно применить ко всем позиционным массивам,
  * выровненным по строкам оси, а не только к самим строкам.
@@ -857,7 +845,6 @@ export function extractSeries(
   }));
   // Итоговый порядок строк в индексах исходных данных: по нему выравниваются
   // позиционные массивы, которые не проходят через extractSeries
-  // (thresholdValues в Timeseries)
   const rowIndex = new Map(rows.map((row, index) => [row, index]));
   return [
     finalSeries,

@@ -552,30 +552,35 @@ describe('Does transformProps transform series correctly', () => {
     });
   });
 
-  it('should show labels on values >= percentageThreshold if onlyTotal is false', () => {
-    const chartProps = new ChartProps(chartPropsConfig);
-
-    const transformedSeries = transformProps(
-      chartProps as EchartsTimeseriesChartProps,
-    ).echartOptions.series as seriesType[];
-
-    const expectedThresholds = totalStackedValues.map(
-      total => ((formData.percentageThreshold || 0) / 100) * total,
-    );
-
-    transformedSeries.forEach((series, seriesIndex) => {
-      expect(series.label.show).toBe(true);
-      series.data.forEach((value, dataIndex) => {
-        const params = {
-          value,
-          dataIndex,
-          seriesIndex,
-        };
-        const expectedLabel =
-          value[1] >= expectedThresholds[dataIndex] ? String(value[1]) : '';
-        expect(series.label.formatter(params)).toBe(expectedLabel);
-      });
+  it('should show stacked labels at or above the axis threshold', () => {
+    const chartProps = new ChartProps({
+      ...chartPropsConfig,
+      formData: {
+        ...formData,
+        viz_type: 'echarts_timeseries_line',
+        percentageThreshold: 20,
+      },
+      queriesData: [
+        {
+          data: [
+            { __timestamp: 599616000000, A: 75, B: 25 },
+            { __timestamp: 599916000000, A: -25, B: 24 },
+          ],
+        },
+      ],
     });
+    const { echartOptions } = transformProps(
+      chartProps as EchartsTimeseriesChartProps,
+    );
+    const series = echartOptions.series as {
+      data: { value: [number, number]; label: { show: boolean } }[];
+    }[];
+
+    // При экстремумах +100 и −25 порог равен 25 для обеих категорий.
+    const visible = series.flatMap(s =>
+      s.data.filter(point => point.label.show).map(point => point.value[1]),
+    );
+    expect(visible.sort((a, b) => a - b)).toEqual([-25, 25, 75]);
   });
 
   it('should not apply percentage threshold when showValue is true and stack is false', () => {

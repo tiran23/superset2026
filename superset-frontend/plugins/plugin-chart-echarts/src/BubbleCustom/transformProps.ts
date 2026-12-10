@@ -24,8 +24,9 @@ import {
   getMetricLabel,
   getNumberFormatter,
   getXAxisCategoryFormatter,
+  getStarredFactLabels,
+  makeFactStarDecorator,
   NumberFormatter,
-  getXAxisCategoryFormatter,
   applyCustomSettings,
 } from '@superset-ui/core';
 import { isEmpty } from 'lodash';
@@ -113,11 +114,14 @@ export function formatTooltip(
   yAxisFormatter: NumberFormatter,
   tooltipSizeFormatter: NumberFormatter,
 ) {
-  const title = params.data[4]
-    ? `${params.data[3]} </br> ${params.data[4]}`
-    : params.data[3];
+  const formatCategory = getXAxisCategoryFormatter(true, chartLevel);
+  const dimension = params.data[4];
+  const title =
+    dimension !== null && dimension !== undefined && dimension !== ''
+      ? `${formatCategory(params.data[3])}<br/>${formatCategory(dimension)}`
+      : formatCategory(params.data[3]);
 
-  return `<p>${getXAxisCategoryFormatter(true, chartLevel)(title)}</p>
+  return `<p>${title}</p>
         ${xAxisLabel}: ${xAxisFormatter(params.data[0])} <br/>
         ${yAxisLabel}: ${yAxisFormatter(params.data[1])} <br/>
         ${sizeLabel}: ${tooltipSizeFormatter(params.data[2])}`;
@@ -189,17 +193,28 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
 
   const externalCodes: ExternalCode[] =
     (formData.customizeOptions?.externalCodes as ExternalCode[]) || [];
+  const decorateFactTitle = makeFactStarDecorator(
+    getStarredFactLabels(queriesData[0]?.estimatedFacts, externalCodes),
+  );
 
   const resolvedXAxisTitle = useFactDictXAxis
-    ? resolveAxisTitleFromFactDict(x, externalCodes, bubbleXAxisTitle)
+    ? decorateFactTitle(
+        resolveAxisTitleFromFactDict(x, externalCodes, bubbleXAxisTitle),
+      )
     : bubbleXAxisTitle;
 
   const resolvedYAxisTitle = useFactDictYAxis
-    ? resolveAxisTitleFromFactDict(y, externalCodes, bubbleYAxisTitle)
+    ? decorateFactTitle(
+        resolveAxisTitleFromFactDict(y, externalCodes, bubbleYAxisTitle),
+      )
     : bubbleYAxisTitle;
 
-  const dottedXAxisLegend = dottedXAxis ? getMetricLabel(dottedXAxis) : null;
-  const dottedYAxisLegend = dottedYAxis ? getMetricLabel(dottedYAxis) : null;
+  const dottedXAxisLegend = dottedXAxis
+    ? decorateFactTitle(getMetricLabel(dottedXAxis))
+    : null;
+  const dottedYAxisLegend = dottedYAxis
+    ? decorateFactTitle(getMetricLabel(dottedYAxis))
+    : null;
 
   const dottedXAxisValue = dottedXAxis
     ? // @ts-ignore
@@ -362,6 +377,10 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
     convertInteger(yAxisTitleMargin),
     convertInteger(xAxisTitleMargin),
   );
+
+  if (showSwotHeaders) {
+    padding.top = Math.max(padding.top, 60);
+  }
 
   const xAxisType = logXAxis ? AxisType.Log : AxisType.Value;
 
@@ -606,9 +625,9 @@ export default function transformProps(chartProps: EchartsBubbleChartProps) {
         formatTooltip(
           params,
           chartLevel,
-          xAxisLabel,
-          yAxisLabel,
-          sizeLabel,
+          decorateFactTitle(xAxisLabel),
+          decorateFactTitle(yAxisLabel),
+          decorateFactTitle(sizeLabel),
           xAxisFormatter,
           yAxisFormatter,
           tooltipSizeFormatter,

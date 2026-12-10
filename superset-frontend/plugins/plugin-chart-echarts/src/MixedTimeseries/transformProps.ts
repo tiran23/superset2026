@@ -45,6 +45,9 @@ import {
   ValueFormatter,
   getXAxisCategoryFormatter,
   applyCustomSettings,
+  applySeriesLabelThreshold,
+  getAxisLabelThreshold,
+  isBelowLabelThreshold,
   DynamicAxisBoundsSpec,
   OTHERS_SERIES_NAME,
   getIsolatedColorScale,
@@ -126,7 +129,12 @@ const getFormatter = (
 
 const SHIFT_INFO_COLUMN_NAME = 'shift_info';
 
-const addSeriesShift = (formData, series, formatter) => {
+const addSeriesShift = (
+  formData,
+  series,
+  formatter,
+  axisLabelThresholds: number[],
+) => {
   // return series.map((series, index) => {
   //   if (
   //     (formData.seriesLabelAutoIndentB || formData.seriesLabelAutoIndent) &&
@@ -211,6 +219,15 @@ const addSeriesShift = (formData, series, formatter) => {
         const xValue = api.value(0);
         if (xValue === 0) return null;
         const yValue = api.value(1);
+        if (
+          scatterSeries?.stack &&
+          isBelowLabelThreshold(
+            yValue,
+            axisLabelThresholds[scatterSeries.yAxisIndex ?? 0],
+          )
+        ) {
+          return null;
+        }
         const formattedYValue = formatter(yValue);
 
         const coords = api.coord([xValue, api.value(scatterIndex)]);
@@ -267,6 +284,7 @@ export default function transformProps(
     queriesData,
     hooks,
     filterState,
+    legendState,
     datasource,
     theme,
     inContextMenu,
@@ -274,6 +292,7 @@ export default function transformProps(
     selectedSelectors,
   } = chartProps;
 
+  const isAxisAligned = Boolean(formData.axisAlignKey);
   let focusedSeries: string | null = null;
 
   const {
@@ -531,22 +550,14 @@ export default function transformProps(
     positiveStackedValues: positiveStackedValuesB,
     negativeStackedValues: negativeStackedValuesB,
   } = extractStackedSignTotals(rawSeriesB);
-  const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-    rebasedDataA,
-    {
-      stack,
-      percentageThreshold,
-      xAxisCol: xAxisLabel,
-    },
-  );
-  const {
-    totalStackedValues: totalStackedValuesB,
-    thresholdValues: thresholdValuesB,
-  } = extractDataTotalValues(rebasedDataB, {
-    stack: Boolean(stackB),
-    percentageThreshold,
+  const { totalStackedValues } = extractDataTotalValues(rebasedDataA, {
+    stack,
     xAxisCol: xAxisLabel,
   });
+  const { totalStackedValues: totalStackedValuesB } = extractDataTotalValues(
+    rebasedDataB,
+    { stack: Boolean(stackB), xAxisCol: xAxisLabel },
+  );
 
   annotationLayers
     .filter((layer: AnnotationLayer) => layer.show)
@@ -713,7 +724,7 @@ export default function transformProps(
         formatter:
           seriesType === EchartsTimeseriesSeriesType.Bar
             ? getOverMaxHiddenFormatter({
-                max: yAxisMax,
+                max: yAxisIndex === 1 ? maxSecondary : yAxisMax,
                 formatter: seriesFormatter,
               })
             : seriesFormatter,
@@ -721,7 +732,6 @@ export default function transformProps(
         totalStackedValues,
         positiveStackedValues: positiveStackedValuesA,
         negativeStackedValues: negativeStackedValuesA,
-        thresholdValues,
         valueFontSize,
       },
     );
@@ -766,7 +776,7 @@ export default function transformProps(
         formatter:
           seriesTypeB === EchartsTimeseriesSeriesType.Bar
             ? getOverMaxHiddenFormatter({
-                max: maxSecondary,
+                max: yAxisIndexB === 1 ? maxSecondary : yAxisMax,
                 formatter: seriesFormatter,
               })
             : seriesFormatter,
@@ -774,7 +784,6 @@ export default function transformProps(
         totalStackedValues: totalStackedValuesB,
         positiveStackedValues: positiveStackedValuesB,
         negativeStackedValues: negativeStackedValuesB,
-        thresholdValues: thresholdValuesB,
         valueFontSize,
       },
     );
@@ -893,8 +902,12 @@ export default function transformProps(
   // interval (the t0/t1 correction in coord/axisAlignTicks), which can pull
   // its top below its own data max and clip the series. The two features are
   // mutually exclusive: data-hugging bounds win, alignment is dropped.
+  // Заданные выравниванием границы также не должны сдвигать вторичную шкалу.
+  const hasAlignedBounds =
+    isAxisAligned && (yAxisMin !== undefined || yAxisMax !== undefined);
   const alignTicks =
-    yAxisIndex !== yAxisIndexB && !(applyDynamicMin || applyDynamicMax);
+    yAxisIndex !== yAxisIndexB &&
+    !(applyDynamicMin || applyDynamicMax || hasAlignedBounds);
 
   const xAxisData = substituteColumn
     ? series[0]?.data?.map(r => r[0])
@@ -907,6 +920,7 @@ export default function transformProps(
       : rowOrderB.map(index => rebasedDataB[index]?.[xAxisLabel])
     : undefined;
 
+  const axisLabelThresholds: number[] = [];
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     __dynamicAxisBounds: dynamicAxisBounds,
@@ -992,7 +1006,10 @@ export default function transformProps(
             yAxisFormatSecondary,
           ),
         },
-        scale: truncateYAxis,
+        // Выравнивание первичной Y не должно менять масштаб вторичной оси.
+        scale: isAxisAligned
+          ? formData.axisAlignOriginalTruncateYAxis ?? truncateYAxis
+          : truncateYAxis,
         name: yAxisTitleSecondary,
         alignTicks,
       },
@@ -1075,6 +1092,7 @@ export default function transformProps(
         showLegend,
         theme,
         zoomable,
+        legendState,
       ),
       formatter: v => seriesNameFormatter(v),
       // @ts-ignore
@@ -1113,6 +1131,7 @@ export default function transformProps(
             formatter,
             yAxisFormat,
           ),
+      axisLabelThresholds,
     ),
     toolbox: {
       show: zoomable,
@@ -1144,11 +1163,54 @@ export default function transformProps(
     focusedSeries = seriesName;
   };
 
+  const customizedOptions = applyCustomSettings(
+    echartOptions,
+    formData,
+    chartProps,
+  );
+  const percentage = Number(percentageThreshold);
+  if (
+    percentage > 0 &&
+    !labelsHidden &&
+    ((stack && showValue) || (stackB && showValueB))
+  ) {
+    // queryIndex есть у серий обоих запросов и у «Прочего», которое наследует серию запроса.
+    const finalSeries: {
+      queryIndex?: number;
+      yAxisIndex?: number;
+      name?: string;
+      stack?: string;
+      data?: unknown[];
+    }[] = customizedOptions.series;
+    const dataSeries = finalSeries.filter(
+      entry =>
+        entry.queryIndex !== undefined &&
+        legendState?.[entry.name ?? ''] !== false,
+    );
+    [0, 1].forEach(axisIndex => {
+      const axisSeries = dataSeries.filter(
+        entry => Number(entry.yAxisIndex ?? 0) === axisIndex,
+      );
+      axisLabelThresholds[axisIndex] = getAxisLabelThreshold(
+        axisSeries,
+        percentage,
+      );
+    });
+    customizedOptions.series = finalSeries.map(entry =>
+      entry.queryIndex !== undefined
+        ? applySeriesLabelThreshold(
+            entry,
+            axisLabelThresholds[entry.yAxisIndex ?? 0],
+          )
+        : entry,
+    );
+  }
+
   return {
     formData,
     width,
     height,
-    echartOptions: applyCustomSettings(echartOptions, formData, chartProps),
+    echartOptions: customizedOptions,
     setDataMask,
     emitCrossFilters,
     labelMap,

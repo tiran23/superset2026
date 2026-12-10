@@ -97,6 +97,9 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   canvasWidth: 0,
   canvasHeight: 0,
   valueFontSize: 11,
+  labelAutoFit: false,
+  labelFontSizeMin: 8,
+  labelFontSizeMax: 16,
 };
 
 export const TIME_SERIES_DESCRIPTION_TEXT: string = t(

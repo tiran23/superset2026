@@ -27,6 +27,7 @@ import {
   AdhocColumn,
   AnnotationLayer,
   applyCustomSettings,
+  applyStackedLabelThreshold,
   AXIS_ORIGINAL_VALUES,
   AXIS_POINTS_BY_INDEX,
   AxisType,
@@ -78,10 +79,10 @@ import {
 } from '../utils/annotation';
 import { parseAxisBound } from '../utils/controls';
 import { convertInteger } from '../utils/convertInteger';
-// import {
-//   LABEL_AUTO_FIT_KEY,
-//   resolveLabelAutoFitBounds,
-// } from '../utils/labelAutoFit';
+import {
+  LABEL_AUTO_FIT_KEY,
+  resolveLabelAutoFitBounds,
+} from '../utils/labelAutoFit';
 import {
   extractForecastSeriesContext,
   extractForecastSeriesContexts,
@@ -286,15 +287,12 @@ export default function transformProps(
     xAxisLabel = verboseMap[xAxisLabel];
   }
   const isHorizontal = orientation === OrientationType.Horizontal;
-  const { totalStackedValues, thresholdValues } = extractDataTotalValues(
-    rebasedData,
-    {
-      stack,
-      percentageThreshold,
-      xAxisCol: xAxisLabel,
-      legendState,
-    },
-  );
+  const isTimeseriesBar = formData.vizType === 'echarts_timeseries_bar';
+  const { totalStackedValues } = extractDataTotalValues(rebasedData, {
+    stack,
+    xAxisCol: xAxisLabel,
+    legendState,
+  });
   const extraMetricLabels = extractExtraMetrics(chartProps.rawFormData).map(
     getMetricLabel,
   );
@@ -346,11 +344,7 @@ export default function transformProps(
     (!factLimitBy || factLimitBy === 'axis')
       ? getFactLimit(rawFormData)
       : null;
-  // одно выражение на extractSeries и на выравнивание thresholdValues ниже —
-  // иначе они разъедутся, если isMultiSeries снова станет вычисляемым
   const effectiveXAxisSortAsc = isMultiSeries ? undefined : xAxisSortAsc;
-  // индексы считаются по rebasedData: extractSeries строит свои строки из него
-  // в том же порядке, и thresholdValues выровнен по нему же.
   // substituteColumn — тот же признак, по которому ниже заполняется xAxis.data,
   // то есть по нему же limitByAxis выбирал свою ветку отбора
   const factLimitAxisValues = rebasedData.map(
@@ -438,16 +432,6 @@ export default function transformProps(
     labelHideThreshold !== '' &&
     (rawSeries[0]?.data?.length ?? 0);
 
-  // thresholdValues выровнен по строкам rebasedData и читается форматтером как
-  // thresholdValues[dataIndex], но через extractSeries не проходит — переносим
-  // на него итоговый порядок строк (сортировка, закрепление 100%, факт-лимит,
-  // зеркало), иначе пороги скрытия подписей уедут на чужие категории.
-  // (showValueIndexes считается ниже уже по переупорядоченным rawSeries, ему
-  // правка не нужна.)
-  const alignedThresholdValues = thresholdValues.length
-    ? rowOrder.map(index => thresholdValues[index])
-    : thresholdValues;
-
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
     onlyTotal,
@@ -496,7 +480,7 @@ export default function transformProps(
     return cachedStep;
   };
 
-  // метод по вычитыванию ширины баров (расстояние между ними)
+  // тестовый метод по вычитыванию ширины баров (расстояние между ними)
   // при более чем 3 барах
   const computeLabelStep = (): LabelStep => {
     if (labelCountHideMode && labelCountHideMode !== 'auto')
@@ -586,7 +570,6 @@ export default function transformProps(
         positiveStackedValues,
         negativeStackedValues,
         showValueIndexes,
-        thresholdValues: alignedThresholdValues,
         richTooltip,
         sliceId,
         isHorizontal,
@@ -874,6 +857,15 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
+  const chartSeries = substituteColumn
+    ? dedupSeries(series)
+        .filter(s => s.name !== substituteColumn)
+        .map(s => ({
+          ...s,
+          data: s.data.map((r, i) => (isHorizontal ? [r[0], i] : [i, r[1]])),
+        }))
+    : dedupSeries(series);
+
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     grid: {
@@ -896,7 +888,7 @@ export default function transformProps(
         }
       : {}),
     tooltip: {
-      ...getDefaultTooltip(refs),
+      ...getDefaultTooltip(refs, chartSeries.length),
       show: !inContextMenu,
       trigger: richTooltip ? 'axis' : 'item',
       formatter: (params: any) => {
@@ -977,14 +969,7 @@ export default function transformProps(
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
     },
-    series: substituteColumn
-      ? dedupSeries(series)
-          .filter(s => s.name !== substituteColumn)
-          .map(s => ({
-            ...s,
-            data: s.data.map((r, i) => (isHorizontal ? [r[0], i] : [i, r[1]])),
-          }))
-      : dedupSeries(series),
+    series: chartSeries,
     toolbox: {
       show: zoomable,
       top: TIMESERIES_CONSTANTS.toolboxTop,
@@ -1018,10 +1003,7 @@ export default function transformProps(
   // Автоподбор размера подписей — только Bar Chart; размер считает Echart.tsx
   // по раскладке после отрисовки
   const labelAutoFitSpec =
-    formData.vizType === 'echarts_timeseries_bar' &&
-    showValue &&
-    labelAutoFit &&
-    !labelsHidden
+    isTimeseriesBar && showValue && labelAutoFit && !labelsHidden
       ? {
           ...resolveLabelAutoFitBounds(labelFontSizeMin, labelFontSizeMax),
           onlyTotal: Boolean(stack) && onlyTotal,
@@ -1033,6 +1015,22 @@ export default function transformProps(
     formData,
     chartProps,
   );
+
+  if (
+    stack &&
+    showValue &&
+    !labelsHidden &&
+    !onlyTotal &&
+    Number(percentageThreshold) > 0
+  ) {
+    // «Прочее» и факт-лимит уже учтены в итоговых сериях графика.
+    customizedOptions.series = applyStackedLabelThreshold(
+      customizedOptions.series,
+      Number(percentageThreshold),
+      isHorizontal,
+      legendState,
+    );
+  }
 
   return {
     echartOptions: labelAutoFitSpec
