@@ -18,11 +18,13 @@ export interface StackAggregates {
   absTotals: number[];
   topSeriesIndex: number[];
 }
+
 export interface MarketGridLayoutOptions {
   groupGapPct?: number | string;
   chartPadding?: ChartPaddingLike;
   chartWidth: number;
   chartHeight?: number;
+  yAxisReservePx?: number;
   xAxisLabelRotation?: number;
   xAxisLabelFontSize?: number | string;
   marketLabelRotation?: number;
@@ -80,7 +82,6 @@ export interface ICompactMarketGroupsAxisBuilder {
   minorTicks: boolean;
   yAxisFormatter: AxisValueFormatter;
   yAxisTitle: string;
-
 }
 
 export interface CompactMarketGroupsPostProcessOptions {
@@ -97,9 +98,6 @@ export interface CompactMarketGroupsPostProcessOptions {
   yAxisFormatter: AxisValueFormatter;
   formatXValue: (value: any) => any;
   showPercent: boolean;
-  percentageThreshold?: number;
-  resolvedStackedValueLabelsMode: string;
-  formatStackValue: (value: number) => string;
   legendState?: Record<string, boolean>;
   legendOrientation?: string;
   rightSideRemoveSeparator: string;
