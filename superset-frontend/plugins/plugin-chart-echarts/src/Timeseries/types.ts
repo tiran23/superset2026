@@ -51,17 +51,6 @@ export enum EchartsTimeseriesSeriesType {
   End = 'end',
 }
 
-// новые типы для типизации новой настройки:
-export type LabelAlternation =
-  | 'auto'
-  | 'all'
-  | 'skip_1'
-  | 'skip_2'
-  | 'skip_3'
-  | 'edges';
-
-export type LabelStep = 1 | 2 | 3 | 4 | 'edges';
-
 export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
@@ -110,15 +99,11 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   dynamicTotalHide?: boolean;
   showExtraControls: boolean;
   percentageThreshold: number;
+  compactMarketGroups?: boolean;
+  compactMarketGroupsGapPct: number;
   orientation?: OrientationType;
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;
-  labelCountHideMode?: LabelAlternation;
-  labelCountHideThreshold?: number;
-  labelCountHideCharRules?: {
-    maxChars: number;
-    step: LabelStep;
-  }[];
   labelAutoFit?: boolean;
   labelFontSizeMin?: number;
   labelFontSizeMax?: number;
