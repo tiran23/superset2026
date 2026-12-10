@@ -122,7 +122,7 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
-import { applyPercentTransform, computeStackAggregates } from './utils';
+import { computeStackAggregates } from './utils';
 import { applyCompactMarketGroupsPostProcess } from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
@@ -748,12 +748,6 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
-  const useGroup =
-    stackByDimension &&
-    stackDimension &&
-    chartProps.rawFormData.groupby &&
-    [1, 2, 3, 4].includes(chartProps.rawFormData.groupby?.length);
-
   const useCompactMarketGroups =
     compactMarketGroups && useGroup && !isHorizontal;
 
@@ -818,9 +812,16 @@ export default function transformProps(
 
   const buildSerParts = (serNames: any[]) =>
     serNames.map(ser => {
-      const sers = Array.isArray(ser) ? ser : [ser];
+      const sers = Array.isArray(ser)
+        ? ser
+        : ser !== '' && ser !== null && ser !== undefined
+          ? [ser]
+          : [];
       const parts: string[] = [];
       for (let i = 0; i < sers.length; i += 1) {
+        if (sers[i] === '' || sers[i] === null || sers[i] === undefined) {
+          continue;
+        }
         const splitParts = String(sers[i]).split(', ');
         for (let j = 0; j < splitParts.length; j += 1) {
           parts.push(splitParts[j]);
@@ -865,7 +866,7 @@ export default function transformProps(
     const slotRowIndexes = rawDataInfo.map((info, order) =>
       getRowNormalizedIndex(getDataRecordForSlot(info.x, order)),
     );
-      
+
     const preparedSeries = serNames.map((ser, serIdx) => {
       const isSerArray = Array.isArray(ser);
       const currentSerParts = serParts[serIdx];
@@ -907,31 +908,10 @@ export default function transformProps(
         }),
       };
     });
-    const aggregates = computeStackAggregates(preparedSeries);
     const {
       totals: totalsByDataIndex,
-      absTotals: absTotalsByDataIndex,
       topSeriesIndex: topSeriesIndexByDataIndex,
-    } = aggregates;
-
-    const decoratedSeries = preparedSeries.map((seriesItem, seriesIndex) => ({
-    const totalsByDataIndex: number[] = [];
-    const topSeriesIndexByDataIndex: number[] = [];
-    const dataLength = preparedSeries[0]?.data?.length || 0;
-
-    for (let dataIndex = 0; dataIndex < dataLength; dataIndex += 1) {
-      let total = 0;
-      let topSeriesIndex = 0;
-      preparedSeries.forEach((seriesItem, seriesIndex) => {
-        const rawValue = seriesItem.data?.[dataIndex]?.[1];
-        if (typeof rawValue === 'number') {
-          total += rawValue;
-          topSeriesIndex = seriesIndex;
-        }
-      });
-      totalsByDataIndex[dataIndex] = total;
-      topSeriesIndexByDataIndex[dataIndex] = topSeriesIndex;
-    }
+    } = computeStackAggregates(preparedSeries);
 
     return preparedSeries.map((seriesItem, seriesIndex) => ({
       ...seriesItem,
@@ -998,8 +978,6 @@ export default function transformProps(
             }
           : undefined,
     }));
-
-    return { series: decoratedSeries, aggregates };
   };
 
   // вспомогательная функция сортировки тиков оси Х (O(M * S * P) без лишнего построения серий)
@@ -1072,7 +1050,7 @@ export default function transformProps(
     }
 
     if (xAxisSortSeries === 'name') {
-      return = findInCols(
+      return findInCols(
         xAxisUnsorted.map(s => ({
           name: s,
           copyName: (s as any).name,
@@ -1240,8 +1218,12 @@ export default function transformProps(
         xAxisLabels.map(x => ({ x, dim: s })),
       );
 
-      const { series: unsortedSeries, aggregates: stackAggregates } =
-        formSeriesData(rawDataInfo, serNames, serParts, dimPartsMap);
+      const unsortedSeries = formSeriesData(
+        rawDataInfo,
+        serNames,
+        serParts,
+        dimPartsMap,
+      );
 
       const seriesOrder = () => {
         // console.log('series order', sortSeriesType);
@@ -1331,8 +1313,6 @@ export default function transformProps(
           showPercent && !formData.addOthersInResult
             ? normalizeBarSeriesToPercent(newSeries)
             : newSeries,
-            stackAggregates.totals,
-            isHorizontal,
         xAxis: newXAxis,
         dataMap: rawDataInfo,
         othersDataMap,
@@ -1380,7 +1360,7 @@ export default function transformProps(
         }
       : undefined;
 
- const categoryTooltipFormatter = getXAxisCategoryFormatter(true, chartLevel);
+  const categoryTooltipFormatter = getXAxisCategoryFormatter(true, chartLevel);
 
   const buildTooltipFormatter =
     (compactCtx?: {
@@ -1559,7 +1539,7 @@ export default function transformProps(
   const onFocusedSeries = (seriesName: string | null) => {
     focusedSeries = seriesName;
   };
-  
+
   const customizedOptions = applyCustomSettings(
     echartOptions,
     { ...formData, orientation: barOrientation, othersDataMap },
@@ -1614,9 +1594,6 @@ export default function transformProps(
         yAxisFormatter: compactYAxisFormatter,
         formatXValue: formattedValue,
         showPercent: Boolean(showPercent),
-        percentageThreshold,
-        resolvedStackedValueLabelsMode,
-        formatStackValue,
         legendState,
         legendOrientation,
         rightSideRemoveSeparator: rightSideRemoveSeaprator,

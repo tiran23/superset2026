@@ -47,6 +47,7 @@ export const safeNumber = (
   }
   return clamped;
 };
+
 interface IGetNiceMaxProps {
   rawMax: number;
   targetSplits?: number;
@@ -58,7 +59,7 @@ export const getNiceMax = ({ rawMax, targetSplits = 5 }: IGetNiceMaxProps) => {
   }
 
   const safeSplits =
-  Number.isFinite(targetSplits) && targetSplits > 0 ? targetSplits : 5;
+    Number.isFinite(targetSplits) && targetSplits > 0 ? targetSplits : 5;
   const rawInterval = rawMax / safeSplits;
   const exponent = Math.floor(Math.log10(rawInterval));
   const magnitude = 10 ** exponent;
@@ -104,94 +105,7 @@ export const extractDatumY = (datum: any): number | undefined => {
   }
   return typeof datum === 'number' && Number.isFinite(datum)
     ? datum
-    : undefined;;
-};
-
-export const applyPercentTransform = <
-  T extends { data: any[]; markPoint?: any },
->(
-  seriesList: T[],
-  totals: number[],
-  isHorizontal = false,
-): T[] => {
-  const runningPos = new Array<number>(totals.length).fill(0);
-  const runningNeg = new Array<number>(totals.length).fill(0);
-
-  return seriesList.map(series => {
-    const nextData = series.data.map((record: any, index: number) => {
-      const total = totals[index];
-      const rawVal = extractDatumY(record);
-      let scaled: number | undefined;
-      if (rawVal === undefined) {
-        scaled = undefined;
-      } else if (total && Number.isFinite(total)) {
-        // Truncate slightly toward zero and clamp only tiny IEEE-754 float overshoot
-        // (e.g. 100.00000000000001) so ECharts never drops top bars at yAxis.max=100,
-        // without corrupting legitimate mixed positive+negative stacks.
-        const FLOAT_OVERSHOOT_EPS = 1e-4;
-        let pct = Math.trunc((rawVal / total) * 1e8) / 1e6;
-        if (pct > 0) {
-          const nextPos = runningPos[index] + pct;
-          if (nextPos > 100 && nextPos <= 100 + FLOAT_OVERSHOOT_EPS) {
-            pct = Math.max(
-              0,
-              Math.floor((100 - runningPos[index]) * 1e6) / 1e6,
-            );
-          }
-          runningPos[index] += pct;
-        } else if (pct < 0) {
-          const nextNeg = runningNeg[index] + pct;
-          if (nextNeg < -100 && nextNeg >= -100 - FLOAT_OVERSHOOT_EPS) {
-            pct = Math.min(
-              0,
-              Math.ceil((-100 - runningNeg[index]) * 1e6) / 1e6,
-            );
-          }
-          runningNeg[index] += pct;
-        }
-        scaled = pct;
-      } else {
-        scaled = 0;
-      }
-      if (Array.isArray(record)) {
-        return [record[0], scaled];
-      }
-      if (record && typeof record === 'object' && Array.isArray(record.value)) {
-        return { ...record, value: [record.value[0], scaled] };
-      }
-      return [index, scaled];
-    });
-
-    if (!series.markPoint || !Array.isArray(series.markPoint.data)) {
-      return { ...series, data: nextData };
-    }
-
-    const nextMarkPointData = series.markPoint.data.map((pt: any) => {
-      const idx = Array.isArray(pt.coord)
-        ? Number(isHorizontal ? pt.coord[1] : pt.coord[0])
-        : -1;
-      const total = idx >= 0 ? totals[idx] : pt.value;
-      const pctTotal = total && Number.isFinite(total) ? 100 : 0;
-      return {
-        ...pt,
-        coord: Array.isArray(pt.coord)
-          ? isHorizontal
-            ? [pctTotal, pt.coord[1]]
-            : [pt.coord[0], pctTotal]
-          : pt.coord,
-        value: pctTotal,
-      };
-    });
-
-    return {
-      ...series,
-      data: nextData,
-      markPoint: {
-        ...series.markPoint,
-        data: nextMarkPointData,
-      },
-    };
-  });
+    : undefined;
 };
 
 export const computeStackAggregates = (
@@ -368,6 +282,7 @@ export const estimateCompactBottomLayout = ({
     fontSizePx,
     marketRotationDeg,
     marketMaxWidthPx,
+  );
 
   if (!productLabels.length && !marketLabels.length) {
     return { bottomPx: Math.ceil(gapPx), marketRowOffsetPx: 0 };
@@ -384,6 +299,6 @@ export const estimateCompactBottomLayout = ({
       ? marketRowOffsetPx + marketRowHeight + gapPx
       : safeMargin + productRowHeight + gapPx,
   );
-  
+
   return { bottomPx, marketRowOffsetPx };
 };

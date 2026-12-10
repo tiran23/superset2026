@@ -520,9 +520,8 @@ const config: ControlPanelConfig = {
                 const arr = controls.groupby?.value;
                 return (
                   Array.isArray(arr) &&
-                  [2, 3, 4].includes(arr.length) &&
-                  Boolean(controls?.stackByDimension?.value) &&
-                  controls?.orientation?.value === OrientationType.Vertical
+                  [1, 2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value)
                 );
               },
             },
@@ -543,9 +542,8 @@ const config: ControlPanelConfig = {
                 const arr = controls.groupby?.value;
                 return (
                   Array.isArray(arr) &&
-                  [2, 3, 4].includes(arr.length) &&
+                  [1, 2, 3, 4].includes(arr.length) &&
                   Boolean(controls?.stackByDimension?.value) &&
-                  controls?.orientation?.value === OrientationType.Vertical &&
                   Boolean(controls?.compactMarketGroups?.value)
                 );
               },

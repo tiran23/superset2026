@@ -72,12 +72,10 @@ const extractUniformMarketAxes = (finalOptions: EChartsCoreOption) => {
     | Record<string, any>
     | undefined
   )[];
-  const markets: any[] = Array.isArray(baseXAxisSecondary?.data)
-    ? baseXAxisSecondary.data
-    : [];
-  const allProducts: any[] = Array.isArray(baseXAxisPrimary?.data)
-    ? baseXAxisPrimary.data
-    : [];
+  const rawMarkets = baseXAxisSecondary?.data;
+  const rawProducts = baseXAxisPrimary?.data;
+  const markets: any[] = Array.isArray(rawMarkets) ? rawMarkets : [];
+  const allProducts: any[] = Array.isArray(rawProducts) ? rawProducts : [];
 
   if (
     markets.length <= 1 ||
@@ -373,7 +371,10 @@ const compactMarketAxisBuilder = ({
     type: 'category',
     data: [],
     show: primaryShow,
-    axisLine: { show: baseXAxisPrimary?.axisLine?.show ?? true },
+    axisLine: {
+      ...baseXAxisPrimary?.axisLine,
+      show: baseXAxisPrimary?.axisLine?.show ?? true,
+    },
     axisTick: { show: false },
     splitLine: { show: false },
     axisLabel: { show: false },
@@ -439,11 +440,7 @@ const compactMarketAxisBuilder = ({
   return { compactXAxis, compactYAxis };
 };
 
-const sliceSeriesDatum = (
-  datum: any,
-  localIndex: number,
-  reboundFormatter?: (params: any) => string,
-) => {
+const sliceSeriesDatum = (datum: any, localIndex: number) => {
   if (Array.isArray(datum)) {
     return [localIndex, datum[1]];
   }
@@ -451,39 +448,10 @@ const sliceSeriesDatum = (
     const nextValue = Array.isArray(datum.value)
       ? [localIndex, datum.value[1]]
       : [localIndex, datum.value];
-    if (
-      reboundFormatter &&
-      datum.label &&
-      typeof datum.label === 'object' &&
-      datum.label.show !== false
-    ) {
-      return {
-        ...datum,
-        value: nextValue,
-        label: { ...datum.label, formatter: reboundFormatter },
-      };
-    }
     return { ...datum, value: nextValue };
   }
   return [localIndex, datum];
 };
-
-const createMarketLabelFormatter =
-  (
-    marketAbsTotals: number[],
-    percentageThreshold: number,
-    resolvedStackedValueLabelsMode: string,
-    formatStackValue: (value: number) => string,
-  ) =>
-  (params: any): string => {
-    const value = extractDatumY(params?.value ?? params?.data);
-    if (value === undefined || value === 0) return '';
-    const absTotal = marketAbsTotals[Number(params?.dataIndex)] ?? 0;
-    const threshold = ((percentageThreshold || 0) / 100) * absTotal;
-    if (threshold > 0 && Math.abs(value) < threshold) return '';
-    if (resolvedStackedValueLabelsMode === 'total') return '';
-    return formatStackValue(value);
-  };
 
 const buildMarketMarkPoint = (
   markPointTemplate: Record<string, any> | undefined,
@@ -767,24 +735,11 @@ export const applyCompactMarketGroupsPostProcess = (
   const perMarketSeries: SeriesLike[] = markets.flatMap((market, gridIndex) => {
     const sliceStart = gridIndex * productsPerMarket;
     const sliceEnd = sliceStart + productsPerMarket;
-    const marketLabelFormatter = createMarketLabelFormatter(
-      aggregatesForBounds.absTotals.slice(sliceStart, sliceEnd),
-      opts.percentageThreshold ?? 0,
-      opts.resolvedStackedValueLabelsMode,
-      opts.formatStackValue,
-    );
 
     return barSeries.map((s, sIdx) => {
-      const hasFormatter = typeof s.label?.formatter === 'function';
-      const reboundFormatter = hasFormatter ? marketLabelFormatter : undefined;
-      const reboundLabel = hasFormatter
-        ? { ...s.label, formatter: marketLabelFormatter }
-        : s.label;
       const slicedData = (s.data ?? [])
         .slice(sliceStart, sliceEnd)
-        .map((datum, localIdx) =>
-          sliceSeriesDatum(datum, localIdx, reboundFormatter),
-        );
+        .map((datum, localIdx) => sliceSeriesDatum(datum, localIdx));
 
       return {
         ...s,
@@ -797,7 +752,6 @@ export const applyCompactMarketGroupsPostProcess = (
         xAxisIndex: gridIndex * 2,
         yAxisIndex: gridIndex,
         data: slicedData,
-        label: reboundLabel,
         markPoint: buildMarketMarkPoint(
           markPointTemplate,
           s,
