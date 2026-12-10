@@ -605,6 +605,7 @@ export const showValueSection: ControlSetRow[] = [
 // showValueSection с автоподбором размера подписей (только Bar Chart)
 export const showValueSectionWithLabelAutoFit: ControlSetRow[] = [
   [showValueControl],
+  ...alternationLabelsControls,
   [labelAutoFitControl],
   [
     labelAutoFitBoundControl('labelFontSizeMin', t('Min value font size')),

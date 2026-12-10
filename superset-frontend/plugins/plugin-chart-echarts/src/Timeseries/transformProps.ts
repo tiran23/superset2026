@@ -430,7 +430,7 @@ export default function transformProps(
   const labelsHidden =
     labelHideThreshold != null &&
     labelHideThreshold !== '' &&
-    (rawSeries[0]?.data?.length ?? 0);
+    xAxisPointCount > Number(labelHideThreshold);
 
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
@@ -503,10 +503,6 @@ export default function transformProps(
   const lastIndex = xAxisPointCount - 1;
 
   const isLabelVisible = (i: number) => {
-    const labelsHidden =
-      labelHideThreshold != null &&
-      labelHideThreshold !== '' &&
-      xAxisPointCount > Number(labelHideThreshold);
     if (labelsHidden) return !labelsHidden;
     const step = resolveStep();
     return step === 'edges'
