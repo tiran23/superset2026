@@ -219,7 +219,7 @@ export default function transformProps(
     richTooltip,
     seriesType,
     showLegend,
-    showValue,
+    showValue: showValueRaw,
     sliceId,
     sortSeriesType,
     sortSeriesAscending,
@@ -432,6 +432,9 @@ export default function transformProps(
     labelHideThreshold !== '' &&
     xAxisPointCount > Number(labelHideThreshold);
 
+  // вычисляем итоговый флаг после подсчета так как работает в условии AutoFit
+  const showValue = showValueRaw && !labelsHidden;
+
   const showValueIndexes = extractShowValueIndexes(rawSeries, {
     stack,
     onlyTotal,
@@ -480,6 +483,13 @@ export default function transformProps(
     return cachedStep;
   };
 
+  // размер шрифта для расчета чередования:
+  // upd: при AutoFit подпись не станет мельче минимального значения,
+  // из-за этого считаем по нему
+  const stepFontSize = labelAutoFit
+    ? Number(labelFontSizeMin) || Number(valueFontSize ?? 12)
+    : Number(valueFontSize ?? 12);
+
   // тестовый метод по вычитыванию ширины баров (расстояние между ними)
   // при более чем 3 барах
   const computeLabelStep = (): LabelStep => {
@@ -488,14 +498,14 @@ export default function transformProps(
     if (xAxisPointCount < 3) return MANUAL_STEPS.all;
     const yAxisPx =
       String(defaultFormatter(maxAbs)).length *
-        (Number(valueFontSize ?? 0) * 0.6) +
+        (Number(stepFontSize ?? 0) * 0.6) +
       10;
     const size = !isHorizontal
       ? width - Number(padding.right ?? 0) - Number(padding.left ?? 0) - yAxisPx
       : height - Number(padding.top ?? 0) - Number(padding.bottom ?? 0);
     const slot = Math.max(size, 0) / xAxisPointCount;
     const step = Math.ceil(
-      (maxLabelChars * (Number(valueFontSize ?? 0) * 0.6) + 8 + 8) / slot,
+      (maxLabelChars * (Number(stepFontSize ?? 0) * 0.6) + 8 + 8) / slot,
     );
     return step <= 1 ? 1 : step <= 4 ? (step as LabelStep) : 'edges';
   };
