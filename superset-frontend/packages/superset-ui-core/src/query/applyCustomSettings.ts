@@ -423,10 +423,7 @@ export const applyCustomSettings = (
         };
       };
 
-      if (
-        seriesLabelPosition.includes('inside') ||
-        (labelPosition === 'inside' && seriesLabelPosition === 'outside')
-      ) {
+      if (seriesLabelPosition.includes('inside')) {
         const result = listedLabelColor();
 
         if (result !== null) return result;
