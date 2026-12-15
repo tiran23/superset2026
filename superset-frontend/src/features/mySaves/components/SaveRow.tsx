@@ -3,6 +3,7 @@ import moment from 'moment';
 import { styled, t } from '@superset-ui/core';
 import { AntdCheckbox } from 'src/components';
 import Icons from 'src/components/Icons';
+import { Tooltip } from 'src/components/Tooltip';
 import { SaveItem } from '../types';
 import { IconButton, IconLink } from './IconButton';
 import { MetaField } from './MetaField';
@@ -116,6 +117,7 @@ export function SaveRow<T extends SaveItem>({
   // На вкладке с «ракетой» (наборы) share стоит перед ней, на остальных —
   // во второй колонке, как раньше
   const hasApplyAction = !!openUrl;
+  const formattedUpdatedAt = moment(item.updatedAt).format('DD.MM.YYYY HH:mm');
 
   return (
     <Row
@@ -140,6 +142,7 @@ export function SaveRow<T extends SaveItem>({
           isLarge={isLarge}
           isShared={item.isShared}
           isSharedInternal={item.isSharedInternal}
+          containDynamic={item.containDynamic}
           canRename={canManage}
           isRenaming={isRenaming}
           onStartRename={onStartRename}
@@ -150,13 +153,15 @@ export function SaveRow<T extends SaveItem>({
       </Column>
       <Column alignEnd>
         <MetaField
-          label={t('Order')}
+          label={t('Base')}
+          hideLabel
           value={item.order.name}
           isAvailable={item.order.isAvailable}
           unavailableHint={t('You have no access to this order')}
         />
         <MetaField
           label={t('Company')}
+          hideLabel
           value={item.company.name}
           isAvailable={item.company.isAvailable}
           unavailableHint={t('You have no access to this company')}
@@ -165,10 +170,16 @@ export function SaveRow<T extends SaveItem>({
       <Column>
         <MetaField
           label={t('Author')}
+          hideLabel
           value={item.ownerUsername}
           variant="italic"
         />
-        <Secondary>{moment(item.updatedAt).format('DD.MM.YYYY')}</Secondary>
+        <Tooltip
+          title={t('Last modified: %s', formattedUpdatedAt)}
+          placement="top"
+        >
+          <Secondary>{formattedUpdatedAt}</Secondary>
+        </Tooltip>
       </Column>
       <Actions>
         {openUrl && item.actions.includes('open') && (

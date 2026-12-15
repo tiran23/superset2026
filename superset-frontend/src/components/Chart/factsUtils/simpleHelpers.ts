@@ -800,26 +800,42 @@ export const fillMissingSelectorRows = (
     comparisonPeriodPrevListValues,
   } = formPeriods(query, groupByPeriod, false, false);
 
-  const periodEntries: { period: string; periodType: string }[] = [
+  // Значения korus_period_type, которые бэк пишет в _annotate_virtual_table_period_type.
+  // При "предыдущем периоде" одна и та же неделя есть и в period, и в comparison_period.
+  // Без этой метки filterDataByUsedFacts склеивает период как "W 2025 35|<--|undefined",
+  // и ось рисует неделю второй раз рядом с реальной строкой.
+  const PERIOD_ROLE_CURRENT = 'period';
+  const PERIOD_ROLE_COMPARISON = 'comparison_period';
+  const PERIOD_ROLE_COMPARISON_PREV = 'comparison_period_prev';
+
+  const periodEntries: {
+    period: string;
+    periodType: string;
+    periodRole: string;
+  }[] = [
     ...periodListValues.map(period => ({
       period,
       periodType: coordinateKeys.periodTypes.current,
+      periodRole: PERIOD_ROLE_CURRENT,
     })),
     ...comparsionPeriodListValues.map(period => ({
       period,
       periodType: coordinateKeys.periodTypes.previous,
+      periodRole: PERIOD_ROLE_COMPARISON,
     })),
   ];
 
-  if (useComparisonPeriodPrev) {
-    const prevPeriods = groupByPeriod
-      ? ['comparison_period_prev']
-      : comparisonPeriodPrevListValues;
-    prevPeriods.forEach(period => {
+  // Пустой список от сервера означает, что для −1 не хватает истории.
+  if (
+    useComparisonPeriodPrev &&
+    query?.selected_period?.comparison_period_prev?.length !== 0
+  ) {
+    comparisonPeriodPrevListValues.forEach(period => {
       if (!period) return;
       periodEntries.push({
         period,
         periodType: coordinateKeys.periodTypes.previous,
+        periodRole: PERIOD_ROLE_COMPARISON_PREV,
       });
     });
   }
@@ -891,12 +907,33 @@ export const fillMissingSelectorRows = (
     return '';
   };
 
+  const periodIdentifierKey = coordinateKeys.periodIdentifier;
+  // Колонка есть на строках virtual table, но её может не быть в query.colnames.
+  const shouldSetPeriodIdentifier =
+    colnames.includes(periodIdentifierKey) ||
+    data.some(
+      item =>
+        item && Object.prototype.hasOwnProperty.call(item, periodIdentifierKey),
+    );
+
+  const makeRowKey = (
+    product: string,
+    market: string,
+    period: string,
+    periodRole = '',
+  ) =>
+    shouldSetPeriodIdentifier
+      ? `${product}|||${market}|||${period}|||${periodRole}`
+      : `${product}|||${market}|||${period}`;
+
   const existingKeys = new Set<string>();
   data.forEach(item => {
     const product = item[coordinateKeys.product] || '';
     const market = item[coordinateKeys.market] || '';
     const period = item[coordinateKeys.period] || '';
-    existingKeys.add(`${product}|||${market}|||${period}`);
+    existingKeys.add(
+      makeRowKey(product, market, period, item[periodIdentifierKey] || ''),
+    );
   });
 
   // Колонки groupby с sqlExpression (например CONCAT(mkt_name, '|<--|', mkt_tag) → "Рынки")
@@ -912,8 +949,8 @@ export const fillMissingSelectorRows = (
   products.forEach(product => {
     markets.forEach(market => {
       const totalPostfix = getTotalPostfix(product, market);
-      periodEntries.forEach(({ period, periodType }) => {
-        const rowKey = `${product.tag}|||${market.tag}|||${period}`;
+      periodEntries.forEach(({ period, periodType, periodRole }) => {
+        const rowKey = makeRowKey(product.tag, market.tag, period, periodRole);
         if (existingKeys.has(rowKey)) {
           return;
         }
@@ -926,6 +963,9 @@ export const fillMissingSelectorRows = (
           [coordinateKeys.market]: market.tag,
           [coordinateKeys.period]: period,
         };
+        if (shouldSetPeriodIdentifier) {
+          dimensionValues[periodIdentifierKey] = periodRole;
+        }
 
         const stub: any = {};
 
@@ -951,6 +991,12 @@ export const fillMissingSelectorRows = (
           }
           stub[key] = null;
         });
+
+        // query.colnames часто не содержит korus_period_type — проставляем явно,
+        // иначе период склеится с пустым типом и задвоится на оси.
+        if (shouldSetPeriodIdentifier) {
+          stub[periodIdentifierKey] = periodRole;
+        }
 
         additions.push(stub);
         existingKeys.add(rowKey);
@@ -986,47 +1032,42 @@ export const findPeriodMappingOption = (
 
 type PeriodRole = 'period' | 'comparison' | 'comparison_prev';
 
-export const addPeriodNameMapping = (
-  formData = {
-    group_by_period: false,
-    use_fixed_periods: false,
-    fixed_comparison_period: 'none',
-    fixed_monthly_period: 'last_12_month',
-    fixed_weekly_period: 'last_52_week',
-    use_comparison_period_prev: false,
+export const buildMappedPeriodName = (
+  option: PeriodNameMappingOption | undefined,
+  selectorLabel: string | undefined,
+  periods: string[] = [],
+) => {
+  if (!option) return undefined;
+  const resultValue = [];
+  if (option.use_alias) {
+    resultValue.push(option.alias);
+  }
+  if (option.use_label) {
+    resultValue.push(selectorLabel);
+  }
+  if (option.use_last_period_date) {
+    resultValue.push(periods?.[periods.length - 1]);
+  }
+  return resultValue.join(' - ');
+};
+
+// выбранные опции периода/сравнения (с фиксированными периодами чарта) и записи маппинга
+export const resolvePeriodMapping = (
+  formData: {
+    use_fixed_periods?: boolean;
+    fixed_comparison_period?: string;
+    fixed_monthly_period?: string;
+    fixed_weekly_period?: string;
   },
-  data: any[],
-  periodNameMapping: PeriodNameMappingOption[] = [],
-  periodKey: string,
-  periodValues: {
-    comparsionPeriodListValues: string[];
-    periodListValues: string[];
-    comparisonPeriodPrevListValues: string[];
-  },
+  periodNameMapping: PeriodNameMappingOption[],
   selectors: InitialState['selectors'],
-  selectedPeriod: {
-    period: string[];
-    comparison_period: string[];
-    comparison_period_prev: string[];
-  } = {
-    period: [],
-    comparison_period: [],
-    comparison_period_prev: [],
-  },
 ) => {
   const {
-    group_by_period,
     use_fixed_periods,
     fixed_comparison_period,
     fixed_monthly_period,
     fixed_weekly_period,
-    use_comparison_period_prev: useComparisonPeriodPrev,
   } = formData;
-
-  if (!group_by_period || data.length === 0) {
-    return { data, periodValues: undefined, periodRoleByLabel: {} };
-  }
-
   const { period, comparisonPeriod } = selectors;
 
   let selectorPeriodOption = { ...period.selectedOptions };
@@ -1070,6 +1111,85 @@ export const addPeriodNameMapping = (
     }
   }
 
+  const isCustomPeriod = selectorPeriodOption?.isCustom;
+  const isCustomComparisonPeriod = selectorComparisonPeriodOption?.isCustom;
+
+  const selectedPeriodValue = isCustomPeriod
+    ? 'custom'
+    : selectorPeriodOption?.value || '';
+  const selectedComparisonPeriodValue = isCustomComparisonPeriod
+    ? 'custom'
+    : selectorComparisonPeriodOption?.value || '';
+
+  return {
+    selectorPeriodOption,
+    selectorComparisonPeriodOption,
+    periodMappingOption: findPeriodMappingOption(
+      periodNameMapping,
+      selectedPeriodValue,
+      selectedComparisonPeriodValue,
+      'current',
+    ),
+    comparisonPeriodMappingOption: findPeriodMappingOption(
+      periodNameMapping,
+      selectedPeriodValue,
+      selectedComparisonPeriodValue,
+      'comparison',
+    ),
+    comparisonPeriodPrevMappingOption: findPeriodMappingOption(
+      periodNameMapping,
+      selectedPeriodValue,
+      selectedComparisonPeriodValue,
+      'comparison_prev',
+    ),
+  };
+};
+
+export const addPeriodNameMapping = (
+  formData = {
+    group_by_period: false,
+    use_fixed_periods: false,
+    fixed_comparison_period: 'none',
+    fixed_monthly_period: 'last_12_month',
+    fixed_weekly_period: 'last_52_week',
+    use_comparison_period_prev: false,
+  },
+  data: any[],
+  periodNameMapping: PeriodNameMappingOption[] = [],
+  periodKey: string,
+  periodValues: {
+    comparsionPeriodListValues: string[];
+    periodListValues: string[];
+    comparisonPeriodPrevListValues: string[];
+  },
+  selectors: InitialState['selectors'],
+  selectedPeriod: {
+    period: string[];
+    comparison_period: string[];
+    comparison_period_prev: string[];
+  } = {
+    period: [],
+    comparison_period: [],
+    comparison_period_prev: [],
+  },
+) => {
+  const {
+    group_by_period,
+    use_comparison_period_prev: useComparisonPeriodPrev,
+  } = formData;
+
+  if (!group_by_period || data.length === 0) {
+    return { data, periodValues: undefined, periodRoleByLabel: {} };
+  }
+
+  const {
+    selectorPeriodOption,
+    selectorComparisonPeriodOption,
+    periodMappingOption,
+    comparisonPeriodMappingOption,
+    comparisonPeriodPrevMappingOption,
+  } = resolvePeriodMapping(formData, periodNameMapping, selectors);
+
   const {
     period: selectedPeriodValues,
     comparison_period: selectedComparisonPeriodValues,
@@ -1083,36 +1203,7 @@ export const addPeriodNameMapping = (
   const comparisonPeriodValue = comparsionPeriodListValues[0] || '';
   const periodValue = periodListValues[0] || '';
   const comparisonPeriodPrevValue = comparisonPeriodPrevListValues[0] || '';
-  const isCustomPeriod = selectorPeriodOption?.isCustom;
-  const isCustomComparisonPeriod = selectorComparisonPeriodOption?.isCustom;
 
-  const selectedPeriodValue = isCustomPeriod
-    ? 'custom'
-    : selectorPeriodOption?.value || '';
-  const selectedComparisonPeriodValue = isCustomComparisonPeriod
-    ? 'custom'
-    : selectorComparisonPeriodOption?.value || '';
-
-  const periodMappingOption = findPeriodMappingOption(
-    periodNameMapping,
-    selectedPeriodValue,
-    selectedComparisonPeriodValue,
-    'current',
-  );
-
-  const comparisonPeriodMappingOption = findPeriodMappingOption(
-    periodNameMapping,
-    selectedPeriodValue,
-    selectedComparisonPeriodValue,
-    'comparison',
-  );
-
-  const comparisonPeriodPrevMappingOption = findPeriodMappingOption(
-    periodNameMapping,
-    selectedPeriodValue,
-    selectedComparisonPeriodValue,
-    'comparison_prev',
-  );
   const finalPeriodValues: any[] = useComparisonPeriodPrev
     ? [
         comparisonPeriodPrevValue === 'comparison_period_prev'
@@ -1146,61 +1237,31 @@ export const addPeriodNameMapping = (
         : comparisonPeriodPrevValue);
 
     if (isPeriod && periodMappingOption) {
-      const resultValue = [];
-      if (periodMappingOption.use_alias) {
-        resultValue.push(periodMappingOption.alias);
-      }
-      if (periodMappingOption.use_label) {
-        resultValue.push(selectorPeriodOption?.label);
-      }
-      if (periodMappingOption.use_last_period_date) {
-        resultValue.push(
-          selectedPeriodValues?.[selectedPeriodValues.length - 1],
-        );
-      }
-
-      finalPeriodValues[useComparisonPeriodPrev ? 2 : 1] =
-        resultValue.join(' - ');
-      item[periodKey] = resultValue.join(' - ');
+      const name = buildMappedPeriodName(
+        periodMappingOption,
+        selectorPeriodOption?.label,
+        selectedPeriodValues,
+      );
+      finalPeriodValues[useComparisonPeriodPrev ? 2 : 1] = name;
+      item[periodKey] = name;
     }
     if (isComparisonPeriod && comparisonPeriodMappingOption) {
-      const resultValue = [];
-      if (comparisonPeriodMappingOption.use_alias) {
-        resultValue.push(comparisonPeriodMappingOption.alias);
-      }
-      if (comparisonPeriodMappingOption.use_label) {
-        resultValue.push(selectorComparisonPeriodOption?.label);
-      }
-      if (comparisonPeriodMappingOption.use_last_period_date) {
-        resultValue.push(
-          selectedComparisonPeriodValues?.[
-            selectedComparisonPeriodValues.length - 1
-          ],
-        );
-      }
-
-      finalPeriodValues[useComparisonPeriodPrev ? 1 : 0] =
-        resultValue.join(' - ');
-      item[periodKey] = resultValue.join(' - ');
+      const name = buildMappedPeriodName(
+        comparisonPeriodMappingOption,
+        selectorComparisonPeriodOption?.label,
+        selectedComparisonPeriodValues,
+      );
+      finalPeriodValues[useComparisonPeriodPrev ? 1 : 0] = name;
+      item[periodKey] = name;
     }
     if (isComparisonPeriodPrev && comparisonPeriodPrevMappingOption) {
-      const resultValue = [];
-      if (comparisonPeriodPrevMappingOption.use_alias) {
-        resultValue.push(comparisonPeriodPrevMappingOption.alias);
-      }
-      if (comparisonPeriodPrevMappingOption.use_label) {
-        resultValue.push(selectorComparisonPeriodOption?.label);
-      }
-      if (comparisonPeriodPrevMappingOption.use_last_period_date) {
-        resultValue.push(
-          selectedComparisonPeriodPrevValues?.[
-            selectedComparisonPeriodPrevValues.length - 1
-          ],
-        );
-      }
-
-      finalPeriodValues[0] = resultValue.join(' - ');
-      item[periodKey] = resultValue.join(' - ');
+      const name = buildMappedPeriodName(
+        comparisonPeriodPrevMappingOption,
+        selectorComparisonPeriodOption?.label,
+        selectedComparisonPeriodPrevValues,
+      );
+      finalPeriodValues[0] = name;
+      item[periodKey] = name;
     }
   });
 

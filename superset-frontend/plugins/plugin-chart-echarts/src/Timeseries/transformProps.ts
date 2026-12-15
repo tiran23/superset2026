@@ -254,15 +254,12 @@ export default function transformProps(
     labelAutoFit,
     labelFontSizeMin,
     labelFontSizeMax,
-    stackedValueLabelsMode,
     dynamicTotalHide,
     labelHideThreshold,
     labelCountHideMode,
-    labelCountHideThreshold,
-    labelCountHideCharRules,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
   const resolvedStackedValueLabelsMode =
-    stackedValueLabelsMode || (onlyTotalLegacy ? 'total' : 'segments');
+    formData.stackedValueLabelsMode || (onlyTotalLegacy ? 'total' : 'segments');
   const onlyTotal = resolvedStackedValueLabelsMode === 'total';
   const refs: Refs = {};
   const groupBy = ensureIsArray(groupby);
@@ -894,7 +891,7 @@ export default function transformProps(
         }
       : {}),
     tooltip: {
-      ...getDefaultTooltip(refs, chartSeries.length),
+      ...getDefaultTooltip(refs),
       show: !inContextMenu,
       trigger: richTooltip ? 'axis' : 'item',
       formatter: (params: any) => {
@@ -1009,7 +1006,7 @@ export default function transformProps(
   // Автоподбор размера подписей — только Bar Chart; размер считает Echart.tsx
   // по раскладке после отрисовки
   const labelAutoFitSpec =
-    isTimeseriesBar && showValue && labelAutoFit && !labelsHidden
+    isTimeseriesBar && showValue && labelAutoFit
       ? {
           ...resolveLabelAutoFitBounds(labelFontSizeMin, labelFontSizeMax),
           onlyTotal: Boolean(stack) && onlyTotal,

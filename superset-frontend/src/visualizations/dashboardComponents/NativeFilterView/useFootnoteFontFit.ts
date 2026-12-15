@@ -140,15 +140,24 @@ export default function useFootnoteFontFit(
     // Also watch the parent slot — our own box may shrink via max-height
     const parent = el.parentElement;
     if (parent) observer.observe(parent);
+    // Текст может изменяться без использования contentKey или размера поля (асинхронные метки, примечание в виде звездочки);
+    // функция measure() записывает только атрибут стиля el, который здесь не соблюдается.
+    const contentObserver = new MutationObserver(() => {
+      measure();
+    });
+    contentObserver.observe(el, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
     return () => {
       observer.disconnect();
-      if (containerRef.current) {
-        clearClampStyles(containerRef.current);
-        containerRef.current.style.removeProperty('font-size');
-        containerRef.current.style.removeProperty('overflow');
-        containerRef.current.style.removeProperty('height');
-        containerRef.current.style.removeProperty('max-height');
-      }
+      contentObserver.disconnect();
+      clearClampStyles(el);
+      el.style.removeProperty('font-size');
+      el.style.removeProperty('overflow');
+      el.style.removeProperty('height');
+      el.style.removeProperty('max-height');
     };
   }, [availableHeightPx, containerRef, contentKey, enabled]);
 

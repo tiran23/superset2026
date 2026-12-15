@@ -17,6 +17,7 @@
  * under the License.
  */
 import { t } from '@superset-ui/core';
+import { ByodFieldPolicy } from 'src/dashboard/features/byod';
 import { InitialState } from 'src/dashboard/features/selectors/types';
 import {
   ColorBindingConfig,
@@ -54,9 +55,11 @@ export type ModalConfig = {
   facts: FactsRowConfig;
   defaultDashboardTab: 'filters' | 'selectors';
   groupsEnabled: boolean;
+  csvRawExportEnabled: boolean;
   showSliceTitle: boolean;
   factsFiltersEnabled: boolean;
   byodEnabled: boolean;
+  byodFieldPolicy: ByodFieldPolicy;
   colorBindingEnabled: boolean;
   colorBindingSource: ColorBindingSource;
 };
@@ -96,6 +99,7 @@ export type Action =
   | { type: 'RESET'; config: ModalConfig }
   | { type: 'SET_FACTS_FILTERS_ENABLED'; value: boolean }
   | { type: 'SET_BYOD_ENABLED'; value: boolean }
+  | { type: 'SET_BYOD_FIELD_POLICY'; value: ByodFieldPolicy }
   | { type: 'SET_COLOR_BINDING_ENABLED'; value: boolean }
   | { type: 'SET_COLOR_BINDING_SOURCE'; value: ColorBindingSource };
 
@@ -111,6 +115,9 @@ export function reducer(state: ModalConfig, action: Action): ModalConfig {
       }
       if (action.key === 'groupsEnabled') {
         return { ...state, groupsEnabled: action.value };
+      }
+      if (action.key === 'csvRawExportEnabled') {
+        return { ...state, csvRawExportEnabled: action.value };
       }
       // Disabling period must also disable comparisonPeriod
       if (action.key === 'period' && !action.value) {
@@ -166,6 +173,12 @@ export function reducer(state: ModalConfig, action: Action): ModalConfig {
         byodEnabled: action.value,
       };
     }
+    case 'SET_BYOD_FIELD_POLICY': {
+      return {
+        ...state,
+        byodFieldPolicy: action.value,
+      };
+    }
     case 'SET_COLOR_BINDING_ENABLED': {
       return { ...state, colorBindingEnabled: action.value };
     }
@@ -211,6 +224,8 @@ export function toModalConfig(
   factsFiltersEnabled: boolean,
   byodEnabled: boolean,
   colorBinding: ColorBindingConfig = DEFAULT_COLOR_BINDING,
+  csvRawExportEnabled = false,
+  byodFieldPolicy: ByodFieldPolicy = {},
 ): ModalConfig {
   return {
     market: {
@@ -249,9 +264,11 @@ export function toModalConfig(
     },
     defaultDashboardTab,
     groupsEnabled,
+    csvRawExportEnabled,
     showSliceTitle,
     factsFiltersEnabled,
     byodEnabled,
+    byodFieldPolicy,
     colorBindingEnabled: colorBinding.enabled,
     colorBindingSource: colorBinding.source,
   };

@@ -31,7 +31,6 @@ import {
   CurrencyFormatter,
   DataRecordValue,
   FeatureFlag,
-  formatFulldesc,
   getColumnLabel,
   getNumberFormatter,
   getSelectedText,
@@ -44,6 +43,8 @@ import {
   t,
   useTheme,
   applyFactLimitsToPivotRows,
+  filterHitParadeRows,
+  findMarket100,
 } from '@superset-ui/core';
 import { setChartSetting } from 'src/dashboard/reducers/customizeSlice';
 import { aggregatorTemplates, PivotTable, sortAs } from './react-pivottable';
@@ -55,6 +56,8 @@ import {
   SelectedFiltersType,
 } from './types';
 import { sortPivotData } from './utils';
+import { buildHistogramMaxValues, HistogramMaxValues } from './histogram';
+import getScrollBarSize from '../../../plugin-chart-table/src/DataTable/utils/getScrollBarSize';
 
 const Styles = styled.div<PivotTableStylesProps>`
   ${({ height, width, margin }) => `
@@ -149,6 +152,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     transposePivot,
     combineMetric,
     pinFirstRow,
+    excludePinnedRowFromHistogram = false,
     pinFirstCol,
     rowSubtotalPosition,
     colSubtotalPosition,
@@ -259,10 +263,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     : selectedSelectors.selectedMarkets100?.[0];
 
   const market100 = useMemo(
-    () =>
-      unsortedData.find(el => formatFulldesc(el[firstColumn]) === toFind)?.[
-        firstColumn
-      ],
+    () => findMarket100(unsortedData, firstColumn, toFind),
     [unsortedData],
   );
   const hasColumnIndexDefaultSort = useMemo(
@@ -399,70 +400,15 @@ export default function PivotTableChart(props: PivotTableProps) {
   const unpivotedData = useMemo(() => {
     const start = Date.now();
 
-    let data: typeof unsortedData = [];
-
-    if (!showItems.showHiddenItems && !showItems.showNewItems) {
-      data = unsortedData;
-    }
-    const FIRST_METRIC_DIGITS = 4;
-    if (showItems.showNewItems) {
-      // TODO add logic
-      // noPeriodData
-      const nullDataItems = unsortedData.flatMap((item, index) => {
-        const noPeriodDataItem =
-          noPeriodData?.find(
-            el =>
-              el[firstColumn] === item[firstColumn] &&
-              el[firstRow] === item[firstRow],
-          ) || noPeriodData[index];
-
-        if (
-          item?.[firstColumn] === market100 &&
-          noPeriodDataItem?.[firstColumn] === market100 &&
-          (+noPeriodDataItem?.[firstMetric] || 0) > 0 &&
-          noPeriodDataItem[firstMetric]?.toFixed(FIRST_METRIC_DIGITS) ===
-            item[firstMetric]?.toFixed(FIRST_METRIC_DIGITS)
-        ) {
-          return item[firstRow];
-        }
-        return [];
-      });
-
-      data = [
-        ...unsortedData.filter(item => nullDataItems.includes(item[firstRow])),
-      ];
-    }
-
-    if (showItems.showHiddenItems && firstColumn && market100 && firstMetric) {
-      const nullDataItems = unsortedData.flatMap(item =>
-        item[firstColumn] !== market100 &&
-        (item[useTwoMetrics ? secondMetric : firstMetric] || 0) === 0
-          ? item[firstRow]
-          : [],
-      );
-
-      const resultData = unsortedData.filter(
-        item =>
-          nullDataItems.includes(item[firstRow]) &&
-          (item[firstColumn] === market100
-            ? item[firstMetric] !== 0
-            : (item[useTwoMetrics ? secondMetric : firstMetric] || 0) === 0),
-      );
-
-      if (showItems.showNewItems) {
-        data = data.filter(item =>
-          Boolean(
-            resultData.find(
-              el =>
-                el[firstColumn] === item[firstColumn] &&
-                el[firstRow] === item[firstRow],
-            ),
-          ),
-        );
-      } else {
-        data = [...resultData];
-      }
-    }
+    const data = filterHitParadeRows(unsortedData, noPeriodData, {
+      ...showItems,
+      firstColumn,
+      firstRow,
+      firstMetric,
+      secondMetric,
+      useTwoMetrics,
+      market100,
+    });
 
     const setData = [...new Set(data)];
 
@@ -522,89 +468,17 @@ export default function PivotTableChart(props: PivotTableProps) {
 
   const maxValuesMap = useMemo(() => {
     const start = Date.now();
-    // const data = unsortedData.reduce(
-    //   (acc: Record<string, any>[], record: Record<string, any>) => [
-    //     ...acc,
-    //     ...metricNames.flatMap((name: string) =>
-    //       record[name] !== null
-    //         ? {
-    //             ...record,
-    //             [METRIC_KEY]: name,
-    //             value: record[name],
-    //           }
-    //         : [],
-    //     ),
-    //   ],
-    //   [],
-    // );
-    const data: Record<string, any>[] = [];
-    for (const record of unsortedData) {
-      for (const name of metricNames) {
-        const value = record[name];
-        if (value !== null && value !== undefined) {
-          data.push({
-            ...record,
-            [METRIC_KEY]: name,
-            value,
-          });
-        }
-      }
-    }
-
-    const valuesMap = new Map<string, { sum: number; max: number }>();
-
-    // Старая реализация
-    // data.forEach(record => {
-    //   const key = [
-    //     ...groupbyColumns.map(c => record[c]).filter(Boolean),
-    //     record[METRIC_KEY],
-    //   ];
-
-    //   if (valuesMap.has(JSON.stringify(key))) {
-    //     valuesMap.set(JSON.stringify(key), {
-    //       sum: valuesMap.get(JSON.stringify(key))?.sum + record.value,
-    //       max:
-    //         (valuesMap.get(JSON.stringify(key))?.max || 0) > record.value
-    //           ? valuesMap.get(JSON.stringify(key))?.max
-    //           : record.value,
-    //     });
-    //   } else {
-    //     valuesMap.set(JSON.stringify(key), {
-    //       sum: record.value,
-    //       max: record.value,
-    //     });
-    //   }
-    // });
-
-    data.forEach(record => {
-      const key = combineMetric
-        ? [
-            ...groupbyColumns.map(c => record[c]).filter(Boolean),
-            record[METRIC_KEY],
-          ]
-        : [
-            record[METRIC_KEY],
-            ...groupbyColumns.map(c => record[c]).filter(Boolean),
-          ];
-      const stringKey = JSON.stringify(key);
-      const existing = valuesMap.get(stringKey);
-
-      if (existing) {
-        existing.sum += record.value;
-        existing.max = Math.max(existing.max, record.value);
-      } else {
-        valuesMap.set(stringKey, {
-          sum: record.value,
-          max: record.value,
-        });
-      }
+    const valuesMap = buildHistogramMaxValues(unsortedData, {
+      metricNames,
+      metricKey: METRIC_KEY,
+      groupbyColumns,
+      combineMetric,
     });
-
     const end = Date.now();
     console.log(`[maxValuesMap] Time: ${end - start}ms`);
 
     return valuesMap;
-  }, [unsortedData, metricNames, groupbyColumns]);
+  }, [unsortedData, metricNames, groupbyColumns, combineMetric]);
 
   const sorters = useMemo(
     () => ({
@@ -631,6 +505,27 @@ export default function PivotTableChart(props: PivotTableProps) {
     metricsLayout,
     transposePivot,
   ]);
+
+  // шкала без закреплённой строки: какая строка закреплена, знает только рендерер,
+  // поэтому отдаём ему функцию; результат кэшируется по ключу строки
+  const getMaxValuesMapWithoutRow = useMemo(() => {
+    const cache = new Map<string, HistogramMaxValues>();
+    return (rowKey: DataRecordValue[]) => {
+      const cacheKey = JSON.stringify(rowKey);
+      let valuesMap = cache.get(cacheKey);
+      if (!valuesMap) {
+        valuesMap = buildHistogramMaxValues(unsortedData, {
+          metricNames,
+          metricKey: METRIC_KEY,
+          groupbyColumns,
+          combineMetric,
+          excludedRow: { attrs: rows, rowKey },
+        });
+        cache.set(cacheKey, valuesMap);
+      }
+      return valuesMap;
+    };
+  }, [unsortedData, metricNames, groupbyColumns, combineMetric, rows]);
 
   const handleChange = useCallback(
     (filters: SelectedFiltersType) => {
@@ -916,6 +811,7 @@ export default function PivotTableChart(props: PivotTableProps) {
       clickRowHeaderCallback: toggleFilter,
       clickColumnHeaderCallback: toggleFilter,
       pinFirstRow,
+      excludePinnedRowFromHistogram,
       pinFirstCol,
       disableLineWrap,
       colTotals,
@@ -934,6 +830,7 @@ export default function PivotTableChart(props: PivotTableProps) {
     }),
     [
       pinFirstRow,
+      excludePinnedRowFromHistogram,
       pinFirstCol,
       disableLineWrap,
       colTotals,
@@ -1049,6 +946,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           selectedSort={selectedSort}
           onResolveDefaultSort={handleResolveDefaultSort}
           maxValuesMap={maxValuesMap}
+          getMaxValuesMapWithoutRow={getMaxValuesMapWithoutRow}
           tableOptions={tableOptions}
           subtotalOptions={subtotalOptions}
           namesMapping={verboseMap}
@@ -1062,6 +960,24 @@ export default function PivotTableChart(props: PivotTableProps) {
           combineMetric={combineMetric}
           columnIndexConfig={columnIndexConfig}
           textColumnIndexConfig={textColumnIndexConfig}
+          columnWidthOptions={{
+            // Контейнер таблицы прокручивается по вертикали. Там, где полоса
+            // прокрутки занимает место (Windows), она сужает видимую ширину,
+            // и без вычета таблица уходит в горизонтальный скролл. На macOS
+            // полосы накладываются поверх, getScrollBarSize() вернёт 0.
+            availableWidth:
+              (typeof width === 'number'
+                ? width
+                : parseInt(String(width), 10)) -
+              theme.gridUnit * 4 * 2 -
+              theme.gridUnit -
+              getScrollBarSize(),
+            fontSize: theme.typography.sizes.s,
+            fontFamily: theme.typography.families.sansSerif,
+            fontWeight: theme.typography.weights.normal,
+            boldFontWeight: theme.typography.weights.bold,
+            cellPadding: theme.gridUnit,
+          }}
           sortKeys={sortKeys}
           rotateHeadersStartIndex={rotateHeadersStartIndex}
           totalsRank={totalsRank}

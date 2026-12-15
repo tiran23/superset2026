@@ -20,6 +20,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { useDispatch } from 'react-redux';
 import {
+  GridComponentOption,
   LineSeriesOption,
   ScatterSeriesOption,
   XAXisComponentOption,
@@ -35,7 +36,13 @@ import { BubbleChartTransformedProps } from './types';
 import Echart from '../components/Echart';
 import { isLegendShown } from '../utils/series';
 import { BubbleLegend } from './components/BubbleLegend/BubbleLegend';
-import { MINIMUM_BUBBLE_SIZE, XY_AXIS_SERIES_NAME } from './constants';
+import {
+  AXIS_LABELS_RESERVE_PX,
+  DOTTED_X_AXIS_GAP_PX,
+  DOTTED_Y_AXIS_GAP_PX,
+  MINIMUM_BUBBLE_SIZE,
+  XY_AXIS_SERIES_NAME,
+} from './constants';
 import { getDashboardBubbleRanges, sortBubbles } from './utils';
 // import { styled, t } from '@superset-ui/core';
 // import { SelectItem } from './components/SelectItem/SelectItem';
@@ -126,9 +133,31 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
   // };
 
   const showSelect = window.location.pathname.includes('dashboard');
+  const SELECTS_HEIGHT = 42;
+
+  const chartHeight = showSelect
+    ? height - legendHeight - SELECTS_HEIGHT
+    : height - legendHeight;
+
+  const chartWidth = showDataZoomY ? width - 30 : width;
 
   const updatedChartOptions = useMemo(() => {
     if (!showSelect) return echartOptions;
+
+    // Примерный размер области с пузырьками — для зазоров пунктиров в пикселях.
+    const grid = (echartOptions.grid ?? {}) as GridComponentOption;
+    const gridOffset = (value: unknown) =>
+      typeof value === 'number' ? value : 0;
+    const plotWidth =
+      chartWidth -
+      gridOffset(grid.left) -
+      gridOffset(grid.right) -
+      AXIS_LABELS_RESERVE_PX;
+    const plotHeight =
+      chartHeight -
+      gridOffset(grid.top) -
+      gridOffset(grid.bottom) -
+      AXIS_LABELS_RESERVE_PX;
 
     const allSeries = echartOptions.series as (
       | ScatterSeriesOption
@@ -166,11 +195,15 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
         values: points.map(point => point[0]),
         dottedValue: markers.find(line => line.xAxis !== undefined)?.xAxis,
         logarithmic: formData.logXAxis,
+        dottedGapPx: DOTTED_X_AXIS_GAP_PX,
+        plotSizePx: plotWidth,
       },
       {
         values: points.map(point => point[1]),
         dottedValue: markers.find(line => line.yAxis !== undefined)?.yAxis,
         logarithmic: formData.logYAxis,
+        dottedGapPx: DOTTED_Y_AXIS_GAP_PX,
+        plotSizePx: plotHeight,
       },
       Number(formData.axisPadding),
       legendData.xyAxis,
@@ -220,6 +253,8 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
       },
     };
   }, [
+    chartHeight,
+    chartWidth,
     echartOptions,
     formData,
     legendData.xyAxis,
@@ -243,14 +278,6 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
       ],
     };
   })();
-
-  const SELECTS_HEIGHT = 42;
-
-  const chartHeight = showSelect
-    ? height - legendHeight - SELECTS_HEIGHT
-    : height - legendHeight;
-
-  const chartWidth = showDataZoomY ? width - 30 : width;
 
   return (
     <div>

@@ -3,9 +3,16 @@ import {
   getSlotMaxCount,
   getSlotsForVizType,
   isDimensionOnLayout,
+  resolveSlotAccess,
   slotsAllowSharedDimension,
 } from './slots';
-import { ByodDimension, ByodFact, ByodLayoutState, ByodSlot } from './types';
+import {
+  ByodDimension,
+  ByodFact,
+  ByodFieldPolicy,
+  ByodLayoutState,
+  ByodSlot,
+} from './types';
 
 const stripDimension = (
   slots: ByodLayoutState['slots'],
@@ -50,6 +57,7 @@ const insertDimension = (
   slots: ByodLayoutState['slots'],
   dimension: ByodDimension,
   slot: ByodSlot,
+  policy?: ByodFieldPolicy,
 ): { slots: ByodLayoutState['slots']; displaced: ByodDimension[] } => {
   const nextSlots = stripDimension(
     slots,
@@ -61,7 +69,7 @@ const insertDimension = (
     nextSlot.push(dimension);
   }
 
-  const maxCount = getSlotMaxCount(vizType, slot);
+  const maxCount = getSlotMaxCount(vizType, slot, policy);
   if (maxCount == null || nextSlot.length <= maxCount) {
     nextSlots[slot] = nextSlot;
     return { slots: nextSlots, displaced: [] };
@@ -108,6 +116,14 @@ export const moveDimensionToSlot = (
   toSlot: ByodSlot | null,
   fromSlot?: ByodSlot | null,
 ): ByodLayoutState => {
+  const policy = layout.fieldPolicy;
+  if (
+    (toSlot && resolveSlotAccess(toSlot, policy) !== 'editable') ||
+    (fromSlot && resolveSlotAccess(fromSlot, policy) !== 'editable')
+  ) {
+    return layout;
+  }
+
   let slots: ByodLayoutState['slots'];
 
   if (!toSlot) {
@@ -122,22 +138,27 @@ export const moveDimensionToSlot = (
       layout.slots,
       dimension,
       toSlot,
+      policy,
     );
-    slots = inserted.slots;
+    ({ slots } = inserted);
 
     // A single-value slot swaps with the field dragged out of another slot.
     // Dropping from the pool still sends the previous field back to the pool.
-    const targetMax = getSlotMaxCount(layout.vizType, toSlot);
+    const targetMax = getSlotMaxCount(layout.vizType, toSlot, policy);
     if (targetMax === 1 && fromSlot && fromSlot !== toSlot) {
       inserted.displaced
         .filter(displaced => displaced !== dimension)
         .forEach(displaced => {
-          slots = insertDimension(
+          if (resolveSlotAccess(fromSlot, policy) !== 'editable') {
+            return;
+          }
+          ({ slots } = insertDimension(
             layout.vizType,
             slots,
             displaced,
             fromSlot,
-          ).slots;
+            policy,
+          ));
         });
     }
   }
@@ -192,13 +213,10 @@ export const removeFactFromChart = (
 
 export const setByodFlag = (
   layout: ByodLayoutState,
-  key: 'groupByPeriod' | 'showComparisonPeriod',
+  key: 'groupByPeriod' | 'showComparisonPeriod' | 'showComparisonPeriodPrev',
   value: boolean,
 ): ByodLayoutState => {
-  if (
-    !isDimensionOnLayout(layout, 'period') &&
-    (key === 'groupByPeriod' || key === 'showComparisonPeriod')
-  ) {
+  if (!isDimensionOnLayout(layout, 'period')) {
     return enforcePeriodRules(layout);
   }
 

@@ -138,9 +138,8 @@ export const getPeriodDateFormat = (isWeekMode: boolean) =>
   isWeekMode ? `W [${t('week of')}] GGGG` : 'MMMM YYYY';
 
 /**
- * The readable period range: 'январь 2024 - март 2024'. Used both as the default
- * name of a period being created and as the decoded value shown for an existing
- * one, so the two can never drift apart.
+ * Название периода или диапазона: «январь 2024» либо «январь 2024 - март 2024».
+ * Используется для автоматического названия и отображения сохранённого диапазона.
  */
 export const formatPeriodRange = (
   from: Moment,
@@ -149,10 +148,12 @@ export const formatPeriodRange = (
   locale = activeMomentLocale(),
 ) => {
   const dateFormat = getPeriodDateFormat(isWeekMode);
-  return `${from.clone().locale(locale).format(dateFormat)} - ${to
-    .clone()
-    .locale(locale)
-    .format(dateFormat)}`;
+  const fromLabel = from.clone().locale(locale).format(dateFormat);
+  const toLabel = to.clone().locale(locale).format(dateFormat);
+  if (from.isSame(to, isWeekMode ? 'isoWeek' : 'month')) {
+    return fromLabel;
+  }
+  return `${fromLabel} - ${toLabel}`;
 };
 
 const parseCustomPeriodDate = (date: string, isWeekMode: boolean) => {

@@ -32,6 +32,7 @@ import {
   splitTextByMatches,
 } from 'src/utils/advancedSearch';
 import { Input as Search } from '../Input';
+import { Tooltip } from '../Tooltip';
 import {
   computeNodesForAction,
   NodeMenuAction,
@@ -58,6 +59,7 @@ export interface TreeProps {
   withToggle?: boolean;
   withPagination?: boolean;
   height?: number;
+  fillHeight?: boolean;
   withNodeMenu?: boolean;
   onNodeMenuSelect?: (
     action: NodeMenuAction,
@@ -157,6 +159,7 @@ export const Tree: React.FC<TreeProps> = ({
   withToggle = false,
   withPagination = false,
   height,
+  fillHeight = false,
   withNodeMenu = false,
   onNodeMenuSelect,
 }) => {
@@ -389,9 +392,21 @@ export const Tree: React.FC<TreeProps> = ({
           );
 
           const showMenu = withNodeMenu && !searchValue;
+          const { tooltip } = item as DataNode & { tooltip?: string };
           const title = (
             <StyledNodeRow>
-              {highlightedTitle}
+              {tooltip ? (
+                <Tooltip
+                  title={
+                    <span style={{ whiteSpace: 'pre-line' }}>{tooltip}</span>
+                  }
+                  mouseEnterDelay={0.5}
+                >
+                  {highlightedTitle}
+                </Tooltip>
+              ) : (
+                highlightedTitle
+              )}
               {showMenu && renderNodeMenu(item)}
             </StyledNodeRow>
           );
@@ -476,6 +491,7 @@ export const Tree: React.FC<TreeProps> = ({
         <div
           style={{
             display: 'flex',
+            flexShrink: fillHeight ? 0 : undefined,
             alignItems: 'center',
             width: '100%',
             gap: theme.gridUnit * 2,
@@ -561,6 +577,15 @@ export const Tree: React.FC<TreeProps> = ({
       )}
       {notFound && <div>{t('No results found')}</div>}
       <StyledTree
+        style={
+          fillHeight
+            ? {
+                flex: '1 1 0',
+                minHeight: 0,
+                overflowY: height === undefined ? 'auto' : 'hidden',
+              }
+            : undefined
+        }
         checkable={checkable}
         checkStrictly={checkStrictly}
         onExpand={onExpand}

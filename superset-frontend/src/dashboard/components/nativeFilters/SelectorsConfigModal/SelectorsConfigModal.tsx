@@ -25,6 +25,7 @@ import { InitialState } from 'src/dashboard/features/selectors/types';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   setDefaultDashboardTab,
+  setCsvRawExportEnabled,
   setGroupsEnabled,
   setRequiresChartUpdate,
   updateInitialSelectorsToGet,
@@ -40,6 +41,7 @@ import { theme } from 'src/preamble';
 import {
   setFactFilterEnabled,
   setByodEnabled,
+  setByodFieldPolicy,
   setByodLayout,
   setColorBinding,
   COLOR_BINDING_SELECTOR_TYPE,
@@ -51,6 +53,7 @@ import {
 } from 'src/dashboard/features/byod';
 import { formatByodWarning } from 'src/dashboard/features/byod/warningMessages';
 import { AXIS_ALIGN_SELECTOR_TYPE } from 'src/dashboard/features/axisAlign';
+import { CSV_RAW_EXPORT_SELECTOR_TYPE } from 'src/dashboard/util/csvExport/constants';
 import { selectorLabel, selectorType } from '../constants';
 import Footer from '../components/Footer/Footer';
 import SelectorsConfigForm from './SelectorsConfigForm/SelectorsConfigForm';
@@ -100,6 +103,7 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     initialSelectorsToGet,
     defaultDashboardTab,
     groupsEnabled,
+    csvRawExportEnabled,
   }: InitialState = useSelector((state: RootState) => state.selectors);
   const { chartSwaps, showSliceTitle, groupSwaps, useGroupSwaps } = useSelector(
     (state: RootState) => state.facts,
@@ -132,6 +136,8 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
       factsFiltersEnabled,
       byodLayout.enabled,
       colorBinding,
+      csvRawExportEnabled,
+      byodLayout.fieldPolicy,
     );
 
   const [config, localDispatch] = useReducer(
@@ -151,6 +157,8 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
         factsFiltersEnabled,
         byodLayout.enabled,
         colorBinding,
+        csvRawExportEnabled,
+        byodLayout.fieldPolicy,
       );
       localDispatch({ type: 'RESET', config: fresh });
       initialConfigRef.current = fresh;
@@ -190,17 +198,21 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     });
 
     selectorsConfig.push({
+      type_selector: CSV_RAW_EXPORT_SELECTOR_TYPE,
+      selected: config.csvRawExportEnabled,
+    });
+
+    selectorsConfig.push({
       type_selector: BYOD_SELECTOR_TYPE,
       selected: config.byodEnabled,
+      field_policy: config.byodFieldPolicy,
     });
 
     selectorsConfig.push({
       type_selector: AXIS_ALIGN_SELECTOR_TYPE,
       groups: axisAlignGroups.map(group => ({
         ...group,
-        chartUuids: group.chartIds
-          .map(id => charts[id]?.uuid)
-          .filter(Boolean),
+        chartUuids: group.chartIds.map(id => charts[id]?.uuid).filter(Boolean),
       })),
     });
 
@@ -308,12 +320,19 @@ function SelectorsConfigModal({ isOpen, close }: SelectorsConfigModalProps) {
     });
     reduxDispatch(setFactFilterEnabled(config.factsFiltersEnabled || false));
     reduxDispatch(setGroupsEnabled(config.groupsEnabled));
+    reduxDispatch(setCsvRawExportEnabled(config.csvRawExportEnabled));
     if (config.byodEnabled && !byodLayout.enabled) {
       const { layout, warnings } = buildEnabledByodLayout(charts);
-      reduxDispatch(setByodLayout(layout));
+      reduxDispatch(
+        setByodLayout({
+          ...layout,
+          fieldPolicy: config.byodFieldPolicy,
+        }),
+      );
       warnings.forEach(warning => addWarningToast(formatByodWarning(warning)));
     } else {
       reduxDispatch(setByodEnabled(config.byodEnabled));
+      reduxDispatch(setByodFieldPolicy(config.byodFieldPolicy));
     }
     reduxDispatch(
       setColorBinding({

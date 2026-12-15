@@ -59,32 +59,32 @@ const Tag = (props: any) => {
  */
 export const createCustomTagRender =
   (tooltipPlacement: 'top' | 'bottom' | 'left' | 'right') =>
-    (props: CustomTagProps) => {
-      const { label, value } = props;
+  (props: CustomTagProps) => {
+    const { label, value } = props;
 
-      const onPreventMouseDown = (event: React.MouseEvent<HTMLElement>) => {
-        // if close icon is clicked, stop propagation to avoid opening the dropdown
-        const target = event.target as HTMLElement;
-        if (
-          target.tagName === 'svg' ||
-          target.tagName === 'path' ||
-          (target.tagName === 'span' &&
-            target.className.includes('ant-tag-close-icon'))
-        ) {
-          event.stopPropagation();
-        }
-      };
-
-      if (value !== SELECT_ALL_VALUE && value !== SELECT_FIRST_N_VALUE) {
-        return (
-          <Tag
-            onMouseDown={onPreventMouseDown}
-            tooltipPlacement={tooltipPlacement}
-            {...(props as object)}
-          >
-            {label}
-          </Tag>
-        );
+    const onPreventMouseDown = (event: React.MouseEvent<HTMLElement>) => {
+      // if close icon is clicked, stop propagation to avoid opening the dropdown
+      const target = event.target as HTMLElement;
+      if (
+        target.tagName === 'svg' ||
+        target.tagName === 'path' ||
+        (target.tagName === 'span' &&
+          target.className.includes('ant-tag-close-icon'))
+      ) {
+        event.stopPropagation();
       }
-      return <NoElement />;
     };
+
+    if (value !== SELECT_ALL_VALUE && value !== SELECT_FIRST_N_VALUE) {
+      return (
+        <Tag
+          onMouseDown={onPreventMouseDown}
+          tooltipPlacement={tooltipPlacement}
+          {...(props as object)}
+        >
+          {label}
+        </Tag>
+      );
+    }
+    return <NoElement />;
+  };

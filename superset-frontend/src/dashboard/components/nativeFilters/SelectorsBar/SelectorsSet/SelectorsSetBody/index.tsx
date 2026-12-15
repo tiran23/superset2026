@@ -70,7 +70,10 @@ import {
   restoreOthersEnabled,
   setProductGroupOptions,
 } from '../../../../../reducers/customizeSlice';
-import { mergeStoredByodLayout, canBuildYourOwnDashboard } from '../../../../../features/byod';
+import {
+  mergeStoredByodLayout,
+  canBuildYourOwnDashboard,
+} from '../../../../../features/byod';
 import {
   updateAllChartSwaps,
   updateAllGroupSwaps,
@@ -433,6 +436,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                     ...buildChosenHierarchyObject(resultOptions),
                   },
                   options: resultOptions,
+                  optionsTruncated: false,
                   optionsSource: 'set',
                   hasSelectionWarning: valuesTruncated || selectedTruncated,
                 },
@@ -534,6 +538,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                     ...buildChosenHierarchyObject(resultOptions),
                   },
                   options: resultOptions,
+                  optionsTruncated: false,
                   optionsSource: 'set',
                   hasSelectionWarning: valuesTruncated || selectedTruncated,
                 },
@@ -908,6 +913,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                   ...buildChosenHierarchyObject(resultOptions),
                 },
                 options: resultOptions,
+                optionsTruncated: false,
                 optionsSource: 'selection',
                 hasSelectionWarning: valuesTruncated || selectedTruncated,
               },
@@ -993,6 +999,7 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
                   ...buildChosenHierarchyObject(resultOptions),
                 },
                 options: resultOptions,
+                optionsTruncated: false,
                 optionsSource: 'selection',
                 hasSelectionWarning: valuesTruncated || selectedTruncated,
               },
@@ -1187,7 +1194,9 @@ const SelectorsSetBody = ({ mode }: { mode: SelectionModeType }) => {
               filtersDisabled: factFilters.filtersDisabled,
               filteredProdTags: factFilters.filteredProdTags,
             },
-            byodLayout: canBuildYourOwnDashboard(roles) ? byodLayout : undefined,
+            byodLayout: canBuildYourOwnDashboard(roles)
+              ? byodLayout
+              : undefined,
             othersEnabled: tempOthersEnabled,
             selectionMode: isSelectionMode ? mode : undefined,
           });

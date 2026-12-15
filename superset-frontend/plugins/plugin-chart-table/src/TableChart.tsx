@@ -73,6 +73,17 @@ import DataTable, {
 
 import Styles from './Styles';
 import { formatColumnValue } from './utils/formatValue';
+import {
+  autoWidthsToApply,
+  clampToManualRange,
+  columnBaseWidth,
+  CONDITIONAL_FORMAT_ICON_WIDTH,
+  createTextMeasurer,
+  cssFont,
+  manualColumnWidth,
+  manualWidthRange,
+  resolveColumnKind,
+} from './utils/autoColumnWidth';
 import { PAGE_SIZE_OPTIONS } from './consts';
 import { updateExternalFormData } from './DataTable/utils/externalAPIs';
 import getScrollBarSize from './DataTable/utils/getScrollBarSize';
@@ -352,6 +363,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     columnColorFormatters,
     allowRearrangeColumns = false,
     pinFirstRow = false,
+    excludePinnedRowFromHistogram = false,
     pinFirstCol = false,
     disableLineWrap = false,
     onContextMenu,
@@ -389,6 +401,189 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     additionalSoftChars,
   ]);
 
+  const theme = useTheme();
+  const measureBody = useMemo(
+    () =>
+      createTextMeasurer(
+        cssFont(
+          theme.typography.weights.normal,
+          theme.typography.sizes.s,
+          theme.typography.families.sansSerif,
+        ),
+      ),
+    [theme],
+  );
+  const measureHeader = useMemo(
+    () =>
+      createTextMeasurer(
+        cssFont(
+          700,
+          theme.typography.sizes.s,
+          theme.typography.families.sansSerif,
+        ),
+      ),
+    [theme],
+  );
+  // Bootstrap condensed cells: 5px padding. Header padding-right is reset to 0.
+  // The sort icon sits to the right of the header text, so its width is part
+  // of the column: 4px gap plus the icon itself.
+  const tableBodyChrome = 5 + 5 + 1;
+  const tableHeaderChrome = 5 + 1;
+  const tableHeaderExtra = 4 + 14;
+  const tableMinColumnWidth = Math.ceil(4.3 * theme.typography.sizes.s);
+
+  const autoColumnWidths = useMemo(() => {
+    const hidden = new Set(
+      (columnIndexConfig ?? [])
+        .filter(config => config.hideColumn)
+        .map(config => config.columnIndex),
+    );
+    const visible = columnsMeta
+      .map((column, index) => ({ column, index }))
+      .filter(({ index }) => !hidden.has(logicalIndexByRaw[index] ?? index));
+    // Sticky header reserves a scrollbar gutter, and the chart width passed in
+    // is reduced by another scrollbar before it reaches the table.
+    const availableWidth =
+      width > 0 ? Math.max(0, width - getScrollBarSize() * 2) : 0;
+    const specs = visible.map(({ column, index }) => {
+      const logicalIndex = logicalIndexByRaw[index] ?? index;
+      const indexConfig = (columnIndexConfig ?? []).find(
+        config => config.columnIndex === logicalIndex,
+      );
+      const legacyWidth = Number(column.config?.columnWidth);
+      const hasLegacyWidth = Number.isFinite(legacyWidth) && legacyWidth > 0;
+      const hasIndexManualWidth = manualColumnWidth(indexConfig) != null;
+      const values = data.map(row => row[column.key]);
+      if (totals) {
+        values.push(totals[column.key]);
+      }
+      const kind = resolveColumnKind(
+        {
+          isNumericType: column.dataType === GenericDataType.Numeric,
+          isPercentMetric: column.isPercentMetric,
+          isTemporal: column.dataType === GenericDataType.Temporal,
+          isBoolean: column.dataType === GenericDataType.Boolean,
+        },
+        values,
+      );
+      const columnValueFormatter = indexConfig?.cellValueD3Format
+        ? getNumberFormatter(indexConfig.cellValueD3Format)
+        : undefined;
+      const cells: Array<{ text: string; extra?: number; bold?: boolean }> =
+        data.map(row => {
+          const value = row[column.key];
+          const [isHtml, defaultText] = formatColumnValue(
+            column,
+            value,
+            tableValueFormatter,
+          );
+          const formatted =
+            typeof value === 'number' && columnValueFormatter
+              ? columnValueFormatter(value)
+              : defaultText;
+          const text = isHtml
+            ? String(defaultText).replace(/<[^>]*>/g, '')
+            : String(formatted ?? '');
+          const hasIcon =
+            typeof value === 'number' &&
+            indexConfig?.conditionalFormatting?.some(
+              (cf: ColumnConditionalFormattingConfig) =>
+                getSign(value, cf)?.figure,
+            );
+          return {
+            text,
+            extra: hasIcon ? CONDITIONAL_FORMAT_ICON_WIDTH : 0,
+          };
+        });
+      if (totals) {
+        const totalValue = totals[column.key];
+        if (index === 0) {
+          cells.push({
+            text: String(t('Summary')),
+            extra: 14,
+            bold: true,
+          });
+        } else if (totalValue !== undefined) {
+          const [isHtml, defaultText] = formatColumnValue(column, totalValue);
+          const formatted =
+            typeof totalValue === 'number' && columnValueFormatter
+              ? columnValueFormatter(totalValue)
+              : defaultText;
+          cells.push({
+            text: isHtml
+              ? String(defaultText).replace(/<[^>]*>/g, '')
+              : String(formatted ?? ''),
+            bold: true,
+          });
+        }
+      }
+      // Текст с переносом занимает самое длинное слово, без переноса — всю
+      // строку, иначе хвост обрезается многоточием. Числа меряются целиком
+      // в любом режиме.
+      const measureContent = (contentKind: typeof kind) =>
+        columnBaseWidth({
+          kind: disableLineWrap ? 'numeric' : contentKind,
+          headerText: String(column.label ?? ''),
+          cells,
+          measure: measureBody,
+          measureBold: measureHeader,
+          headerExtra: tableHeaderExtra,
+          headerChrome: tableHeaderChrome,
+          bodyChrome: tableBodyChrome,
+          minWidth: tableMinColumnWidth,
+        });
+      // Старая ширина столбца рисуется как есть (ручной диапазон её только
+      // зажимает), автоподбор её лишь резервирует. Она задаёт ширину
+      // содержимого заголовка: при переносе строк (обычная раскладка таблицы)
+      // сверху добавляется отступ ячейки, без переноса включается
+      // table-layout: fixed, и колонка ровно этой ширины.
+      if (hasLegacyWidth) {
+        const legacyChrome = disableLineWrap ? 0 : tableHeaderChrome;
+        const manualWidth =
+          clampToManualRange(legacyWidth, indexConfig) + legacyChrome;
+        return { kind, manualWidth, baseWidth: manualWidth };
+      }
+      // Ручной диапазон: ширина по содержимому, зажатая в мин/макс. Она
+      // применяется точно, как у авто-колонок, и остаток не забирает.
+      if (hasIndexManualWidth) {
+        return {
+          kind,
+          grow: false,
+          baseWidth: clampToManualRange(measureContent(kind), indexConfig),
+        };
+      }
+      return {
+        kind,
+        // Additional product attributes are not in column_index_config.
+        // Size them by content and keep leftover space off them, otherwise
+        // the only unconfigured column absorbs the whole chart width.
+        grow: logicalIndex < 0 ? false : undefined,
+        baseWidth: measureContent(kind),
+      };
+    });
+    const applied = autoWidthsToApply(specs, availableWidth);
+    const byIndex: Array<number | undefined> = [];
+    visible.forEach(({ index }, visibleIndex) => {
+      byIndex[index] = applied[visibleIndex];
+    });
+    return byIndex;
+  }, [
+    columnIndexConfig,
+    columnsMeta,
+    data,
+    disableLineWrap,
+    logicalIndexByRaw,
+    measureBody,
+    measureHeader,
+    tableBodyChrome,
+    tableHeaderChrome,
+    tableHeaderExtra,
+    tableMinColumnWidth,
+    tableValueFormatter,
+    totals,
+    width,
+  ]);
+
   const timestampFormatter = useCallback(
     value => getTimeFormatterForGranularity(timeGrain)(value),
     [timeGrain],
@@ -399,7 +594,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   });
   // keep track of whether column order changed, so that column widths can too
   const [columnOrderToggle, setColumnOrderToggle] = useState(false);
-  const theme = useTheme();
 
   // only take relevant page size options
   const pageSizeOptions = useMemo(() => {
@@ -409,10 +603,19 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     ) as SizeOption[];
   }, [data.length, rowCount, serverPagination]);
 
+  // закреплённая строка (100% продукт/рынок) не участвует в шкале гистограмм
+  // и рисуется без бара - так же, как в Excel-выгрузке. DataTable закрепляет
+  // первую запись запроса и только без серверной пагинации
+  const histogramSkippedRow =
+    pinFirstRow && excludePinnedRowFromHistogram && !serverPagination
+      ? data[0]
+      : undefined;
+
   const getValueRange = useCallback(
     function getValueRange(key: string, alignPositiveNegative: boolean) {
-      if (typeof data?.[0]?.[key] === 'number') {
-        const nums = data.map(row => row[key]) as number[];
+      const scaleRows = histogramSkippedRow ? data.slice(1) : data;
+      if (typeof scaleRows?.[0]?.[key] === 'number') {
+        const nums = scaleRows.map(row => row[key]) as number[];
         return (
           alignPositiveNegative
             ? [0, d3Max(nums.map(Math.abs))]
@@ -421,7 +624,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       }
       return null;
     },
-    [data],
+    [data, histogramSkippedRow],
   );
 
   const isActiveFilterValue = useCallback(
@@ -588,12 +791,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         : Number(config.columnWidth);
       const shouldWrapByWidth = Boolean(columnIndexConfigItem?.customWidth);
       const customWidthClassName = shouldWrapByWidth ? 'dt-custom-width' : '';
+      // 0 и пустое поле значат «не задано»: максимум 0 схлопнул бы колонку
+      // при замере в useSticky.
+      const customWidthRange = manualWidthRange(columnIndexConfigItem);
       const minCustomWidth = shouldWrapByWidth
-        ? columnIndexConfigItem?.minWidth ?? 0
+        ? customWidthRange.min ?? 0
         : undefined;
-      const maxCustomWidth = shouldWrapByWidth
-        ? columnIndexConfigItem?.maxWidth
-        : undefined;
+      const maxCustomWidth = customWidthRange.max;
       const constrainedColumnWidth =
         typeof columnWidth === 'number'
           ? Math.min(
@@ -602,6 +806,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             )
           : undefined;
       const widthHint = constrainedColumnWidth ?? columnWidth;
+      const autoWidth = autoColumnWidths[i];
+      // Точную ширину из автоподбора получают все колонки, кроме колонок
+      // со старой шириной. У ручного диапазона это содержимое в его границах.
+      const appliedAutoWidth = !(
+        Number.isFinite(Number(columnWidth)) && Number(columnWidth) > 0
+      )
+        ? autoWidth
+        : undefined;
       const columnValueFormatter = columnIndexConfigItem?.cellValueD3Format
         ? getNumberFormatter(columnIndexConfigItem.cellValueD3Format)
         : undefined;
@@ -621,8 +833,19 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           sharedStyle.width = constrainedColumnWidth;
         }
         sharedStyle.whiteSpace = 'normal';
+        // Слово длиннее максимума колонки переносится по буквам, иначе
+        // налезает на соседнюю колонку.
         sharedStyle.overflowWrap = 'anywhere';
-        sharedStyle.wordBreak = 'break-word';
+        sharedStyle.wordBreak = 'normal';
+      }
+      if (appliedAutoWidth != null) {
+        sharedStyle.width = appliedAutoWidth;
+        sharedStyle.minWidth = appliedAutoWidth;
+        sharedStyle.maxWidth = appliedAutoWidth;
+        sharedStyle.boxSizing = 'border-box';
+        if (isNumeric || isPercentMetric) {
+          sharedStyle.whiteSpace = 'nowrap';
+        }
       }
 
       const alignPositiveNegative =
@@ -666,7 +889,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                 ? { width: constrainedColumnWidth }
                 : {}),
             }
-          : {}),
+          : appliedAutoWidth != null
+            ? {
+                width: appliedAutoWidth,
+                minWidth: appliedAutoWidth,
+                maxWidth: appliedAutoWidth,
+              }
+            : {}),
         // must use custom accessor to allow `.` in column names
         // typing is incorrect in current version of `@types/react-table`
         // so we ask TS not to check.
@@ -714,23 +943,33 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             text-align: ${sharedStyle.textAlign};
             white-space: ${shouldWrapByWidth
               ? 'normal'
-              : value instanceof Date
+              : appliedAutoWidth != null && (isNumeric || isPercentMetric)
                 ? 'nowrap'
-                : undefined};
+                : value instanceof Date
+                  ? 'nowrap'
+                  : undefined};
             position: relative;
             background: ${backgroundColor || undefined};
-            min-width: ${columnIndexConfigItem?.customWidth &&
-            columnIndexConfigItem?.minWidth !== undefined
-              ? `${columnIndexConfigItem.minWidth}px`
-              : columnIndexConfigItem?.customWidth
-                ? '0px'
-                : undefined};
-            max-width: ${columnIndexConfigItem?.customWidth &&
-            columnIndexConfigItem?.maxWidth
-              ? `${columnIndexConfigItem.maxWidth}px`
+            box-sizing: ${appliedAutoWidth != null ? 'border-box' : undefined};
+            width: ${appliedAutoWidth != null
+              ? `${appliedAutoWidth}px`
               : undefined};
+            min-width: ${appliedAutoWidth != null
+              ? `${appliedAutoWidth}px`
+              : columnIndexConfigItem?.customWidth &&
+                  columnIndexConfigItem?.minWidth !== undefined
+                ? `${columnIndexConfigItem.minWidth}px`
+                : columnIndexConfigItem?.customWidth
+                  ? '0px'
+                  : undefined};
+            max-width: ${appliedAutoWidth != null
+              ? `${appliedAutoWidth}px`
+              : columnIndexConfigItem?.customWidth &&
+                  columnIndexConfigItem?.maxWidth
+                ? `${columnIndexConfigItem.maxWidth}px`
+                : undefined};
             overflow-wrap: ${shouldWrapByWidth ? 'anywhere' : undefined};
-            word-break: ${shouldWrapByWidth ? 'break-word' : undefined};
+            word-break: ${shouldWrapByWidth ? 'normal' : undefined};
             border-left: ${columnIndexConfigItem?.borderLeft
               ? `2px solid ${theme.colors.grayscale.base}`
               : undefined};
@@ -745,6 +984,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             top: 0;
             ${valueRange &&
             columnIndexConfigItem?.showHistogram &&
+            row.original !== histogramSkippedRow &&
             `
                 width: ${`${cellWidth({
                   value: value as number,
@@ -830,14 +1070,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                               width: widthHint,
                               whiteSpace: 'normal',
                               overflowWrap: 'anywhere',
-                              wordBreak: 'break-word',
+                              wordBreak: 'normal',
                             }
                           : { width: widthHint }
                         : shouldWrapByWidth
                           ? {
                               whiteSpace: 'normal',
                               overflowWrap: 'anywhere',
-                              wordBreak: 'break-word',
+                              wordBreak: 'normal',
                             }
                           : undefined
                     }
@@ -895,14 +1135,14 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                             width: widthHint,
                             whiteSpace: 'normal',
                             overflowWrap: 'anywhere',
-                            wordBreak: 'break-word',
+                            wordBreak: 'normal',
                           }
                         : { width: widthHint }
                       : shouldWrapByWidth
                         ? {
                             whiteSpace: 'normal',
                             overflowWrap: 'anywhere',
-                            wordBreak: 'break-word',
+                            wordBreak: 'normal',
                           }
                         : undefined
                   }
@@ -921,7 +1161,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                         : sharedStyle.textAlign === 'right'
                           ? 'flex-end'
                           : 'flex-start',
-                    wordBreak: 'break-all',
+                    wordBreak: 'normal',
                   }}
                 >
                   {formattedCellText}
@@ -965,11 +1205,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             })}
           >
             {/* can't use `columnWidth &&` because it may also be zero */}
-            {widthHint ? (
+            {widthHint || appliedAutoWidth != null ? (
               // column width hint
               <div
                 style={{
-                  width: widthHint,
+                  width: appliedAutoWidth ?? widthHint,
                   height: 0.01,
                 }}
               />
@@ -977,39 +1217,41 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             <div
               data-column-name={col.id}
               css={{
-                display: 'flex',
-                alignItems: 'flex-start',
+                display: 'block',
                 maxWidth: '100%',
                 minWidth: 0,
-                flexWrap: 'nowrap',
-                gap: '4px',
+                paddingRight: tableHeaderExtra,
               }}
             >
               <span
                 data-column-name={col.id}
                 css={{
-                  flex: '1 1 auto',
-                  whiteSpace:
-                    shouldWrapByWidth || disableLineWrap ? 'normal' : 'nowrap',
-                  overflowWrap:
-                    shouldWrapByWidth || disableLineWrap
-                      ? 'anywhere'
-                      : undefined,
-                  wordBreak:
-                    shouldWrapByWidth || disableLineWrap
-                      ? 'break-word'
-                      : undefined,
-                  overflow:
-                    shouldWrapByWidth || disableLineWrap ? 'visible' : 'hidden',
-                  textOverflow:
-                    shouldWrapByWidth || disableLineWrap ? 'clip' : 'ellipsis',
-                  minWidth: 0,
+                  display: 'block',
+                  whiteSpace: 'normal',
+                  // В ручной колонке слово заголовка длиннее максимума
+                  // переносится по буквам.
+                  overflowWrap: shouldWrapByWidth ? 'anywhere' : 'normal',
+                  wordBreak: 'normal',
+                  overflow: 'visible',
                 }}
               >
                 {label}
               </span>
-              <SortIcon column={col} />
             </div>
+            <span
+              css={css`
+                position: absolute;
+                top: 50%;
+                right: 0;
+                transform: translateY(-50%);
+                line-height: 1;
+                & svg {
+                  margin: 0;
+                }
+              `}
+            >
+              <SortIcon column={col} />
+            </span>
           </th>
         ),
         Footer: totals ? (
@@ -1060,6 +1302,8 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       columnOrderToggle,
       disableLineWrap,
       logicalIndexByRaw,
+      histogramSkippedRow,
+      autoColumnWidths,
     ],
   );
   const columnsToDrop = columnIndexConfig

@@ -1,12 +1,18 @@
 import { css, styled, t } from '@superset-ui/core';
-import React, { memo, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { StyledModal } from 'src/components/Modal';
 import ErrorBoundary from 'src/components/ErrorBoundary';
-import { useDispatch } from 'react-redux';
-import Tabs from 'src/components/Tabs';
+import { useDispatch, useSelector } from 'react-redux';
+import {
+  setFactFilterDatasource,
+  setFactFilterSettings,
+} from 'src/dashboard/reducers/customizeSlice';
+import { RootState } from 'src/dashboard/types';
 import Footer from '../../../components/Footer/Footer';
-import { FactFilterSettings } from './FactFilterSettings';
-import { FactFilterOptions } from './FactFilterOptions';
+import {
+  FactFilterSettings,
+  FactFilterSettingsDraft,
+} from './FactFilterSettings';
 
 const MODAL_MARGIN = 16;
 const MIN_WIDTH = 1200;
@@ -48,10 +54,46 @@ export const Modal = memo(
     onSave, // className,
   }: ModalProps) => {
     const dispatch = useDispatch();
+    const { filterDatasource, filtersSettings } = useSelector(
+      (state: RootState) => state.customizeOptions.factFilters,
+    );
+    const [draft, setDraft] = useState<FactFilterSettingsDraft>({
+      filterDatasource,
+      filtersSettings,
+    });
 
     const [saveAlertVisible, setSaveAlertVisible] = useState<boolean>(false);
 
     const modalTitle = t('Fact filter settings');
+    const canSave =
+      Boolean(draft.filterDatasource) &&
+      draft.filtersSettings.length > 0 &&
+      draft.filtersSettings.every(
+        ({ filtedFact, periodSelection }) =>
+          filtedFact.length > 0 && periodSelection.length > 0,
+      );
+
+    useEffect(() => {
+      if (!isOpen) {
+        setDraft({ filterDatasource, filtersSettings });
+      }
+    }, [isOpen, filterDatasource, filtersSettings]);
+
+    const handleSave = () => {
+      if (!canSave) {
+        return;
+      }
+      if (
+        draft.filterDatasource &&
+        draft.filterDatasource !== filterDatasource
+      ) {
+        dispatch(setFactFilterDatasource(draft.filterDatasource));
+      }
+      if (draft.filtersSettings !== filtersSettings) {
+        dispatch(setFactFilterSettings(draft.filtersSettings));
+      }
+      onSave();
+    };
 
     const resetForm = () => {
       setSaveAlertVisible(false);
@@ -73,9 +115,7 @@ export const Modal = memo(
         maskClosable={false}
         destroyOnClose
         onCancel={handleCancel}
-        onOk={() => {
-          onSave();
-        }}
+        onOk={handleSave}
         centered
         footer={
           <div
@@ -89,8 +129,8 @@ export const Modal = memo(
               applyTitle={t('Save')}
               onDismiss={() => setSaveAlertVisible(false)}
               onCancel={handleCancel}
-              handleSave={onSave}
-              canSave
+              handleSave={handleSave}
+              canSave={canSave}
               saveAlertVisible={saveAlertVisible}
               onConfirmCancel={handleConfirmCancel}
             />
@@ -99,7 +139,7 @@ export const Modal = memo(
       >
         <ErrorBoundary>
           <StyledModalBody>
-            <FactFilterSettings />
+            <FactFilterSettings draft={draft} setDraft={setDraft} />
           </StyledModalBody>
         </ErrorBoundary>
       </StyledModalWrapper>

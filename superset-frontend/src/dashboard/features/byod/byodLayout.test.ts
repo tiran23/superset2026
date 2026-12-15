@@ -12,6 +12,7 @@ import {
   clampSelectorOptionsToQuantity,
   getByodSelectorSelectionUpdates,
   getClampedSelectorOptionsForByod,
+  getDisplayedSlotLimit,
   getSelectorQuantityForDimension,
   inferByodLayout,
   inspectByodCharts,
@@ -266,7 +267,7 @@ describe('inferByodLayout', () => {
 
     expect(layout.vizType).toBe('bubble-custom');
     expect(layout.slots.entity).toEqual(['product']);
-    expect(layout.slots.series).toBeUndefined();
+    expect(layout.slots.series).toEqual(['market']);
     expect(layout.groupByPeriod).toBe(true);
     expect(layout.showComparisonPeriod).toBe(false);
   });
@@ -416,6 +417,66 @@ describe('applyByodLayoutToFormData', () => {
     );
   });
 
+  it('writes both x axes without a series dimension', () => {
+    const layout = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'bar-custom-stack',
+      slots: {
+        axis: ['period'],
+        axis2: ['market'],
+        dimension: [],
+      },
+    });
+
+    expect(
+      applyByodLayoutToFormData(
+        {
+          viz_type: 'bar-custom-stack',
+          metric: volumeMetric,
+        },
+        layout,
+        4,
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        x_axis: BYOD_PERIOD_COLUMN,
+        groupby: [BYOD_MARKET_COLUMN],
+        stackByDimension: true,
+        stackDimension: BYOD_MARKET_COLUMN.label,
+      }),
+    );
+  });
+
+  it('writes a regular bar when axis 2 is empty and several dimensions are set', () => {
+    const layout = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'bar-custom-stack',
+      slots: {
+        axis: ['period'],
+        axis2: [],
+        dimension: ['product', 'market'],
+      },
+    });
+
+    expect(
+      applyByodLayoutToFormData(
+        {
+          viz_type: 'bar-custom-stack',
+          metric: volumeMetric,
+        },
+        layout,
+        5,
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        x_axis: BYOD_PERIOD_COLUMN,
+        groupby: [BYOD_PRODUCT_COLUMN, BYOD_MARKET_COLUMN],
+        stackByDimension: false,
+        stackDimension: undefined,
+      }),
+    );
+  });
+
   it('turns off stacked bar second axis when axis 2 is empty', () => {
     const layout = createEmptyByodLayout({
       enabled: true,
@@ -450,7 +511,7 @@ describe('applyByodLayoutToFormData', () => {
     );
   });
 
-  it('writes bubble entity and leaves the chart series untouched', () => {
+  it('writes bubble entity and dimension', () => {
     const layout = createEmptyByodLayout({
       enabled: true,
       vizType: 'bubble-custom',
@@ -473,7 +534,7 @@ describe('applyByodLayoutToFormData', () => {
     ).toEqual(
       expect.objectContaining({
         entity: BYOD_MARKET_COLUMN,
-        series: marketColumn,
+        series: BYOD_PERIOD_COLUMN,
         x: volumeMetric,
         y: shareMetric,
         size: volumeMetric,
@@ -481,7 +542,7 @@ describe('applyByodLayoutToFormData', () => {
     );
   });
 
-  it('keeps the chart series when the bubble dimension slot is hidden', () => {
+  it('clears the bubble dimension when the slot is empty', () => {
     const layout = createEmptyByodLayout({
       enabled: true,
       vizType: 'bubble-custom',
@@ -501,7 +562,7 @@ describe('applyByodLayoutToFormData', () => {
     ).toEqual(
       expect.objectContaining({
         entity: BYOD_PRODUCT_COLUMN,
-        series: marketColumn,
+        series: undefined,
       }),
     );
   });
@@ -608,6 +669,48 @@ describe('validateByodLayout', () => {
             axis: ['period'],
             axis2: ['market'],
             dimension: ['product'],
+          },
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      canApplyByodLayout(
+        createEmptyByodLayout({
+          enabled: true,
+          vizType: 'bar-custom-stack',
+          slots: {
+            axis: ['period'],
+            axis2: [],
+            dimension: ['product', 'market'],
+          },
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      canApplyByodLayout(
+        createEmptyByodLayout({
+          enabled: true,
+          vizType: 'bar-custom-stack',
+          slots: {
+            axis: ['period'],
+            axis2: ['market'],
+            dimension: [],
+          },
+        }),
+      ),
+    ).toBe(true);
+
+    expect(
+      canApplyByodLayout(
+        createEmptyByodLayout({
+          enabled: true,
+          vizType: 'bar-custom-stack',
+          slots: {
+            axis: ['period'],
+            axis2: [],
+            dimension: [],
           },
         }),
       ),
@@ -764,6 +867,26 @@ describe('stored BYOD layout', () => {
     ).toBeNull();
   });
 
+  it('keeps the chart bubble dimension when an older layout has no series slot', () => {
+    const current = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'bubble-custom',
+      slots: { entity: ['product'], series: ['market'] },
+    });
+
+    const restored = mergeStoredByodLayout(current, {
+      vizType: 'bubble-custom',
+      slots: { entity: ['period'] },
+      groupByPeriod: true,
+      showComparisonPeriod: false,
+    });
+
+    expect(restored?.slots).toEqual({
+      entity: ['period'],
+      series: ['market'],
+    });
+  });
+
   it('restores the same dimension into mixed timeseries Query A and B', () => {
     const current = createEmptyByodLayout({
       enabled: true,
@@ -905,18 +1028,44 @@ describe('layoutOps', () => {
     ]);
   });
 
-  it('swaps fields when a single-value slot receives a field from another slot', () => {
+  it('keeps existing dimensions when a multi-value slot receives another field', () => {
     const layout = createEmptyByodLayout({
       vizType: 'echarts_timeseries_bar',
       slots: { axis: ['market'], dimension: ['product'] },
     });
 
     const next = moveDimensionToSlot(layout, 'market', 'dimension', 'axis');
-    expect(next.slots.axis).toEqual(['product']);
-    expect(next.slots.dimension).toEqual(['market']);
+    expect(next.slots.axis).toEqual([]);
+    expect(next.slots.dimension).toEqual(['product', 'market']);
     expect(unusedDimensions(next, ['market', 'product', 'period'])).toEqual([
       'period',
     ]);
+  });
+
+  it('keeps several dimensions on a stacked bar when the second axis is empty', () => {
+    const layout = createEmptyByodLayout({
+      vizType: 'bar-custom-stack',
+      slots: { axis: ['period'], axis2: [], dimension: ['product'] },
+    });
+
+    const next = moveDimensionToSlot(layout, 'market', 'dimension');
+    expect(next.slots).toEqual({
+      axis: ['period'],
+      axis2: [],
+      dimension: ['product', 'market'],
+    });
+  });
+
+  it('caps a dimension slot at the developer limit and swaps when the limit is one', () => {
+    const layout = createEmptyByodLayout({
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['market'], dimension: ['product'] },
+      fieldPolicy: { dimension: { limit: 1 } },
+    });
+
+    const next = moveDimensionToSlot(layout, 'market', 'dimension', 'axis');
+    expect(next.slots.axis).toEqual(['product']);
+    expect(next.slots.dimension).toEqual(['market']);
   });
 
   it('keeps the third slot when two single-value slots swap', () => {
@@ -943,7 +1092,7 @@ describe('layoutOps', () => {
     expect(next.slots).toEqual({ axis: [], dimension: ['market'] });
   });
 
-  it('drops the previous field when the source slot is unknown', () => {
+  it('adds the field to a multi-value slot when the source slot is unknown', () => {
     const layout = createEmptyByodLayout({
       vizType: 'echarts_timeseries_bar',
       slots: { axis: ['market'], dimension: ['product'] },
@@ -951,14 +1100,13 @@ describe('layoutOps', () => {
 
     const next = moveDimensionToSlot(layout, 'market', 'dimension');
     expect(next.slots.axis).toEqual([]);
-    expect(next.slots.dimension).toEqual(['market']);
+    expect(next.slots.dimension).toEqual(['product', 'market']);
     expect(unusedDimensions(next, ['market', 'product', 'period'])).toEqual([
-      'product',
       'period',
     ]);
   });
 
-  it('swaps mixed timeseries query slots that share a dimension', () => {
+  it('copies a shared dimension into the other mixed timeseries query', () => {
     const layout = createEmptyByodLayout({
       vizType: 'mixed_timeseries',
       slots: {
@@ -976,8 +1124,8 @@ describe('layoutOps', () => {
     );
     expect(next.slots).toEqual({
       axis: ['period'],
-      dimension: ['market'],
-      dimensionB: ['product'],
+      dimension: ['product', 'market'],
+      dimensionB: ['market'],
     });
   });
 
@@ -1035,5 +1183,90 @@ describe('layoutOps', () => {
       { sliceId: 1, facts: [{ columnName: 'V_CUR' }] },
       { sliceId: 2, facts: [] },
     ]);
+  });
+
+  it('does not move entities into or out of a locked slot', () => {
+    const layout = createEmptyByodLayout({
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['product'], dimension: [] },
+      fieldPolicy: { axis: { access: 'readonly' } },
+    });
+
+    expect(
+      moveDimensionToSlot(layout, 'market', 'axis', null).slots.axis,
+    ).toEqual(['product']);
+    expect(
+      moveDimensionToSlot(layout, 'product', null, 'axis').slots.axis,
+    ).toEqual(['product']);
+  });
+});
+
+describe('developer field policy', () => {
+  it('blocks apply until a developer-required slot is filled', () => {
+    const empty = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['product'], dimension: [] },
+      fieldPolicy: { dimension: { required: true } },
+    });
+    expect(canApplyByodLayout(empty)).toBe(false);
+
+    const filled = moveDimensionToSlot(empty, 'market', 'dimension');
+    expect(canApplyByodLayout(filled)).toBe(true);
+  });
+
+  it('shows a capacity hint only for limits of one or two', () => {
+    expect(getDisplayedSlotLimit('echarts_timeseries_bar', 'axis')).toBe(1);
+    expect(
+      getDisplayedSlotLimit('echarts_timeseries_bar', 'dimension', {
+        dimension: { limit: 2 },
+      }),
+    ).toBe(2);
+    expect(getDisplayedSlotLimit('echarts_timeseries_bar', 'dimension')).toBe(
+      null,
+    );
+    expect(
+      getDisplayedSlotLimit('custom_pivot_table', 'column', {
+        column: { limit: 'multiple' },
+      }),
+    ).toBeNull();
+  });
+
+  it('counts inherited entities toward the developer limit', () => {
+    const layout = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['period'], dimension: ['market', 'product'] },
+      fieldPolicy: { dimension: { limit: 1 } },
+    });
+
+    expect(validateByodLayout(layout)).toEqual(
+      expect.objectContaining({
+        valid: false,
+        overLimitSlots: ['dimension'],
+      }),
+    );
+  });
+
+  it('keeps every chart entity in a locked slot when restoring a user layout', () => {
+    const current = createEmptyByodLayout({
+      enabled: true,
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['product'], dimension: ['market'] },
+      fieldPolicy: { axis: { access: 'hidden' }, dimension: { limit: 1 } },
+    });
+
+    const restored = mergeStoredByodLayout(current, {
+      vizType: 'echarts_timeseries_bar',
+      slots: { axis: ['period'], dimension: ['market', 'product'] },
+      groupByPeriod: true,
+      showComparisonPeriod: false,
+    });
+
+    expect(restored?.slots).toEqual({
+      axis: ['product'],
+      dimension: ['market'],
+    });
+    expect(restored?.fieldPolicy.axis?.access).toBe('hidden');
   });
 });

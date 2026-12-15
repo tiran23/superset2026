@@ -1,3 +1,4 @@
+import { ProductBaseType } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/types';
 import {
   FilterField,
   FilterFieldType,
@@ -6,6 +7,11 @@ import {
 } from './types';
 
 export const MY_SAVES_PATH = '/my-saves/';
+
+export const PRODUCT_TYPE_LABELS: Record<ProductBaseType, string> = {
+  basic: 'Basic Mode',
+  advanced: 'Advanced Mode',
+};
 
 export const MY_SAVES_TABS = {
   sets: { path: `${MY_SAVES_PATH}sets/`, label: 'Sets' },
@@ -30,7 +36,7 @@ export const SORT_LABELS: Record<SavesSortKey, string> = {
   dashboard: 'By dashboard',
   slug: 'By dashboard code',
   value_type: 'By selector type',
-  order: 'By order',
+  order: 'By base',
 };
 
 // Порядок как в меню; вкладки добавляют свои ключи
@@ -49,15 +55,15 @@ const NAME_FIELD: FilterField = {
 };
 
 const COMMON_FILTER_FIELDS: FilterField[] = [
-  { key: 'order', label: 'Order', type: 'text' },
+  { key: 'order', label: 'Base', type: 'text' },
   { key: 'company', label: 'Company', type: 'text' },
   { key: 'owner', label: 'Author', type: 'text' },
   { key: 'updated_at', label: 'Modified at', type: 'dateTime' },
-  { key: 'is_mine', label: 'Is mine', type: 'simplifiedFlag' },
-  { key: 'is_shared', label: 'Shared with all', type: 'simplifiedFlag' },
+  { key: 'is_mine', label: 'My', type: 'simplifiedFlag' },
+  { key: 'is_shared', label: 'Shared', type: 'simplifiedFlag' },
   {
     key: 'is_shared_internal',
-    label: 'Shared with internal users',
+    label: 'Shared internally',
     type: 'simplifiedFlag',
   },
   { key: 'available', label: 'Is available', type: 'simplifiedFlag' },
@@ -74,7 +80,7 @@ const OWNERSHIP_QUICK_FILTERS: QuickFilterGroup = {
   field: 'is_mine',
   chips: [
     { key: 'mine', label: 'My', operator: 'is true' },
-    { key: 'common', label: 'Common', operator: 'is false' },
+    { key: 'common', label: 'Shared', operator: 'is false' },
   ],
 };
 

@@ -3,24 +3,23 @@ import { useSelector } from 'react-redux';
 import { t } from '@superset-ui/core';
 import { RootState } from 'src/dashboard/types';
 import { findPermission } from 'src/utils/findPermission';
-import { ProductBaseType } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/types';
 import { getCustomProduct } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/api/customProductsApi';
 import { fromResponse } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
 import SetPreview from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorsSet/SelectorsSetBody/ui/SetPreview';
 import { customProductsApi } from '../api';
-import { filterFieldsWith, quickFiltersWith, sortKeysWith } from '../constants';
+import {
+  filterFieldsWith,
+  PRODUCT_TYPE_LABELS,
+  quickFiltersWith,
+  sortKeysWith,
+} from '../constants';
 import { MetaField } from '../components/MetaField';
 import { SavesTab } from '../components/SavesTab';
 import { CustomProductSaveItem, SavesTabConfig } from '../types';
 
-const PRODUCT_TYPE_LABELS: Record<ProductBaseType, string> = {
-  basic: 'Basic Mode',
-  advanced: 'Advanced Mode',
-};
-
 const FILTER_FIELDS = filterFieldsWith({
   key: 'product_base_type',
-  label: 'Type',
+  label: 'Constructor type',
   type: 'enum',
   options: Object.entries(PRODUCT_TYPE_LABELS).map(([value, label]) => ({
     value,
@@ -66,7 +65,7 @@ export const CustomProductsTab = ({
       quickFilters: QUICK_FILTERS,
       renderDetails: item => (
         <MetaField
-          label={t('Type')}
+          label={t('Constructor type')}
           value={t(PRODUCT_TYPE_LABELS[item.productBaseType])}
         />
       ),

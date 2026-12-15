@@ -164,13 +164,14 @@ function mapStateToProps(
   formData.basicSelected100Products = basicSelected100Products;
 
   formData.additional_product_levels = formData.show_product_attribute_columns
-    ? (customizeOptions?.additionalProductLevels ?? [])
+    ? customizeOptions?.additionalProductLevels ?? []
     : [];
-  formData.additional_product_attributes = formData.show_product_attribute_columns
-    ? (customizeOptions?.productAttributes ?? [])
-    : [];
+  formData.additional_product_attributes =
+    formData.show_product_attribute_columns
+      ? customizeOptions?.productAttributes ?? []
+      : [];
   formData.additional_soft_chars = formData.show_product_attribute_columns
-    ? (customizeOptions?.additionalSoftChars ?? [])
+    ? customizeOptions?.additionalSoftChars ?? []
     : [];
 
   let newFormData = formData;

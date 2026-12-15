@@ -151,8 +151,8 @@ test('Should render default props', () => {
 
   renderWrapper(props);
   expect(
-    screen.getByRole('menuitem', { name: 'Enter fullscreen' }),
-  ).toBeInTheDocument();
+    screen.queryByRole('menuitem', { name: 'Enter fullscreen' }),
+  ).not.toBeInTheDocument();
   expect(
     screen.getByRole('menuitem', { name: /Force refresh/ }),
   ).toBeInTheDocument();
@@ -284,15 +284,6 @@ test('Should "Force refresh"', () => {
   expect(props.forceRefresh).toBeCalledTimes(1);
   expect(props.forceRefresh).toBeCalledWith(371, 26);
   expect(props.addSuccessToast).toBeCalledTimes(1);
-});
-
-test('Should "Enter fullscreen"', () => {
-  const props = createProps();
-  renderWrapper(props);
-
-  expect(props.handleToggleFullSize).toBeCalledTimes(0);
-  userEvent.click(screen.getByText('Enter fullscreen'));
-  expect(props.handleToggleFullSize).toBeCalledTimes(1);
 });
 
 test('Drill to detail modal is under featureflag', () => {

@@ -403,6 +403,22 @@ function ChartList(props: ChartListProps) {
       {
         Cell: ({
           row: {
+            original: { dashboards = [] },
+          },
+        }: any) =>
+          dashboards
+            .map((dashboard: any) => dashboard.slug)
+            .filter(Boolean)
+            .join(', '),
+        Header: t('Dashboard slugs'),
+        accessor: 'dashboards',
+        id: 'dashboard_slugs',
+        disableSortBy: true,
+        size: 'xxl',
+      },
+      {
+        Cell: ({
+          row: {
             original: { tags = [] },
           },
         }: any) => (

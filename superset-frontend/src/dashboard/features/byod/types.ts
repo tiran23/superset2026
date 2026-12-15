@@ -10,6 +10,25 @@ export type ByodSlot =
   | 'entity'
   | 'series';
 
+/** How many entities a business user may place in a slot that can hold more than one. */
+export type ByodSlotLimit = 1 | 2 | 'multiple';
+
+/** Whether the business user can change a slot in the dashboard layout. */
+export type ByodSlotAccess = 'editable' | 'hidden' | 'readonly';
+
+export interface ByodSlotPolicy {
+  /** Ignored for slots the chart itself limits to one entity. */
+  limit?: ByodSlotLimit;
+  /**
+   * Developer-imposed required flag.
+   * Slots the chart cannot render without stay required either way.
+   */
+  required?: boolean;
+  access?: ByodSlotAccess;
+}
+
+export type ByodFieldPolicy = Partial<Record<ByodSlot, ByodSlotPolicy>>;
+
 export const BYOD_SELECTOR_TYPE = 'byod_layout';
 
 export const BYOD_VIZ_TYPES_WAVE_1 = [
@@ -56,7 +75,11 @@ export interface ByodLayoutState {
   slots: Partial<Record<ByodSlot, ByodDimension[]>>;
   groupByPeriod: boolean;
   showComparisonPeriod: boolean;
+  /** Период сравнения −1: включает и расчёт, и показ на всех графиках. */
+  showComparisonPeriodPrev: boolean;
   chartFacts: ByodChartFacts[];
+  /** Developer rules for the business-user layout. Not part of a saved user layout. */
+  fieldPolicy: ByodFieldPolicy;
 }
 
 export interface ByodChartSource {
@@ -67,7 +90,8 @@ export interface ByodChartSource {
 export type ByodLayoutValidationError =
   | 'empty_chart_facts'
   | 'duplicate_facts'
-  | 'missing_required_slots';
+  | 'missing_required_slots'
+  | 'slot_over_limit';
 
 export interface ByodLayoutValidation {
   valid: boolean;
@@ -75,4 +99,5 @@ export interface ByodLayoutValidation {
   duplicateColumnNames: string[];
   emptySliceIds: number[];
   missingRequiredSlots: ByodSlot[];
+  overLimitSlots: ByodSlot[];
 }

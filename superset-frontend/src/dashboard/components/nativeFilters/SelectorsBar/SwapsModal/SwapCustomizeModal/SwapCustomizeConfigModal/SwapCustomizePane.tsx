@@ -17,6 +17,8 @@ interface Props {
 }
 
 const Container = styled.div`
+  min-height: 0;
+  min-width: 0;
   display: flex;
   height: 100%;
   width: 100%;
@@ -26,15 +28,19 @@ const ContentHolder = styled.div`
   width: 50%;
   display: flex;
   flex-direction: column;
-  overflow-x: auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid ${({ theme }) => theme.colors.grayscale.light2};
 `;
 
 const TitlesContainer = styled.div`
+  min-width: 0;
   width: 50%;
 `;
 
 const StyledTabTitle = styled.div`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;

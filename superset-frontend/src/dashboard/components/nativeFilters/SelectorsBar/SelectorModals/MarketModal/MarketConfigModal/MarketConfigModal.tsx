@@ -49,7 +49,17 @@ const StyledModalWrapper = styled(StyledModal)<{ expanded: boolean }>`
   }
 
   .ant-modal-body {
-    padding: 0px;
+    display: flex;
+    flex-direction: column;
+    height: 550px;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .ant-modal-header,
+  .ant-modal-footer {
+    flex: 0 0 auto;
   }
 
   ${({ expanded }) =>
@@ -66,9 +76,11 @@ const StyledModalWrapper = styled(StyledModal)<{ expanded: boolean }>`
     `}
 `;
 
-export const StyledModalBody = styled.div<{ expanded: boolean }>`
+export const StyledModalBody = styled.div`
   display: flex;
-  height: ${({ expanded }) => (expanded ? '100%' : '550px')};
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   flex-direction: row;
   flex: 1;
   .filters-list {
@@ -269,8 +281,9 @@ function MarketConfigModal({
     () => (
       <div
         style={{
-          height: 'auto',
-          overflowY: 'auto',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
           margin: theme.gridUnit * 2,
@@ -282,6 +295,7 @@ function MarketConfigModal({
           checkedKeys={checkedData.length ? getKeys(checkedData) : []}
           handleSelectAllChange={handleSelectAllChange}
           withSearch
+          fillHeight
           checkable
           checkStrictly
           withCount
@@ -335,18 +349,20 @@ function MarketConfigModal({
             saveAlertVisible={saveAlertVisible}
             onConfirmCancel={handleConfirmCancel}
           />
-          <StyledExpandButtonWrapper>
-            <ToggleIcon
-              iconSize="l"
-              iconColor={theme.colors.grayscale.dark2}
-              onClick={toggleExpand}
-            />
-          </StyledExpandButtonWrapper>
+          {!saveAlertVisible && (
+            <StyledExpandButtonWrapper>
+              <ToggleIcon
+                iconSize="l"
+                iconColor={theme.colors.grayscale.dark2}
+                onClick={toggleExpand}
+              />
+            </StyledExpandButtonWrapper>
+          )}
         </div>
       }
     >
       <ErrorBoundary>
-        <StyledModalBody expanded={expanded}>
+        <StyledModalBody>
           <MarketConfigurePane
             onRemove={handleRemoveItem}
             onChange={handleTitleTabChange}

@@ -2,12 +2,14 @@ import React from 'react';
 import { styled } from '@superset-ui/core';
 import Icons from '../../../components/Icons';
 import { OptionType } from '../../user/types';
+import { OrderMetaPopover } from './OrderMeta';
 
 const LabelWrapper = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 5px;
+  width: 100%;
 `;
 
 const OnHold = styled.span`
@@ -43,22 +45,28 @@ type PropsType = {
 };
 
 export const FavoriteOption = ({ option, onToggle }: PropsType) => (
-  <LabelWrapper>
-    <Label title={option.label}>{option.label}</Label>
-    {option.isOnHold && <OnHold>• On hold</OnHold>}
-    <StarButton
-      role="button"
-      onClick={e => {
-        // клик по звезде не должен выбирать опцию
-        e.stopPropagation();
-        onToggle(option);
-      }}
-    >
-      {option.isFavorite ? (
-        <Icons.FavoriteSelected iconSize="xl" />
-      ) : (
-        <Icons.FavoriteUnselected iconSize="xl" />
-      )}
-    </StarButton>
-  </LabelWrapper>
+  <OrderMetaPopover option={option} placement="right">
+    <LabelWrapper>
+      <Label
+        title={option.lastPeriod || option.updatedAt ? undefined : option.label}
+      >
+        {option.label}
+      </Label>
+      {option.isOnHold && <OnHold>• On hold</OnHold>}
+      <StarButton
+        role="button"
+        onClick={e => {
+          // клик по звезде не должен выбирать опцию
+          e.stopPropagation();
+          onToggle(option);
+        }}
+      >
+        {option.isFavorite ? (
+          <Icons.FavoriteSelected iconSize="xl" />
+        ) : (
+          <Icons.FavoriteUnselected iconSize="xl" />
+        )}
+      </StarButton>
+    </LabelWrapper>
+  </OrderMetaPopover>
 );

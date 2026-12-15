@@ -208,9 +208,93 @@ export type FactsSelectorConfig = {
   groupSwaps?: GroupSwap[];
 };
 
+/** Обновляет кандидатов для кастомизации по актуальным колонкам датасетов. */
+const refreshCustomizableSwapValues = async (
+  chartSwaps: PersistedChartSwap[],
+): Promise<PersistedChartSwap[]> => {
+  const datasetIds = [
+    ...new Set(
+      chartSwaps
+        .filter(chartSwap =>
+          chartSwap.swaps.some(swap => swap.canCustomize && !swap.group),
+        )
+        .map(chartSwap => chartSwap.datasouceId),
+    ),
+  ];
+
+  // Запросы объединяются только в рамках пересчёта: на смену ордера нужны свежие данные.
+  const columnsByDataset = new Map(
+    await Promise.all(
+      datasetIds.map(async datasetId => {
+        try {
+          const { json } = await SupersetClient.get({
+            endpoint: `/api/v1/dataset/${datasetId}`,
+          });
+          const columns = json.result?.columns as
+            | { column_name: string }[]
+            | undefined;
+          return [
+            datasetId,
+            columns?.map(column => column.column_name),
+          ] as const;
+        } catch (error) {
+          // При ошибке загрузки сохраняем настроенный список подстановок.
+          console.warn(
+            '[Селектор фактов] Не удалось обновить колонки датасета',
+            datasetId,
+            error,
+          );
+          return [datasetId, undefined] as const;
+        }
+      }),
+    ),
+  );
+
+  return chartSwaps.map(chartSwap => {
+    const columns = columnsByDataset.get(chartSwap.datasouceId);
+    if (!columns) return chartSwap;
+
+    return {
+      ...chartSwap,
+      swaps: chartSwap.swaps.map(swap => {
+        if (
+          !swap.canCustomize ||
+          swap.group ||
+          !('columnName' in swap.defaultValue)
+        ) {
+          return swap;
+        }
+
+        const defaultColumnName = swap.defaultValue.columnName;
+        const existingValues = new Map(
+          (swap.swapValues as FactColumn[]).map(value => [
+            value.columnName,
+            value,
+          ]),
+        );
+
+        return {
+          ...swap,
+          swapValues: columns
+            .filter(columnName => columnName !== defaultColumnName)
+            .map(
+              columnName =>
+                existingValues.get(columnName) ?? {
+                  id: `${columnName}-${chartSwap.sliceId}`,
+                  columnName,
+                  columnType: 'column' as const,
+                },
+            ),
+        };
+      }),
+    };
+  });
+};
+
 /**
  * Готовит свапы из конфигурации дашборда (ссылки на графики разрешаются по
- * uuid) и считает доступность их значений для ордера.
+ * uuid), обновляет кандидатов для кастомизации из датасетов и считает
+ * доступность их значений для ордера.
  *
  * Вызывается при открытии дашборда и при каждой смене ордера, и всегда — до
  * восстановления сохранённого выбора: `updateAllChartSwaps` перезаписывает и
@@ -253,5 +337,12 @@ export const resolveFactSwapsForOrder = async (
     })),
   }));
 
-  return getAvailableSwapsData(preparedChartSwaps, orderId, preparedGroupSwaps);
+  const refreshedChartSwaps =
+    await refreshCustomizableSwapValues(preparedChartSwaps);
+
+  return getAvailableSwapsData(
+    refreshedChartSwaps,
+    orderId,
+    preparedGroupSwaps,
+  );
 };

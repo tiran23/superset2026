@@ -27,7 +27,7 @@ const mapColumnsToDimensions = (columns: unknown[]): ByodDimension[] => {
 
   columns.forEach(column => {
     const dimension = matchByodDimension(column);
-    if (!dimension || dimension === 'fact' || seen.has(dimension)) {
+    if (!dimension || seen.has(dimension)) {
       return;
     }
     seen.add(dimension);
@@ -88,7 +88,7 @@ const inferSlots = (
   if (vizType === 'bubble-custom') {
     return {
       entity: mapColumnsToDimensions(asArray(formData.entity)),
-      // series: mapColumnsToDimensions(asArray(formData.series)),
+      series: mapColumnsToDimensions(asArray(formData.series)),
     };
   }
   if (vizType === 'mixed_timeseries') {
@@ -122,6 +122,10 @@ export const inferByodLayout = (
       groupByPeriod: Boolean(firstChart.formData.group_by_period),
       showComparisonPeriod:
         periodOnLayout && firstChart.formData.hide_prev_in_result !== true,
+      showComparisonPeriodPrev:
+        periodOnLayout &&
+        Boolean(firstChart.formData.use_comparison_period_prev) &&
+        firstChart.formData.hide_comparison_prev_in_result !== true,
     }),
   );
 };

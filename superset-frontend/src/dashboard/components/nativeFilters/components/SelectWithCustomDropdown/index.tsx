@@ -110,7 +110,7 @@ const StyledSelectAllOption = styled.div<{ isSelected: boolean }>`
     font-size: ${theme.typography.sizes.m}px;
     line-height: ${theme.gridUnit * 6}px;
     background: transparent;
-    
+
     ${
       isSelected
         ? `
@@ -335,7 +335,10 @@ export const SelectWithCustomDropdown = ({
         value.length === limit;
       return {
         isSelectAllSelected: firstNSelected,
-        selectAllText: `${t('Select first')} ${limit}`,
+        selectAllText:
+          selectLimit < selectAllOptions.length
+            ? `${t('Select first')} ${limit}`
+            : `${t('Select all')} (${selectAllOptions.length})`,
       };
     }
 

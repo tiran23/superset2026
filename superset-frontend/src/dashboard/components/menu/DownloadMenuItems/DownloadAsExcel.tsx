@@ -14,7 +14,6 @@ export default function DownloadAsExcel({
   text: string;
   addDangerToast: Function;
   logEvent?: Function;
-
 }) {
   const store = useStore();
   const logBusinessEvent = useBusinessEventLogger();
@@ -37,15 +36,23 @@ export default function DownloadAsExcel({
 
       // Логи для отладки
       console.log('[Save to Excel] Full payload:', result);
-      console.log('[Save to Excel] dashboard_name:', result.korus_export_info.dashboard.title);
+      console.log(
+        '[Save to Excel] dashboard_name:',
+        result.korus_export_info.dashboard.title,
+      );
       console.log('[Save to Excel] charts count:', result.payload.length);
       result.payload.forEach((item, i) => {
         console.log(
           `[Save to Excel] Chart ${i + 1}:`,
           item.korus_export_info?.chart?.title,
-          '| viz_type:', item.form_data.viz_type,
-          '| useFacts:', item.form_data.useFacts,
-          '| json rows:', Array.isArray(item.json?.result) ? item.json.result.length : (item.json?.length ?? 0),
+          '| viz_type:',
+          item.form_data.viz_type,
+          '| useFacts:',
+          item.form_data.useFacts,
+          '| json rows:',
+          Array.isArray(item.json?.result)
+            ? item.json.result.length
+            : item.json?.length ?? 0,
         );
       });
 
@@ -56,7 +63,8 @@ export default function DownloadAsExcel({
         parseMethod: 'raw',
       });
 
-      const response = res instanceof Response ? res : (res as any).response || res;
+      const response =
+        res instanceof Response ? res : (res as any).response || res;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

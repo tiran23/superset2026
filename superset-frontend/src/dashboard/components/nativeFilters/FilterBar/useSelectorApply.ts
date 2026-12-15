@@ -5,7 +5,10 @@ import {
   updateSelectedOptions,
   updateSelectorByKey,
 } from 'src/dashboard/features/selectors/selectorsSlice';
-import { getByodSelectorSelectionUpdates, canBuildYourOwnDashboard } from 'src/dashboard/features/byod';
+import {
+  getByodSelectorSelectionUpdates,
+  canBuildYourOwnDashboard,
+} from 'src/dashboard/features/byod';
 import { SelectorOption } from 'src/dashboard/features/selectors/types';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import { applyChartSwaps } from 'src/dashboard/features/facts/factsSlice';
@@ -112,7 +115,7 @@ export function useSelectorApply() {
         filteredProdTags: factFilters.filteredProdTags,
       };
 
-      saveSelectors(
+      return saveSelectors(
         nextSelectors,
         tempChartSwaps,
         tempGroupSwaps,

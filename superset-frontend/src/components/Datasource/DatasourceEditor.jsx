@@ -17,9 +17,9 @@
  * under the License.
  */
 import rison from 'rison';
-import React, {useCallback} from 'react';
+import React, { useCallback } from 'react';
 import PropTypes from 'prop-types';
-import {Radio} from 'src/components/Radio';
+import { Radio } from 'src/components/Radio';
 import Card from 'src/components/Card';
 import Alert from 'src/components/Alert';
 import Badge from 'src/components/Badge';
@@ -35,8 +35,8 @@ import {
   t,
   withTheme,
 } from '@superset-ui/core';
-import {AsyncSelect, Col, Row, Select} from 'src/components';
-import {FormLabel} from 'src/components/Form';
+import { AsyncSelect, Col, Row, Select } from 'src/components';
+import { FormLabel } from 'src/components/Form';
 import Button from 'src/components/Button';
 import Tabs from 'src/components/Tabs';
 import CertifiedBadge from 'src/components/CertifiedBadge';
@@ -46,7 +46,7 @@ import Label from 'src/components/Label';
 import Loading from 'src/components/Loading';
 import TableSelector from 'src/components/TableSelector';
 import EditableTitle from 'src/components/EditableTitle';
-import {getClientErrorObject} from 'src/utils/getClientErrorObject';
+import { getClientErrorObject } from 'src/utils/getClientErrorObject';
 import CheckboxControl from 'src/explore/components/controls/CheckboxControl';
 import TextControl from 'src/explore/components/controls/TextControl';
 import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
@@ -57,7 +57,7 @@ import CurrencyControl from 'src/explore/components/controls/CurrencyControl';
 import CollectionTable from './CollectionTable';
 import Fieldset from './Fieldset';
 import Field from './Field';
-import {JsonEditor} from '../AsyncAceEditor';
+import { JsonEditor } from '../AsyncAceEditor';
 
 const DatasourceContainer = styled.div`
   .change-warning {
@@ -677,11 +677,13 @@ class DatasourceEditor extends React.PureComponent {
               ? DATASOURCE_TYPES.virtual.key
               : DATASOURCE_TYPES.physical.key;
         }
-        
+
         if (sql && sql.trim().startsWith('json:')) {
           return DATASOURCE_TYPES.json.key;
         }
-        return sql ? DATASOURCE_TYPES.virtual.key : DATASOURCE_TYPES.physical.key;
+        return sql
+          ? DATASOURCE_TYPES.virtual.key
+          : DATASOURCE_TYPES.physical.key;
       })(),
     };
 

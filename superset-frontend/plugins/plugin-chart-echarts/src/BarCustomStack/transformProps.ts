@@ -248,7 +248,6 @@ export default function transformProps(
     yAxisTitleMargin,
     yAxisTitlePosition,
     zoomable,
-    valueFontSize,
     stackByDimension,
     showPercent,
     dynamicYAxisMax,
@@ -257,7 +256,6 @@ export default function transformProps(
     dimensionSubstitute,
     stackedValueLabelsMode,
     dynamicTotalHide,
-    labelCountHideThreshold,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
   const xAxisOrig = xAxisOrigOld.label || xAxisOrigOld;

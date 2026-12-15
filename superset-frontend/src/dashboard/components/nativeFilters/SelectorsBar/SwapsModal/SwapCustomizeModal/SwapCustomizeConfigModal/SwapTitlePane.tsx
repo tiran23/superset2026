@@ -17,6 +17,7 @@ interface Props {
 }
 
 const StyledTabTitle = styled.div`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -44,6 +45,7 @@ const SelectionContainer = styled.div`
 `;
 
 const TabsContainer = styled.div`
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -99,8 +101,9 @@ const SwapTitlePane: React.FC<Props> = ({
       </StyledTabTitle>
       <div
         css={{
-          height: '100%',
-          overflowY: 'auto',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
           marginTop: theme.gridUnit * 2,
         }}
       >

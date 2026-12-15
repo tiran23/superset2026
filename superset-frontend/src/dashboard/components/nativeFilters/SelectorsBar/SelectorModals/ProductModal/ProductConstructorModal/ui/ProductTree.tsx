@@ -82,7 +82,9 @@ const ProductTree = ({
     if (!containerRef.current) return;
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
-        setContainerHeight(entry.contentRect.height - TREE_HEADER_HEIGHT);
+        setContainerHeight(
+          Math.max(0, entry.contentRect.height - TREE_HEADER_HEIGHT),
+        );
       }
     });
     observer.observe(containerRef.current);
@@ -218,6 +220,8 @@ const ProductTree = ({
         style={{
           display: 'flex',
           flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
           overflowY: 'auto',
         }}
       >
@@ -281,8 +285,9 @@ const ProductTree = ({
     <div
       ref={containerRef}
       style={{
-        height: '100%',
-        overflowY: 'auto',
+        flex: 1,
+        minHeight: 0,
+        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         margin: theme.gridUnit * 2,
@@ -305,12 +310,14 @@ const ProductTree = ({
           handleSelectAllChange={handleSelectAllChange}
           checkedKeys={checkedData.length ? getKeys(checkedData) : []}
           height={containerHeight}
+          fillHeight
         />
       ) : (
         <>
           <div
             style={{
               display: 'flex',
+              flexShrink: 0,
               alignItems: 'center',
               width: '100%',
               gap: theme.gridUnit * 2,

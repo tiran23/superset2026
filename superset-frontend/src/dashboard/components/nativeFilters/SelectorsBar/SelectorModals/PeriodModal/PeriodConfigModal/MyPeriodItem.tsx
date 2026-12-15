@@ -17,7 +17,7 @@
  * under the License.
  */
 import React from 'react';
-import { styled, useTheme } from '@superset-ui/core';
+import { styled, t, useTheme } from '@superset-ui/core';
 import Icons from 'src/components/Icons';
 import Popover from 'src/components/Popover';
 import { Tooltip } from 'src/components/Tooltip';
@@ -48,8 +48,16 @@ const StyledContainer = styled.div<{ isSelected: boolean }>`
 `;
 
 const PeriodLabel = styled.div`
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+const ScopeLabel = styled.div`
+  color: ${({ theme }) => theme.colors.grayscale.base};
+  font-size: ${({ theme }) => theme.typography.sizes.s}px;
   white-space: nowrap;
 `;
 
@@ -94,6 +102,11 @@ const MyPeriodItem = ({
         overlayInnerStyle={{ borderRadius: theme.gridUnit }}
       >
         <PeriodLabel>{option.label}</PeriodLabel>
+        <ScopeLabel>
+          {option.scope === 'base'
+            ? t('All databases of this type')
+            : t('This order')}
+        </ScopeLabel>
       </Tooltip>
       <ButtonsContainer>
         <StyledButton buttonStyle="link" onClick={() => onApply(option)}>

@@ -144,6 +144,25 @@ export type ProductHierarchiesApiType = {
 
 export type StorageSelectorsData = {
   user_id: number;
+  // Custom periods shared across dashboards. `byBaseType` is keyed by
+  // granularity ('W' | 'R') and applies to every company; `byOrder` is keyed
+  // by `${companyId}:${orderId}`.
+  customPeriodCatalog?: {
+    byBaseType: Record<
+      string,
+      {
+        periods: PeriodOption[];
+        comparisons: { period: string; comparisons: PeriodOption[] }[];
+      }
+    >;
+    byOrder: Record<
+      string,
+      {
+        periods: PeriodOption[];
+        comparisons: { period: string; comparisons: PeriodOption[] }[];
+      }
+    >;
+  };
   companies: {
     company_id: number;
     orders: {
@@ -153,10 +172,12 @@ export type StorageSelectorsData = {
         product?: {
           selectedValue: SelectorOption | SelectorOption[];
           values: SelectorOption[];
+          optionsTruncated?: boolean;
         };
         productAll?: {
           selectedValue: SelectorOption | SelectorOption[];
           values: SelectorOption[];
+          optionsTruncated?: boolean;
         };
         market?: {
           selectedValue: SelectorOption | SelectorOption[];

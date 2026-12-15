@@ -26,7 +26,10 @@ import {
   resolveFactSwapsForOrder,
 } from 'src/dashboard/features/facts/utils';
 import { ChartSwap, GroupSwap } from 'src/dashboard/features/facts/types';
-import { mergeStoredByodLayout, canBuildYourOwnDashboard } from 'src/dashboard/features/byod';
+import {
+  mergeStoredByodLayout,
+  canBuildYourOwnDashboard,
+} from 'src/dashboard/features/byod';
 import { RootState } from 'src/dashboard/types';
 import {
   shouldLogDashboardOpen,
@@ -49,6 +52,10 @@ import {
   handleProductSelector,
 } from './utils';
 import { ProductHierarchiesApiType, StorageSelectorData } from './types';
+import {
+  loadVisibleCustomPeriods,
+  mergeSharedCustomPeriods,
+} from './customPeriodStorage';
 import { useApplySetFromUrl } from './useApplySetFromUrl';
 
 const NO_SELECTIONS = {} as SelectionSetsState;
@@ -112,9 +119,6 @@ export function useSelectorsLoader() {
 
   const factFiltersEnabled = useSelector(
     (state: RootState) => state.customizeOptions.factFilters.useFilters,
-  );
-  const byodLayout = useSelector(
-    (state: RootState) => state.customizeOptions.byodLayout,
   );
 
   const prevOrderIdRef = useRef(selectedOrder?.id);
@@ -420,9 +424,23 @@ export function useSelectorsLoader() {
           selectedCompany?.id ?? -1,
         ),
       ]);
+      const periodType = res.selectors?.find(
+        (el: { type_selector?: string; period_type?: string }) =>
+          el.type_selector === selectorType.period,
+      )?.period_type;
+      const sharedPeriods = await loadVisibleCustomPeriods(
+        userId,
+        selectedCompany?.id ?? -1,
+        selectedOrder?.id ?? -1,
+        periodType,
+      );
+      const storedWithSharedPeriods = mergeSharedCustomPeriods(
+        storedSelectors,
+        sharedPeriods,
+      );
       // Restore fact filters BEFORE the selectors
       updateFactFiltersFromStorage(
-        storedSelectors?.customizeOptions?.factFilters,
+        storedWithSharedPeriods?.customizeOptions?.factFilters,
       );
       // Выборки берём из стора на момент применения, а не из замыкания рендера.
       // Набор из ссылки применяем поверх выборок шапки — как в панели наборов
@@ -431,14 +449,16 @@ export function useSelectorsLoader() {
         : store.getState().selectionSets;
       await updateSelectorsFromResponse(
         res.selectors,
-        storedSelectors,
+        storedWithSharedPeriods,
         selectionSets,
       );
       flashUnavailableSelectionsWarning(selectionSets);
       updateAvailableHierarchiesFromResponse(res.hierarchies);
-      updateLastNOptionsFromStorage(storedSelectors?.customizeOptions?.lastN);
+      updateLastNOptionsFromStorage(
+        storedWithSharedPeriods?.customizeOptions?.lastN,
+      );
       updateProductGroupOptionsFromStorage(
-        storedSelectors?.customizeOptions?.productGroupOptions,
+        storedWithSharedPeriods?.customizeOptions?.productGroupOptions,
       );
       // Доступность фактов считается для конкретного ордера, поэтому на смену
       // ордера её нужно пересчитать — и строго до восстановления из хранилища
@@ -458,9 +478,10 @@ export function useSelectorsLoader() {
         storedSelectors?.factsGroupSwaps,
         availableSwaps,
       );
+      // Текущий макет берём из стора: значение из замыкания могло устареть.
       const restoredByodLayout = canBuildYourOwnDashboard(userRoles)
         ? mergeStoredByodLayout(
-            byodLayout,
+            store.getState().customizeOptions.byodLayout,
             storedSelectors?.customizeOptions?.byodLayout,
           )
         : null;

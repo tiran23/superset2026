@@ -23,7 +23,7 @@ import { t } from '@superset-ui/core';
 import { Tooltip } from 'src/components/Tooltip';
 import Owner from 'src/types/Owner';
 import getOwnerName from 'src/utils/getOwnerName';
-import { getDateTranslation } from "../../utils/dateTranslation";
+import { getDateTranslation } from '../../utils/dateTranslation';
 
 export type ModifiedInfoProps = {
   user?: Owner;

@@ -1,4 +1,4 @@
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
 import React, { useEffect, useState } from 'react';
 import Button from 'src/components/Button';
 import { AutoComplete, Select } from 'src/components';
@@ -6,13 +6,13 @@ import { SupersetClient, styled, t } from '@superset-ui/core';
 import rison from 'rison';
 import { useDebounceValue } from 'src/hooks/useDebounceValue';
 import {
+  FACT_FILTER_PERIODS,
+  FactFilters,
   FactFiltersSettings,
   MarketSelectionType,
   PeriodSelectionType,
   ConditionType,
-  setFactFilterSettings,
   ExternalCode,
-  setFactFilterDatasource,
 } from '../../../../../reducers/customizeSlice';
 
 const MARKET_SELECTION_OPTIONS: {
@@ -37,10 +37,6 @@ const PERIOD_SELECTION_OPTIONS: {
   label: string;
   value: PeriodSelectionType;
 }[] = [
-  {
-    label: t('All periods'),
-    value: 'all',
-  },
   {
     label: t('Comparison period - 1'),
     value: 'comparison_prev',
@@ -87,14 +83,23 @@ const StyledLabel = styled.span`
   width: 140px;
 `;
 
-export const FactFilterSettings = () => {
-  const { filtersSettings, filterDatasource } = useSelector(
-    state => state.customizeOptions.factFilters,
-  );
+export type FactFilterSettingsDraft = Pick<
+  FactFilters,
+  'filterDatasource' | 'filtersSettings'
+>;
+
+interface FactFilterSettingsProps {
+  draft: FactFilterSettingsDraft;
+  setDraft: React.Dispatch<React.SetStateAction<FactFilterSettingsDraft>>;
+}
+
+export const FactFilterSettings = ({
+  draft: { filtersSettings, filterDatasource },
+  setDraft,
+}: FactFilterSettingsProps) => {
   const externalCodes: ExternalCode[] = useSelector(
     state => state.customizeOptions.externalCodes,
   );
-  const dispatch = useDispatch();
   const [datasets, setDatasets] = useState<any[]>([]);
   const [loadingDatasets, setLoadingDatasets] = useState(false);
   const [searchValue, setSearchValue] = useState('');
@@ -114,13 +119,12 @@ export const FactFilterSettings = () => {
     value: any,
     id: number,
   ) =>
-    dispatch(
-      setFactFilterSettings(
-        filtersSettings.map((setting, index) =>
-          index === id ? { ...setting, [valueName]: value } : setting,
-        ),
+    setDraft(current => ({
+      ...current,
+      filtersSettings: current.filtersSettings.map((setting, index) =>
+        index === id ? { ...setting, [valueName]: value } : setting,
       ),
-    );
+    }));
 
   const getDatasetInfo = async (datasetId: number) => {
     SupersetClient.get({
@@ -182,14 +186,13 @@ export const FactFilterSettings = () => {
           onSearch={(value: string) => setSearchValue(value)}
           onChange={(value: string, option: any) => {
             if (option && option.value !== filterDatasource?.id) {
-              dispatch(setFactFilterSettings([]));
-
-              dispatch(
-                setFactFilterDatasource({
+              setDraft({
+                filterDatasource: {
                   id: option.value,
                   table_name: option.label,
-                }),
-              );
+                },
+                filtersSettings: [],
+              });
             }
             // setSearchValue(value);
           }}
@@ -198,19 +201,20 @@ export const FactFilterSettings = () => {
           <Button
             style={{ width: '100%', marginTop: 10 }}
             onClick={() =>
-              dispatch(
-                setFactFilterSettings([
-                  ...filtersSettings,
+              setDraft(current => ({
+                ...current,
+                filtersSettings: [
+                  ...current.filtersSettings,
                   {
                     filtedFact: [],
                     marketSelection: 'all',
-                    periodSelection: 'all',
+                    periodSelection: [...FACT_FILTER_PERIODS],
                     marketCondition: 'and',
                     factCondition: 'and',
                     periodCondition: 'and',
                   },
-                ]),
-              )
+                ],
+              }))
             }
           >
             {t('Add')}
@@ -258,13 +262,14 @@ export const FactFilterSettings = () => {
             </span>{' '}
             <Button
               type="link"
-              onClick={() => {
-                dispatch(
-                  setFactFilterSettings(
-                    filtersSettings.filter((_, index) => index !== id),
+              onClick={() =>
+                setDraft(current => ({
+                  ...current,
+                  filtersSettings: current.filtersSettings.filter(
+                    (_, index) => index !== id,
                   ),
-                );
-              }}
+                }))
+              }
             >
               {t('Delete')}
             </Button>
@@ -274,6 +279,7 @@ export const FactFilterSettings = () => {
             :
             <Select
               mode="multiple"
+              allowClear
               options={availableExternalCodes.map(code => ({
                 label: code.ext_code,
                 value: code.ext_code,
@@ -324,9 +330,11 @@ export const FactFilterSettings = () => {
             <StyledLabel>{t('Period')}</StyledLabel>
             :
             <Select
+              mode="multiple"
+              allowClear
               options={PERIOD_SELECTION_OPTIONS}
               value={setting.periodSelection}
-              onChange={(value: PeriodSelectionType) =>
+              onChange={(value: PeriodSelectionType[]) =>
                 handleChange('periodSelection', value, id)
               }
             />

@@ -1,5 +1,5 @@
 import { styled, t } from '@superset-ui/core';
-import React, { memo, useMemo, useRef } from 'react';
+import React, { memo, useMemo } from 'react';
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Select } from 'src/components';
@@ -127,7 +127,8 @@ export const CustomizeControlsBody = memo(
     });
     // выбранные пользователем плавающие характеристики
     const tempAdditionalSoftChars = useSelector(
-      (state: RootState) => state.customizeOptions.tempAdditionalSoftChars ?? [],
+      (state: RootState) =>
+        state.customizeOptions.tempAdditionalSoftChars ?? [],
     );
 
     // берем текущий order
@@ -156,7 +157,8 @@ export const CustomizeControlsBody = memo(
       ];
       return allSelected
         .flatMap((opt: any) =>
-          opt?.productMode === 'dynamic' && Array.isArray(opt.dynamicData?.items)
+          opt?.productMode === 'dynamic' &&
+          Array.isArray(opt.dynamicData?.items)
             ? opt.dynamicData.items
             : [opt],
         )
@@ -390,35 +392,47 @@ export const CustomizeControlsBody = memo(
           </>
         )}
 
-        {hasChartWithProductAttributeColumns && availableHierarchies.length > 0 && (
-          <StyledDivBlock>
-            <StyledDiv>
-              <StyledTitleBoldSpan>
-                {t('Product attribute columns')}
-              </StyledTitleBoldSpan>
-            </StyledDiv>
-            <StyledDiv>
-              <Select
-                mode="multiple"
-                header={<SelectorTip>{t('Select characteristics')}</SelectorTip>}
-                value={[...tempAdditionalProductLevels, ...tempAdditionalSoftChars]}
-                onChange={(newValues: string[]) => {
-                  dispatch(setTempAdditionalProductLevels(
-                    newValues.filter(v => !availableSoftChars.includes(v)),
-                  )); // оставляем prod levels
-                  dispatch(setTempAdditionalSoftChars(
-                    newValues.filter(v => availableSoftChars.includes(v)),
-                  )); // оставляем soft_char
-                }}
-                options={[
-                  ...Array.from(new Set(availableHierarchies.flatMap(h => h.items))),
-                  ...availableSoftChars,
-                ].map(l => ({ value: l, label: l }))}
-                placeholder={t('Select characteristics')}
-              />
-            </StyledDiv>
-          </StyledDivBlock>
-        )}
+        {hasChartWithProductAttributeColumns &&
+          availableHierarchies.length > 0 && (
+            <StyledDivBlock>
+              <StyledDiv>
+                <StyledTitleBoldSpan>
+                  {t('Product attribute columns')}
+                </StyledTitleBoldSpan>
+              </StyledDiv>
+              <StyledDiv>
+                <Select
+                  mode="multiple"
+                  header={
+                    <SelectorTip>{t('Select characteristics')}</SelectorTip>
+                  }
+                  value={[
+                    ...tempAdditionalProductLevels,
+                    ...tempAdditionalSoftChars,
+                  ]}
+                  onChange={(newValues: string[]) => {
+                    dispatch(
+                      setTempAdditionalProductLevels(
+                        newValues.filter(v => !availableSoftChars.includes(v)),
+                      ),
+                    ); // оставляем prod levels
+                    dispatch(
+                      setTempAdditionalSoftChars(
+                        newValues.filter(v => availableSoftChars.includes(v)),
+                      ),
+                    ); // оставляем soft_char
+                  }}
+                  options={[
+                    ...Array.from(
+                      new Set(availableHierarchies.flatMap(h => h.items)),
+                    ),
+                    ...availableSoftChars,
+                  ].map(l => ({ value: l, label: l }))}
+                  placeholder={t('Select characteristics')}
+                />
+              </StyledDiv>
+            </StyledDivBlock>
+          )}
 
         <StyledDivBlock>
           {bubbleCharts.map((chart: CustomChartSetting) => (

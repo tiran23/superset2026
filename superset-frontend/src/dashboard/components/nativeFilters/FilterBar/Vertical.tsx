@@ -51,6 +51,8 @@ import {
   FactFilterOptions,
 } from '../SelectorsBar/FactFiltersModal';
 
+const SELECTORS_SET_MIN_WIDTH = theme.gridUnit * 80;
+
 const BarWrapper = styled.div<{ width: number }>`
   width: ${({ theme }) => theme.gridUnit * 8}px;
 
@@ -205,46 +207,35 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
 
   useLayoutEffect(() => {
     const headerEl = selectorsSetHeaderRef.current;
-    if (!headerEl || typeof ResizeObserver === 'undefined') {
-      return;
+    if (
+      !selectorsSetOpen ||
+      !headerEl ||
+      typeof ResizeObserver === 'undefined'
+    ) {
+      return undefined;
     }
 
-    const measure = (entry?: ResizeObserverEntry) => {
-      const widthSource = entry?.contentRect?.width ?? headerEl.scrollWidth;
-      const measuredWidth = Math.ceil(widthSource);
-      const measuredWidthWithPadding = measuredWidth + theme.gridUnit * 4;
-      setSelectorsSetWidth(
-        measuredWidthWithPadding > theme.gridUnit * 80
-          ? measuredWidthWithPadding
-          : theme.gridUnit * 80,
-      );
-      setSelectorsSetActionsWidth(
-        measuredWidthWithPadding > theme.gridUnit * 80
-          ? measuredWidthWithPadding
-          : theme.gridUnit * 80,
-      );
-      setFactFiltersWidth(
-        measuredWidthWithPadding > theme.gridUnit * 100
-          ? measuredWidthWithPadding
-          : theme.gridUnit * 100,
-      );
-      setFactFiltersActionsWidth(
-        measuredWidthWithPadding > theme.gridUnit * 100
-          ? measuredWidthWithPadding
-          : theme.gridUnit * 100,
-      );
+    const measure = () => {
+      const measuredWidth = Math.ceil(headerEl.scrollWidth);
+      const selectorsWidth = Math.max(measuredWidth, SELECTORS_SET_MIN_WIDTH);
+      const factsWidth = Math.max(measuredWidth, theme.gridUnit * 100);
+
+      setSelectorsSetWidth(selectorsWidth);
+      setSelectorsSetActionsWidth(selectorsWidth);
+      setFactFiltersWidth(factsWidth);
+      setFactFiltersActionsWidth(factsWidth);
     };
 
-    const observer = new ResizeObserver(entries => {
-      measure(entries[0]);
-      observer.disconnect(); // measure once to avoid resize loops
-    });
-
+    const observer = new ResizeObserver(measure);
     observer.observe(headerEl);
     measure();
 
     return () => observer.disconnect();
-  }, [selectorsSetOpen]);
+  }, [
+    selectorsSetOpen,
+    setSelectorsSetActionsWidth,
+    setFactFiltersActionsWidth,
+  ]);
 
   const openFiltersBar = useCallback(
     () => toggleFiltersBar(true),
@@ -447,6 +438,7 @@ const VerticalFilterBar: React.FC<VerticalBarProps> = ({
         >
           <SelectorsSetHeader
             ref={selectorsSetHeaderRef}
+            minWidth={SELECTORS_SET_MIN_WIDTH}
             toggleSelectorsSetBar={toggleSelectorsSetBar}
             mode={selectorsSetMode}
             onModeChange={setSelectorsSetMode}

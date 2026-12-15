@@ -156,18 +156,19 @@ export const GroupSwaps = ({
                         groupSwaps.map(prevGroupSwap =>
                           prevGroupSwap.groupId === groupSwap.groupId
                             ? {
-                              ...prevGroupSwap,
-                              options: [
-                                ...prevGroupSwap.options,
-                                {
-                                  optionId: Date.now(),
-                                  name: `Option ${prevGroupSwap.options.length + 1
+                                ...prevGroupSwap,
+                                options: [
+                                  ...prevGroupSwap.options,
+                                  {
+                                    optionId: Date.now(),
+                                    name: `Option ${
+                                      prevGroupSwap.options.length + 1
                                     }`,
-                                  selectedGroupSwapId: null,
-                                  groupSwaps: [],
-                                },
-                              ],
-                            }
+                                    selectedGroupSwapId: null,
+                                    groupSwaps: [],
+                                  },
+                                ],
+                              }
                             : prevGroupSwap,
                         ),
                       );
@@ -346,34 +347,34 @@ export const GroupSwaps = ({
                           groupSwaps.map(prevGroupSwap =>
                             prevGroupSwap.groupId === groupSwap.groupId
                               ? {
-                                ...prevGroupSwap,
-                                options: prevGroupSwap.options.map(
-                                  prevOption =>
-                                    prevOption.optionId === option.optionId
-                                      ? {
-                                        ...prevOption,
-                                        groupSwaps: [
-                                          ...prevOption.groupSwaps.filter(
-                                            s =>
-                                              !foundSwapGroupIds.includes(
-                                                s.swapValueId,
+                                  ...prevGroupSwap,
+                                  options: prevGroupSwap.options.map(
+                                    prevOption =>
+                                      prevOption.optionId === option.optionId
+                                        ? {
+                                            ...prevOption,
+                                            groupSwaps: [
+                                              ...prevOption.groupSwaps.filter(
+                                                s =>
+                                                  !foundSwapGroupIds.includes(
+                                                    s.swapValueId,
+                                                  ),
                                               ),
-                                          ),
-                                          {
-                                            swapSliceId:
-                                              draggingSwapId.swapSliceId,
-                                            swapDatasouceId:
-                                              draggingSwapId.swapDatasouceId,
-                                            swapValueId:
-                                              draggingSwapId.swapValueId,
-                                            parentColId:
-                                              draggingSwapId.parentColId,
-                                          },
-                                        ],
-                                      }
-                                      : prevOption,
-                                ),
-                              }
+                                              {
+                                                swapSliceId:
+                                                  draggingSwapId.swapSliceId,
+                                                swapDatasouceId:
+                                                  draggingSwapId.swapDatasouceId,
+                                                swapValueId:
+                                                  draggingSwapId.swapValueId,
+                                                parentColId:
+                                                  draggingSwapId.parentColId,
+                                              },
+                                            ],
+                                          }
+                                        : prevOption,
+                                  ),
+                                }
                               : prevGroupSwap,
                           ),
                         );
@@ -406,17 +407,17 @@ export const GroupSwaps = ({
                             groupSwaps.map(prevGroupSwap =>
                               prevGroupSwap.groupId === groupSwap.groupId
                                 ? {
-                                  ...prevGroupSwap,
-                                  options: prevGroupSwap.options.map(
-                                    prevOption =>
-                                      prevOption.optionId === option.optionId
-                                        ? {
-                                          ...prevOption,
-                                          name: e.target.value,
-                                        }
-                                        : prevOption,
-                                  ),
-                                }
+                                    ...prevGroupSwap,
+                                    options: prevGroupSwap.options.map(
+                                      prevOption =>
+                                        prevOption.optionId === option.optionId
+                                          ? {
+                                              ...prevOption,
+                                              name: e.target.value,
+                                            }
+                                          : prevOption,
+                                    ),
+                                  }
                                 : prevGroupSwap,
                             ),
                           );
@@ -429,12 +430,12 @@ export const GroupSwaps = ({
                             groupSwaps.map(prevGroupSwap =>
                               prevGroupSwap.groupId === groupSwap.groupId
                                 ? {
-                                  ...prevGroupSwap,
-                                  options: prevGroupSwap.options.filter(
-                                    prevOption =>
-                                      prevOption.optionId !== option.optionId,
-                                  ),
-                                }
+                                    ...prevGroupSwap,
+                                    options: prevGroupSwap.options.filter(
+                                      prevOption =>
+                                        prevOption.optionId !== option.optionId,
+                                    ),
+                                  }
                                 : prevGroupSwap,
                             ),
                           );
@@ -486,26 +487,26 @@ export const GroupSwaps = ({
                                     setGroupSwaps(
                                       groupSwaps.map(prevGroupSwap =>
                                         prevGroupSwap.groupId ===
-                                          groupSwap.groupId
+                                        groupSwap.groupId
                                           ? {
-                                            ...prevGroupSwap,
-                                            options:
-                                              prevGroupSwap.options.map(
-                                                prevOption =>
-                                                  prevOption.optionId ===
+                                              ...prevGroupSwap,
+                                              options:
+                                                prevGroupSwap.options.map(
+                                                  prevOption =>
+                                                    prevOption.optionId ===
                                                     option.optionId
-                                                    ? {
-                                                      ...prevOption,
-                                                      groupSwaps:
-                                                        prevOption.groupSwaps.filter(
-                                                          s =>
-                                                            s.swapValueId !==
-                                                            localGroupSwap.swapValueId,
-                                                        ),
-                                                    }
-                                                    : prevOption,
-                                              ),
-                                          }
+                                                      ? {
+                                                          ...prevOption,
+                                                          groupSwaps:
+                                                            prevOption.groupSwaps.filter(
+                                                              s =>
+                                                                s.swapValueId !==
+                                                                localGroupSwap.swapValueId,
+                                                            ),
+                                                        }
+                                                      : prevOption,
+                                                ),
+                                            }
                                           : prevGroupSwap,
                                       ),
                                     )

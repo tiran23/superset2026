@@ -667,6 +667,85 @@ const formatHeader = text => {
 // can be used in objects.
 const flatKey = attrVals => attrVals.join(String.fromCharCode(0));
 
+// Row spans are computed for the full row list: the first row of a group
+// stores the span, later rows store -1. Pagination only paints a slice, so a
+// group that started on an earlier page would render an empty grouping cell.
+// Recompute spans for the rows actually painted (in DOM order). A span is
+// clipped to those rows, and if its owner is not among them the value is
+// repeated on the first visible row. HTML rowspan cannot skip a row, so a
+// run stops at the first painted row that is outside the original span.
+// pageEndKeys marks cells whose span reaches the last painted row, so the
+// bottom border can be drawn on a th that does not live in the last tr.
+const localizeRowAttrSpans = (rowAttrSpans, rowsInDomOrder, markPageEnd) => {
+  const spans = rowAttrSpans.map(row =>
+    Array.isArray(row) ? row.slice() : row,
+  );
+  const pageEndKeys = new Set();
+  const sequence = rowsInDomOrder || [];
+  if (!sequence.length) {
+    return { spans, pageEndKeys };
+  }
+  const lastPos = sequence.length - 1;
+
+  for (let pos = 0; pos < sequence.length; pos += 1) {
+    const idx = sequence[pos].actualIdx;
+    const src = rowAttrSpans[idx];
+    if (!Array.isArray(src)) {
+      continue;
+    }
+    const ent = src.slice();
+    for (let depth = 0; depth < src.length; depth += 1) {
+      const own = src[depth];
+      if (typeof own !== 'number' || own === 0) {
+        continue;
+      }
+      let owner = idx;
+      let ownerSpan = own;
+      if (own < 0) {
+        while (owner > 0 && (rowAttrSpans[owner]?.[depth] ?? 0) < 0) {
+          owner -= 1;
+        }
+        ownerSpan = rowAttrSpans[owner]?.[depth] ?? 0;
+        if (ownerSpan <= 0) {
+          continue;
+        }
+        const end = owner + ownerSpan;
+        let coveredEarlier = false;
+        for (let k = 0; k < pos; k += 1) {
+          const prev = sequence[k].actualIdx;
+          if (prev >= owner && prev < end) {
+            coveredEarlier = true;
+            break;
+          }
+        }
+        if (coveredEarlier) {
+          ent[depth] = -1;
+          continue;
+        }
+      }
+      const end = owner + ownerSpan;
+      let count = 0;
+      let reachesLast = false;
+      for (let k = pos; k < sequence.length; k += 1) {
+        const next = sequence[k].actualIdx;
+        if (next < owner || next >= end) {
+          break;
+        }
+        count += 1;
+        if (k === lastPos) {
+          reachesLast = true;
+        }
+      }
+      ent[depth] = Math.max(count, 1);
+      if (markPageEnd && reachesLast) {
+        pageEndKeys.add(`${idx}:${depth}`);
+      }
+    }
+    spans[idx] = ent;
+  }
+  return { spans, pageEndKeys };
+};
+
 /*
 Data Model class
 */
@@ -1046,5 +1125,6 @@ export {
   sortAs,
   flatKey,
   formatHeader,
+  localizeRowAttrSpans,
   PivotData,
 };

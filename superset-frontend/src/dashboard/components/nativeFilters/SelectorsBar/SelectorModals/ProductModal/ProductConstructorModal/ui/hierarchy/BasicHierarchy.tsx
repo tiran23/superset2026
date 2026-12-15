@@ -10,7 +10,8 @@ import { ShowCustomProductsToggle } from './ShowCustomProductsToggle';
 
 const StyledItemsContainer = styled.div`
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   overflow-y: auto;
 `;
@@ -98,8 +99,9 @@ const BasicHierarchy = ({
   return (
     <div
       style={{
-        height: '100%',
-        overflowY: 'auto',
+        flex: 1,
+        minHeight: 0,
+        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         margin: theme.gridUnit * 2,
@@ -108,6 +110,7 @@ const BasicHierarchy = ({
       <div
         style={{
           display: 'flex',
+          flexShrink: 0,
           alignItems: 'center',
           width: '100%',
           gap: theme.gridUnit * 2,

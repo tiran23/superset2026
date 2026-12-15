@@ -123,10 +123,10 @@ test('should render the Download dropdown button when not in edit mode', () => {
 test('should render the menu items', async () => {
   const mockedProps = createProps();
   setup(mockedProps);
-  expect(screen.getAllByRole('menuitem')).toHaveLength(4);
+  expect(screen.getAllByRole('menuitem')).toHaveLength(3);
   expect(screen.getByText('Refresh dashboard')).toBeInTheDocument();
   expect(screen.getByText('Set auto-refresh interval')).toBeInTheDocument();
-  expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
+  expect(screen.queryByText('Enter fullscreen')).not.toBeInTheDocument();
   expect(screen.getByText('Download')).toBeInTheDocument();
 });
 

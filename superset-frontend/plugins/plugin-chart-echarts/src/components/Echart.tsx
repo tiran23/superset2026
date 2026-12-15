@@ -28,6 +28,8 @@ import React, {
 } from 'react';
 import { LegendState, styled } from '@superset-ui/core';
 import { ECharts, init } from 'echarts';
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { screenDevicePixelRatio, snapCssPx } from 'src/utils/chartPixelRatio';
 import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
 import { alignEchartsLayout, AxisAlignLayout } from '../utils/axisAlignLayout';
 import CustomLegend, { CustomLegendItem } from './CustomLegend';
@@ -265,13 +267,12 @@ function Echart(
   const info = hasCustomLegend ? (customLegendInfo as CustomLegendInfo) : null;
   const isVerticalLegend =
     info?.orientation === 'left' || info?.orientation === 'right';
-  const canvasHeight =
-    info && !isVerticalLegend
-      ? Math.max(0, height - (info.maxHeight ?? 0))
-      : height;
-  const canvasWidth = isVerticalLegend
-    ? Math.max(0, width - (info?.maxWidth ?? 0))
-    : width;
+  const canvasHeight = snapCssPx(
+    info && !isVerticalLegend ? height - (info.maxHeight ?? 0) : height,
+  );
+  const canvasWidth = snapCssPx(
+    isVerticalLegend ? width - (info?.maxWidth ?? 0) : width,
+  );
 
   const alignmentWidth = axisAlignLayout ? canvasWidth : undefined;
   const alignmentHeight = axisAlignLayout ? canvasHeight : undefined;
@@ -279,7 +280,9 @@ function Echart(
   useEffect(() => {
     if (!divRef.current) return;
     if (!chartRef.current) {
-      chartRef.current = init(divRef.current);
+      chartRef.current = init(divRef.current, undefined, {
+        devicePixelRatio: screenDevicePixelRatio(),
+      });
     }
 
     // Wrap click handler to swallow clicks on graphic elements.

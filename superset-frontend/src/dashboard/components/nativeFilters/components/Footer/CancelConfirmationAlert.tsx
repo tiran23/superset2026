@@ -44,6 +44,9 @@ export function CancelConfirmationAlert({
         textAlign: 'left',
         flex: 1,
         '& .ant-alert-action': { alignSelf: 'center' },
+        '& .ant-alert-message': { marginBottom: 0 },
+        margin: '-12px -8px',
+        padding: '4px 12px',
       }}
       description={children}
       action={

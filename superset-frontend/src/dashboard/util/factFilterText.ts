@@ -147,10 +147,12 @@ export function buildFactFilterText(input: FactFilterTextInput): string | null {
   const sharedFact = isShared('fact');
   const sharedMarkets = isShared('markets');
   const sharedPeriods = isShared('periods');
+  const marketsAfterFact = sharedFact && sharedMarkets;
 
   const body = parts.map((item, index) => {
     const text = [
       sharedFact && index > 0 ? null : item.fact,
+      marketsAfterFact && index === 0 ? item.markets : null,
       item.condition,
       sharedMarkets ? null : item.markets,
       sharedPeriods ? null : item.periods,
@@ -162,7 +164,7 @@ export function buildFactFilterText(input: FactFilterTextInput): string | null {
 
   return [
     ...body,
-    sharedMarkets ? parts[0].markets : null,
+    sharedMarkets && !marketsAfterFact ? parts[0].markets : null,
     sharedPeriods ? parts[0].periods : null,
   ]
     .filter(Boolean)

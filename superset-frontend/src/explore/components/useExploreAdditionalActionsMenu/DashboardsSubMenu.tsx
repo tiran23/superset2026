@@ -25,7 +25,7 @@ import { Link } from 'react-router-dom';
 
 export interface DashboardsSubMenuProps {
   chartId?: number;
-  dashboards?: { id: number; dashboard_title: string }[];
+  dashboards?: { id: number; dashboard_title: string; slug: string | null }[];
 }
 
 const WIDTH = 220;
@@ -101,7 +101,9 @@ const DashboardsSubMenu = ({
                     white-space: normal;
                   `}
                 >
-                  {dashboard.dashboard_title}
+                  {dashboard.slug
+                    ? `${dashboard.dashboard_title} (${dashboard.slug})`
+                    : dashboard.dashboard_title}
                 </div>
                 <Icons.Full
                   iconSize="l"

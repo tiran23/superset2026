@@ -511,6 +511,63 @@ export const getDatumValueArray = (datum: any): any[] | null => {
   return null;
 };
 
+export const normalizeBarSeriesToPercent = (
+  series: any[],
+  isHorizontal = false,
+): any[] => {
+  const categoryIndex = isHorizontal ? 1 : 0;
+  const valueIndex = 1 - categoryIndex;
+  const totalsByCategory = new Map<any, number>();
+  series.forEach(entry => {
+    (entry.data || []).forEach((datum: any) => {
+      const values = getDatumValueArray(datum);
+      const value = values?.[valueIndex];
+      if (typeof value !== 'number' || !Number.isFinite(value)) return;
+      const category = values?.[categoryIndex];
+      totalsByCategory.set(
+        category,
+        (totalsByCategory.get(category) || 0) + value,
+      );
+    });
+  });
+
+  // Точки и подписи итогов используют одно основание для каждой категории.
+  const toPercent = (value: unknown, category: any): number | null => {
+    const total = totalsByCategory.get(category);
+    if (typeof value !== 'number' || !total || !Number.isFinite(total)) {
+      return null;
+    }
+    const percent = (value / total) * 100;
+    return Number.isFinite(percent) ? percent : null;
+  };
+
+  return series.map(entry => ({
+    ...entry,
+    data: entry.data?.map((datum: any) => {
+      const values = getDatumValueArray(datum);
+      if (!values) return datum;
+      const value = [...values];
+      value[valueIndex] = toPercent(value[valueIndex], value[categoryIndex]);
+      return Array.isArray(datum) ? value : { ...datum, value };
+    }),
+    ...(entry.markPoint && {
+      markPoint: {
+        ...entry.markPoint,
+        data: entry.markPoint.data?.flatMap((point: any) => {
+          if (!Array.isArray(point.coord)) return [point];
+          const category = point.coord[categoryIndex];
+          const value = toPercent(point.value, category);
+          const anchor = toPercent(point.coord[valueIndex], category);
+          if (value === null || anchor === null) return [];
+          const coord = [...point.coord];
+          coord[valueIndex] = anchor;
+          return [{ ...point, value, coord }];
+        }),
+      },
+    }),
+  }));
+};
+
 // "Динамическое скрытие общего итога": итог, который попадает
 // в этот диапазон, подписью не выводится.
 export const TOTAL_HIDE_MIN = 99.5;
@@ -555,10 +612,118 @@ export const hideDatumLabel = (datum: any) => {
   };
 };
 
+type ThresholdSeries = {
+  queryIndex?: number;
+  type?: string;
+  name?: string;
+  stack?: string;
+  data?: unknown[];
+};
+
+function getLabelNumber(value: unknown): number | undefined {
+  const parsed =
+    typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof parsed === 'number' && Number.isFinite(parsed)
+    ? parsed
+    : undefined;
+}
+
+// Передаём видимые серии одной числовой оси. Стеки запросов могут быть разными.
+export function getAxisLabelThreshold(
+  series: { stack?: string; data?: unknown }[],
+  percentage: number,
+  isHorizontal = false,
+) {
+  const valueIndex = isHorizontal ? 0 : 1;
+  type SignTotals = { positive: number; negative: number };
+  const sumsByStack = new Map<string, Map<string, SignTotals>>();
+  let maxPositive = 0;
+  let minNegative = 0;
+
+  series.forEach(({ stack, data }) => {
+    if (!Array.isArray(data)) return;
+    const sums = stack
+      ? sumsByStack.get(stack) ?? new Map<string, SignTotals>()
+      : undefined;
+    if (stack && sums) sumsByStack.set(stack, sums);
+    data.forEach(datum => {
+      const point = getDatumValueArray(datum);
+      const value = getLabelNumber(point?.[valueIndex]);
+      if (!point || value === undefined) return;
+      const category = String(point[1 - valueIndex]);
+      const sum = sums?.get(category) ?? { positive: 0, negative: 0 };
+      if (value > 0) {
+        sum.positive += value;
+        maxPositive = Math.max(maxPositive, sum.positive);
+      } else {
+        sum.negative += value;
+        minNegative = Math.min(minNegative, sum.negative);
+      }
+      sums?.set(category, sum);
+    });
+  });
+
+  return ((maxPositive + Math.abs(minNegative)) * percentage) / 100;
+}
+
+export function isBelowLabelThreshold(value: number, threshold: number) {
+  // Учитываем погрешность сложения и вычисления процента в масштабе порога.
+  const relativeTolerance = 8 * Number.EPSILON;
+  return Math.abs(value) < threshold * (1 - relativeTolerance);
+}
+
+export function applySeriesLabelThreshold<T extends ThresholdSeries>(
+  series: T,
+  threshold: number,
+  isHorizontal = false,
+) {
+  if (!series.stack || !threshold) return series;
+  const valueIndex = isHorizontal ? 0 : 1;
+  return {
+    ...series,
+    data: series.data?.map(datum => {
+      const value = getLabelNumber(getDatumValueArray(datum)?.[valueIndex]);
+      return value !== undefined && isBelowLabelThreshold(value, threshold)
+        ? hideDatumLabel(datum)
+        : datum;
+    }),
+  };
+}
+
+export function applyStackedLabelThreshold(
+  series: ThresholdSeries[],
+  percentage: number,
+  isHorizontal: boolean,
+  legendState?: Record<string, boolean>,
+) {
+  const visibleSeries = series.filter(
+    // У серий запроса есть queryIndex. Групповой Custom Bar формирует столбцы отдельно.
+    // Служебная линия Stream и аннотации в расчёт не входят.
+    ({ stack, type, name, queryIndex }) =>
+      stack &&
+      (queryIndex !== undefined || type === 'bar') &&
+      legendState?.[name ?? ''] !== false,
+  );
+  const threshold = getAxisLabelThreshold(
+    visibleSeries,
+    percentage,
+    isHorizontal,
+  );
+  const targets = new Set(visibleSeries);
+  return series.map(entry =>
+    targets.has(entry)
+      ? applySeriesLabelThreshold(entry, threshold, isHorizontal)
+      : entry,
+  );
+}
+
 // --- Formatters ---
 
 export const getTotalValueFormatter = (formData: any) => {
   const { yAxisFormat, currencyFormat } = formData;
+  if (formData.othersDataMap && formData.showPercent) {
+    return (value: number) => `${value.toFixed(1)} %`;
+  }
 
   return currencyFormat?.symbol
     ? new CurrencyFormatter({ d3Format: yAxisFormat, currency: currencyFormat })
@@ -645,7 +810,12 @@ export const buildBarOthersSeries = (
     : othersData;
   const categoryIndex = isHorizontal ? 1 : 0;
   const valueIndex = isHorizontal ? 0 : 1;
-  const barSeries = options.series.filter((s: any) => s.type === 'bar');
+  // Итог для «Прочего» приходит из одного запроса, даже если A и B используют общую ось.
+  const queryIndex = foundBarSeries?.queryIndex ?? 0;
+  const barSeries = options.series.filter(
+    (series: any) =>
+      series.type === 'bar' && (series.queryIndex ?? 0) === queryIndex,
+  );
   // Порядок othersData не совпадает с порядком категорий в сериях
   // (сортировка по факту, 100% без строки others), поэтому суммы
   // видимых серий собираем по категории, а не по позиции
@@ -665,6 +835,8 @@ export const buildBarOthersSeries = (
   }
   return {
     ...(foundBarSeries || {}),
+    // В процентном групповом стеке Others не наследует подпись итога первой серии.
+    ...(othersDataMap && formData.showPercent && { markPoint: undefined }),
     id: OTHERS_SERIES_NAME,
     name: OTHERS_SERIES_NAME,
     data: othersDataMapped.map((item: any, index: number) => {
@@ -679,10 +851,13 @@ export const buildBarOthersSeries = (
             0,
           )
         : sumByCategory.get(axisValue) || 0;
-      const othersValue = extractNumericValue(item);
+      const othersValue = othersDataMap
+        ? item.value
+        : extractNumericValue(item);
       const residual = othersValue - dataSum;
       const othersPercentage = residual / (dataSum / 100);
       const showValue =
+        Number.isFinite(othersValue) &&
         Math.abs(othersPercentage) >= thresholdLimit &&
         !isResidualNoise(residual, dataSum);
       const value = showValue ? residual : null;
@@ -870,9 +1045,12 @@ export const adjustStackedTotalsForOthers = (
   useTotalOnlyLabels = false,
   totalValueFormatter: (value: number) => string | number = value => value,
   dynamicTotalHide = false,
+  legendSelected: Record<string, boolean> = {},
 ) => {
   const axisIndex = isHorizontal ? 1 : 0;
   const valueIndex = isHorizontal ? 0 : 1;
+  // Отсутствующий ключ означает видимую серию, в том числе новую Others.
+  const isSeriesVisible = (item: any) => legendSelected[item?.name] !== false;
   const barSeries = series.filter(item => item?.type === 'bar');
   const othersSeries = series.find(item => item?.name === OTHERS_SERIES_NAME);
 
@@ -881,7 +1059,10 @@ export const adjustStackedTotalsForOthers = (
   }
 
   const othersByAxisKey: Record<string, number> = {};
-  othersSeries.data.forEach((datum: any) => {
+  const visibleOthersData = isSeriesVisible(othersSeries)
+    ? othersSeries.data
+    : [];
+  visibleOthersData.forEach((datum: any) => {
     const datumValue = getDatumValueArray(datum);
     const axisValue = datumValue?.[axisIndex];
     const extraValue = datumValue?.[valueIndex];
@@ -893,6 +1074,7 @@ export const adjustStackedTotalsForOthers = (
   const topAnchorByAxisKey: Record<string, number> = {};
   const bottomAnchorByAxisKey: Record<string, number> = {};
   barSeries.forEach((seriesItem: any) => {
+    if (!isSeriesVisible(seriesItem)) return;
     (seriesItem?.data || []).forEach((datum: any) => {
       const datumValue = getDatumValueArray(datum);
       const axisValue = datumValue?.[axisIndex];
@@ -930,6 +1112,7 @@ export const adjustStackedTotalsForOthers = (
       let topSeriesIndex = -1;
       let bottomSeriesIndex = -1;
       barSeries.forEach((seriesItem: any, barIndex: number) => {
+        if (!isSeriesVisible(seriesItem)) return;
         const datumValue = getDatumValueArray(seriesItem?.data?.[dataIndex]);
         const value = datumValue?.[valueIndex];
         if (typeof value === 'number') {
@@ -982,13 +1165,18 @@ export const adjustStackedTotalsForOthers = (
                 ? [anchorValue, axisValue]
                 : [axisValue, anchorValue],
               value: totalValue,
+              label: {
+                position: isHorizontal
+                  ? isNegativeTotal
+                    ? 'left'
+                    : 'right'
+                  : isNegativeTotal
+                    ? 'bottom'
+                    : 'top',
+              },
             },
           ];
         },
-      );
-
-      const isNegativeSeries = markPointData.some(
-        (p: any) => typeof p.value === 'number' && p.value < 0,
       );
 
       return {
@@ -1009,13 +1197,6 @@ export const adjustStackedTotalsForOthers = (
           data: markPointData,
           label: {
             show: true,
-            position: isHorizontal
-              ? isNegativeSeries
-                ? 'left'
-                : 'right'
-              : isNegativeSeries
-                ? 'bottom'
-                : 'top',
             distance: 6,
             fontSize: seriesItem?.label?.fontSize || 11,
             formatter: (params: { value: number }) =>
@@ -1083,6 +1264,143 @@ export const adjustStackedTotalsForOthers = (
       },
     };
   });
+};
+
+export const adjustChartTotalsForOthers = ({
+  series: currentSeries,
+  initialSeries,
+  limitedSeriesCount,
+  foundBarSeries,
+  formData,
+  limitDimensionsBeforeOthers,
+  isOthersQuery,
+  legendSelected,
+}: {
+  series: any[];
+  initialSeries: any[];
+  limitedSeriesCount: number;
+  foundBarSeries: any;
+  formData: any;
+  limitDimensionsBeforeOthers: boolean;
+  isOthersQuery: (series: any) => boolean;
+  legendSelected?: Record<string, boolean>;
+}): any[] => {
+  const isHorizontal = formData.orientation === 'horizontal';
+  const categoryIndex = isHorizontal ? 1 : 0;
+  const limitCustomBarDimensionsBeforeOthers =
+    limitDimensionsBeforeOthers && formData.vizType === 'bar-custom-stack';
+  const limitMixedDimensionsBeforeOthers =
+    limitDimensionsBeforeOthers && formData.vizType === 'mixed_timeseries';
+  const rebuildTotalsAfterDimensionLimit =
+    limitDimensionsBeforeOthers &&
+    (formData.vizType === 'echarts_timeseries_bar' ||
+      limitCustomBarDimensionsBeforeOthers);
+  const stackedLabelsMode =
+    formData.stackedValueLabelsMode ||
+    (formData.only_total ||
+    (limitCustomBarDimensionsBeforeOthers && formData.onlyTotal)
+      ? 'total'
+      : 'segments');
+  const totalValueFormatter = getTotalValueFormatter(formData);
+  const originalTotalMarkPoint = (
+    initialSeries.find(
+      (series: any) => series.type === 'bar' && series.markPoint?.data?.length,
+    ) ??
+    initialSeries.find(
+      (series: any) => series.type === 'bar' && series.markPoint,
+    )
+  )?.markPoint;
+  const rebuildBarTotals =
+    rebuildTotalsAfterDimensionLimit &&
+    limitedSeriesCount < initialSeries.length &&
+    stackedLabelsMode === 'segments_and_total' &&
+    Boolean(originalTotalMarkPoint);
+  const preserveTotalLabel =
+    rebuildBarTotals ||
+    (limitCustomBarDimensionsBeforeOthers &&
+      stackedLabelsMode === 'total' &&
+      Boolean(originalTotalMarkPoint));
+
+  // Пересчёт итогов использует позиции: выравниваем Others по категориям серий.
+  const seriesForTotals =
+    rebuildTotalsAfterDimensionLimit &&
+    Array.isArray(foundBarSeries?.data) &&
+    (stackedLabelsMode === 'total' || rebuildBarTotals)
+      ? currentSeries.map((series: any) => {
+          if (series.name !== OTHERS_SERIES_NAME) return series;
+          const dataByCategory = new Map(
+            series.data.map((datum: any) => [
+              getDatumValueArray(datum)?.[categoryIndex],
+              datum,
+            ]),
+          );
+          return {
+            ...series,
+            data: foundBarSeries.data.map(
+              (datum: any) =>
+                dataByCategory.get(
+                  getDatumValueArray(datum)?.[categoryIndex],
+                ) ?? null,
+            ),
+          };
+        })
+      : currentSeries;
+  const scopedSeriesForTotals = limitMixedDimensionsBeforeOthers
+    ? seriesForTotals.filter(isOthersQuery)
+    : seriesForTotals;
+  const adjustedSeries = adjustStackedTotalsForOthers(
+    scopedSeriesForTotals,
+    isHorizontal,
+    stackedLabelsMode === 'total' || rebuildBarTotals,
+    totalValueFormatter,
+    Boolean(formData.dynamicTotalHide),
+    legendSelected,
+  );
+  // Коррекция Others не должна менять итоги другого запроса mixed.
+  if (limitMixedDimensionsBeforeOthers) {
+    const adjustedBySeries = new Map(
+      scopedSeriesForTotals.map((series: any, index: number) => [
+        series,
+        adjustedSeries[index],
+      ]),
+    );
+    return currentSeries.map(
+      (series: any) => adjustedBySeries.get(series) ?? series,
+    );
+  }
+  // Пересчитываем итоги после удаления серий, сохраняя подписи сегментов.
+  return preserveTotalLabel
+    ? (rebuildBarTotals ? currentSeries : adjustedSeries).map(
+        (series: any, index: number) => {
+          if (series.type !== 'bar' || !adjustedSeries[index].markPoint) {
+            return series;
+          }
+          const { markPoint } = adjustedSeries[index];
+          return {
+            ...series,
+            markPoint: {
+              ...markPoint,
+              label: {
+                ...markPoint.label,
+                ...originalTotalMarkPoint.label,
+              },
+              data: markPoint.data.map((point: any) => ({
+                ...point,
+                label: {
+                  position: isHorizontal
+                    ? point.value < 0
+                      ? 'left'
+                      : 'right'
+                    : point.value < 0
+                      ? 'bottom'
+                      : 'top',
+                },
+              })),
+            },
+          };
+        },
+      )
+    : adjustedSeries;
 };
 
 // --- Legend options ---
@@ -1244,17 +1562,18 @@ export const buildLegendOptions = (
   estimatedLegendHeight: number | null;
   estimatedLegendWidth: number | null;
 } => {
-  const base =
-    addedSeries && showOthersInLegend
-      ? [...(options.legend?.data ?? []), OTHERS_SERIES_NAME]
-      : [...(options.legend?.data ?? [])];
-  // обрезаем данные для легенды если включен лимит по dimensions
+  const base = [...(options.legend?.data ?? [])];
+  // Others добавляется после ограничения серий и не занимает место в лимите.
   const limitedBase =
-    formData.factLimitsEnabled && formData.factLimitBy === 'dimensions'
+    (formData.factLimitBy ?? formData.fact_limit_by) === 'dimensions'
       ? applyFactLimitsToTableData(base, formData, totalsRank)
       : base;
+  const withOthers =
+    addedSeries && showOthersInLegend
+      ? [...limitedBase, OTHERS_SERIES_NAME]
+      : limitedBase;
 
-  const data = formData.reverseLegend ? limitedBase.reverse() : limitedBase;
+  const data = formData.reverseLegend ? withOthers.reverse() : withOthers;
 
   const isTopBottom =
     formData.legendOrientation === 'top' ||
@@ -1845,10 +2164,9 @@ export const applyFactLimitsToOptions = (
   formData: any,
   totalsRank: TotalsRank | null = null,
 ) => {
-  // Бар-чарт с сортировкой по факту применяет лимит раньше, к строкам оси в
-  // extractSeries — там же порядок зеркалится по «Y-Axis Sort Ascending».
-  // Повторно резать нельзя: при неуникальных значениях оси limitByAxis оставит
-  // в сериях больше точек, чем меток на оси.
+  // Лимит уже мог примениться к сериям перед расчётом Others либо к строкам
+  // оси в extractSeries. Повторный отбор пропускаем независимо от того,
+  // сохраняют ли отдельные функции ограничения прежний результат.
   if (options.__factLimitApplied) {
     return options;
   }

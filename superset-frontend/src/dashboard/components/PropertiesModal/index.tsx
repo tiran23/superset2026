@@ -241,15 +241,15 @@ const PropertiesModal = ({
       setUploadFileList(
         dashboard_image_url
           ? [
-            {
-              uid: '-1',
-              name: 'dashboard_image',
-              status: 'done',
-              url: isImageFromAPI(dashboard_image_url)
-                ? dashboard_image_url
-                : `data:image/jpeg;base64,${dashboard_image_url}`,
-            } as UploadFile<any>,
-          ]
+              {
+                uid: '-1',
+                name: 'dashboard_image',
+                status: 'done',
+                url: isImageFromAPI(dashboard_image_url)
+                  ? dashboard_image_url
+                  : `data:image/jpeg;base64,${dashboard_image_url}`,
+              } as UploadFile<any>,
+            ]
           : [],
       );
       setIsUploadAvailable(!dashboard_image_url);

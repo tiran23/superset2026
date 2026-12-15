@@ -63,7 +63,7 @@ const StyledCrossLinks = styled.div`
 function CrossLinks({
   crossLinks,
   maxLinks = 20,
-  linkPrefix = '/superset/dashboard/',
+  linkPrefix,
 }: CrossLinksProps) {
   const [crossLinksRef, plusRef, elementsTruncated, hasHiddenElements] =
     useTruncation();
@@ -73,34 +73,31 @@ function CrossLinks({
     [crossLinks, maxLinks],
   );
   const links = useMemo(
-    () => (
-      <span className="truncated" ref={crossLinksRef} data-test="crosslinks">
-        {crossLinks.map((link, index) => (
-          <Link key={link.id} to={linkPrefix + link.id}>
-            {index === 0 ? link.title : `, ${link.title}`}
-          </Link>
-        ))}
-      </span>
-    ),
-    [crossLinks, crossLinksRef, linkPrefix],
-  );
-  const tooltipLinks = useMemo(
     () =>
-      crossLinks.slice(0, maxLinks).map(l => ({
-        title: l.title,
-        to: linkPrefix + l.id,
+      crossLinks.map(link => ({
+        ...link,
+        to:
+          linkPrefix === undefined
+            ? `/superset/dashboard/${link.id}/`
+            : linkPrefix + link.id,
       })),
-    [crossLinks, linkPrefix, maxLinks],
+    [crossLinks, linkPrefix],
   );
 
   return (
     <StyledCrossLinks>
       <CrossLinksTooltip
         moreItems={hasMoreItems}
-        crossLinks={tooltipLinks}
+        crossLinks={links.slice(0, maxLinks)}
         show={!!elementsTruncated}
       >
-        {links}
+        <span className="truncated" ref={crossLinksRef} data-test="crosslinks">
+          {links.map((link, index) => (
+            <Link key={link.id} to={link.to}>
+              {index === 0 ? link.title : `, ${link.title}`}
+            </Link>
+          ))}
+        </span>
         {hasHiddenElements && (
           <span ref={plusRef} className="count" data-test="count-crosslinks">
             +{elementsTruncated}

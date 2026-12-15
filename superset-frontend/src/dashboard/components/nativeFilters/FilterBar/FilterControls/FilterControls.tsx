@@ -249,7 +249,9 @@ const FilterControls: FC<FilterControlsProps> = ({
           />
         }
         dropdownTriggerText={t('More filters')}
-        dropdownTriggerCount={overflowedFiltersInScope.length + overflowedCrossFilters.length}
+        dropdownTriggerCount={
+          overflowedFiltersInScope.length + overflowedCrossFilters.length
+        }
         dropdownTriggerTooltip={
           activeOverflowedFiltersInScope.length === 0
             ? t('No applied filters')

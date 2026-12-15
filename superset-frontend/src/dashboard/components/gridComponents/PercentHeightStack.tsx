@@ -95,23 +95,39 @@ const StackRoot = styled.div`
         & .dashboard-component-chart-holder {
           position: relative;
           overflow: hidden;
+          box-sizing: border-box;
         }
 
         /*
-          ROW → CHART: siblings keep their own heights. Slot is sized to the
-          tallest child; shorter %-charts must not stretch to match, and tall
-          px charts must not be clipped to height:100%.
+          ROW → CHART: the row slot is the tallest child. Each chart keeps
+          its own resizable height (shorter siblings must not stretch).
+          The card itself must stay inside that box — height:auto let
+          header + padding exceed a small % slot and paint over the next chart.
         */
         & .grid-row {
           align-items: flex-start;
           height: auto;
           min-height: 100%;
+          max-height: 100%;
+          overflow: hidden;
 
           & > .dragdroppable,
           & .with-popover-menu,
+          & .resizable-container {
+            height: auto;
+            min-height: 0;
+            max-height: 100%;
+          }
+
           & .resizable-container,
           & .dashboard-component-chart-holder {
-            height: auto;
+            overflow: hidden;
+            box-sizing: border-box;
+          }
+
+          & .dashboard-component-chart-holder {
+            height: 100%;
+            max-height: 100%;
             min-height: 0;
           }
         }

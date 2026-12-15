@@ -198,6 +198,28 @@ test('extractForecastValuesFromTooltipParams should extract the proper data from
   });
 });
 
+test('extractForecastValuesFromTooltipParams should keep a real observation when a zero duplicate follows', () => {
+  expect(
+    extractForecastValuesFromTooltipParams([
+      {
+        marker: '<img>',
+        seriesId: 'sales',
+        value: ['Market', 10.5],
+      },
+      {
+        marker: '<img>',
+        seriesId: 'sales',
+        value: ['Market', 0],
+      },
+    ]),
+  ).toEqual({
+    sales: {
+      marker: '<img>',
+      observation: 10.5,
+    },
+  });
+});
+
 test('extractForecastValuesFromTooltipParams should extract valid values', () => {
   expect(
     extractForecastValuesFromTooltipParams([

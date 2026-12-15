@@ -88,13 +88,14 @@ const buildBasicSelectedProducts = (productOptions: any) => {
     return ['No selector'];
   }
 
-  return productSelectedArray.map(option =>
-    option?.containedProducts?.map((prod: any) => ({
-      PROD_NAME: prod.name,
-      PROD_LEVEL: prod.level,
-      PROD_LEVEL_NAME: prod.type,
-      PROD_HIER_LEVEL: option.hierarchyId,
-    })),
+  return productSelectedArray.map(
+    option =>
+      option?.containedProducts?.map((prod: any) => ({
+        PROD_NAME: prod.name,
+        PROD_LEVEL: prod.level,
+        PROD_LEVEL_NAME: prod.type,
+        PROD_HIER_LEVEL: option.hierarchyId,
+      })),
   );
 };
 
@@ -167,7 +168,9 @@ const prepareMockFormData = (state: any) => {
   };
 
   const productSelectedArray = toProductOptionsArray(productSelectedOptions);
-  const product100SelectedArray = toProductOptionsArray(product100SelectedOptions);
+  const product100SelectedArray = toProductOptionsArray(
+    product100SelectedOptions,
+  );
   const customSelectedProducts = productSelectedArray
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
@@ -176,7 +179,9 @@ const prepareMockFormData = (state: any) => {
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
     .filter((id): id is number => !Number.isNaN(id));
-  const basicSelectedProducts = buildBasicSelectedProducts(productSelectedOptions);
+  const basicSelectedProducts = buildBasicSelectedProducts(
+    productSelectedOptions,
+  );
   const basicSelected100Products = buildBasicSelectedProducts(
     product100SelectedOptions,
   );

@@ -36,3 +36,4 @@ export * from './formatters';
 export * from './factStar';
 export * from './sortHelpers';
 export * from './totalsPinning';
+export * from './hitParade';

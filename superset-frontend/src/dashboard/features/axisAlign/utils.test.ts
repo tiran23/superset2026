@@ -432,8 +432,21 @@ describe('axisAlign utils', () => {
         xAxis: { axisLabel: { rotate: 45, fontSize: 10, margin: 6 } },
         yAxis: { type: 'value' },
         series: [
-          { type: 'bar', data: [['a', 10], ['b', 20]] },
-          { type: 'bar', name: 'Others', data: [['a', -5], ['b', null]] },
+          {
+            type: 'bar',
+            data: [
+              ['a', 10],
+              ['b', 20],
+            ],
+          },
+          {
+            type: 'bar',
+            name: 'Others',
+            data: [
+              ['a', -5],
+              ['b', null],
+            ],
+          },
         ],
       },
     });
@@ -450,6 +463,8 @@ describe('axisAlign utils', () => {
     const metrics = extractAxisMetrics({
       formData: {
         viz_type: 'bar-custom-stack',
+        stackByDimension: true,
+        stackDimension: 'market',
         xAxisLabelRotation: 0,
         xAxisLabelFontSize: 12,
       },
@@ -501,7 +516,7 @@ describe('axisAlign utils', () => {
     expect(bounds![1]).toBeGreaterThanOrEqual(30);
   });
 
-  it('keeps local Y-label gutters when containLabel is turned off', () => {
+  it('keeps native Y-label gutters and containLabel', () => {
     const shared = computeSharedAxisSettings([baseMetrics()])!;
     const patched = applySharedGridToEchartsOptions(
       {
@@ -515,8 +530,8 @@ describe('axisAlign utils', () => {
       shared,
     );
 
-    expect(patched.grid.containLabel).toBe(false);
-    expect(patched.grid.left).toBeGreaterThan(40);
+    expect(patched.grid.containLabel).toBe(true);
+    expect(patched.grid.left).toBe(0);
     expect(patched.grid.right).toBe(0);
   });
 
@@ -534,7 +549,7 @@ describe('axisAlign utils', () => {
     expect(patched.grid.right).toBeGreaterThanOrEqual(12);
   });
 
-  it('reserves the right gutter for a right-hand Y axis only', () => {
+  it('preserves native padding for a right-hand Y axis', () => {
     const shared = computeSharedAxisSettings([baseMetrics()])!;
     const patched = applySharedGridToEchartsOptions(
       {
@@ -553,7 +568,8 @@ describe('axisAlign utils', () => {
     );
 
     expect(patched.grid.left).toBe(0);
-    expect(patched.grid.right).toBeGreaterThan(40);
+    expect(patched.grid.right).toBe(0);
+    expect(patched.grid.containLabel).toBe(true);
   });
 
   it('reserves grid.bottom for wrapped X labels (3 lines)', () => {

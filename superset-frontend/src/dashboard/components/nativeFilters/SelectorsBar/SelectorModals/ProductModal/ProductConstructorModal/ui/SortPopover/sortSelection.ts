@@ -98,7 +98,6 @@ const sortByFact = (
       : String(a.key).localeCompare(String(b.key));
   });
 
-
   return [...sorted, ...withoutValue];
 };
 

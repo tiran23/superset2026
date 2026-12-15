@@ -42,7 +42,8 @@ export default function DownloadAsCsv({
         parseMethod: 'raw',
       });
 
-      const response = res instanceof Response ? res : (res as any).response || res;
+      const response =
+        res instanceof Response ? res : (res as any).response || res;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

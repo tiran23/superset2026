@@ -60,7 +60,6 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   additionalSettingsSection,
-  showValueSection,
 } from '../../../controls';
 
 import {

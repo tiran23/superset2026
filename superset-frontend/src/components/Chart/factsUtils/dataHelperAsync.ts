@@ -73,7 +73,9 @@ export const calculateColumnsValuesAsync = async (
   // Оптимизация: создаем Set для быстрого поиска периодов O(1)
   const periodListSet = new Set(periodListValues);
   const comparsionPeriodListSet = new Set(comparsionPeriodListValues);
-  const comparisonPeriodPrevListSet = new Set(comparisonPeriodPrevListWithIdentifier);
+  const comparisonPeriodPrevListSet = new Set(
+    comparisonPeriodPrevListWithIdentifier,
+  );
 
   // Создаем Map для быстрого поиска периода сравнения по текущему периоду
   const periodToComparisonMap = new Map<string, string>();
@@ -559,7 +561,8 @@ export const calculateColumnsValuesAsync = async (
       ) {
         const itemPeriod = item[coordinateKeys.period];
         const transferCompPeriod = comparisonToPrevPeriodMap.get(itemPeriod);
-        const transferPrevPeriod = comparisonPrevToComparisonMap.get(itemPeriod);
+        const transferPrevPeriod =
+          comparisonPrevToComparisonMap.get(itemPeriod);
         const transferPeriod = transferCompPeriod || transferPrevPeriod;
         const shouldReplacePreviousFromTransfer = Boolean(transferCompPeriod);
         const transferProduct = hasProdTag ? item[coordinateKeys.product] : '';

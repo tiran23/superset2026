@@ -31,6 +31,8 @@ import { SortPopoverHandle } from './SortPopover';
 import { SortData } from './SortPopover/types';
 
 const Container = styled.div`
+  min-height: 0;
+  min-width: 0;
   display: flex;
   height: 100%;
   width: 100%;
@@ -42,7 +44,9 @@ const ContentHolder = styled.div<{
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow-x: auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   border-right: 1px solid ${({ theme }) => theme.colors.grayscale.light2};
 `;
 
@@ -52,6 +56,7 @@ const TitlesContainer = styled.div`
 `;
 
 const StyledTabTitle = styled.div`
+  flex-shrink: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -100,6 +105,7 @@ const StyledBtnTabTitle = styled.button<{
 `;
 
 const StyledBtnContainer = styled.div`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -189,6 +195,7 @@ interface ConstructorProps {
   isSorting: boolean;
   editingDynamicId: string | null;
   editingDynamicName: string;
+  isDynamicEditApplyDisabled: boolean;
   onStartEditDynamic: (id: string) => void | Promise<void>;
   onCancelEditDynamic: () => void;
   onAcceptEditDynamic: () => void;
@@ -261,6 +268,7 @@ export const Constructor = memo(
     isSorting,
     editingDynamicId,
     editingDynamicName,
+    isDynamicEditApplyDisabled,
     onStartEditDynamic,
     onCancelEditDynamic,
     onAcceptEditDynamic,
@@ -332,7 +340,8 @@ export const Constructor = memo(
     const handleSelectAllHierarchyChange = () => {
       setIsTreeLoading(true);
       if (!itemsList?.every(item => chosenItems.includes(item))) {
-        setChosenItems(itemsList);
+        // Новый массив запускает проверку дерева и при быстром повторном выборе всех уровней.
+        setChosenItems([...itemsList]);
       } else {
         setChosenItems([]);
       }
@@ -684,6 +693,7 @@ export const Constructor = memo(
             dynamicWarning={dynamicWarning}
             editingDynamicId={editingDynamicId}
             editingDynamicName={editingDynamicName}
+            isDynamicEditApplyDisabled={isDynamicEditApplyDisabled}
             onStartEditDynamic={onStartEditDynamic}
             onCancelEditDynamic={onCancelEditDynamic}
             onAcceptEditDynamic={onAcceptEditDynamic}

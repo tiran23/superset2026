@@ -32,6 +32,7 @@ import componentTypes from 'src/dashboard/util/componentTypes';
 import { UrlParamEntries } from 'src/utils/urlUtils';
 
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { NotificationsState } from 'src/features/notifications/types';
 import { ChartState } from '../explore/types';
 import { InitialState } from './features/selectors/types';
 import { OrdersStateType } from './reducers/ordersSlice';
@@ -176,6 +177,7 @@ export type RootState = {
   selectionSets: SelectionSetsSliceState;
   customizeOptions: CustomizeStateType;
   facts: FactsState;
+  notifications: NotificationsState;
 };
 
 /** State of dashboardLayout in redux */

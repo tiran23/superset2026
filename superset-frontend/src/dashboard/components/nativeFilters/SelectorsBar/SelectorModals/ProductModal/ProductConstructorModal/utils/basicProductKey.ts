@@ -21,15 +21,41 @@ export const buildBasicProductKey = (
     ...containedProducts.map(p => `${p.level}:${p.name}`),
   ].join(BASIC_KEY_SEP);
 
+type ProductIdentity = {
+  productMode?: string;
+  title?: string;
+  value?: string;
+  id?: number;
+  customData?: { id?: number };
+};
+
+/** ID КП в ответе API, сохранённом состоянии или выборе из конструктора. */
+export const getCustomProductId = (
+  option: ProductIdentity,
+): number | undefined => {
+  const id =
+    option?.customData?.id ??
+    option?.id ??
+    Number(option?.value?.match(/^custom-(\d+)$/)?.[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+};
+
 /**
  * Значение, под которым продукт приходит в данных запроса (колонка prod_tag) и
  * в результатах фильтров по фактам. У базовых продуктов это метка-комбинация
  * имён, которую собирает бэкенд, а не ключ селекции: сопоставлять данные по
  * ключу нельзя.
  */
-export const getProductDataTag = (option: {
-  productMode?: string;
-  title?: string;
-  value?: string;
-}): string | undefined =>
-  option?.productMode === 'basic' ? option?.title : option?.value;
+export const getProductDataTag = (
+  option: ProductIdentity,
+): string | undefined => {
+  if (option?.productMode === 'basic') {
+    return option?.title;
+  }
+  if (option?.productMode === 'custom') {
+    // бэк подменяет prod_tag кастомного продукта на его id, без префикса custom-
+    const id = getCustomProductId(option);
+    return id != null ? String(id) : undefined;
+  }
+  return option?.value;
+};

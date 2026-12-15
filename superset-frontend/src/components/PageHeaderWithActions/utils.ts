@@ -1,11 +1,19 @@
 import { t } from '@superset-ui/core';
 import { Slice } from 'src/dashboard/types';
-import { COLUMN_ARRAY_FIELDS, IDashboardFormData, METRIC_ARRAY_FIELDS, METRIC_FIELDS, SlicesById, StringRecord,
+import {
+  COLUMN_ARRAY_FIELDS,
+  IDashboardFormData,
+  METRIC_ARRAY_FIELDS,
+  METRIC_FIELDS,
+  SlicesById,
+  StringRecord,
 } from './types';
 
 // дефолтный текст, который будет отображаться если нет сохранненого другого текста
 
-export const DEFAULT_HELP_TEMPLATE_TEXT = t(`The information has not yet been added, but you can add it through the dashboard editing state`);
+export const DEFAULT_HELP_TEMPLATE_TEXT = t(
+  `The information has not yet been added, but you can add it through the dashboard editing state`,
+);
 
 // javascript: splitting strings
 const splitProtocol = (need: boolean) => {
@@ -77,7 +85,7 @@ export const getDashboardBiFactCodes = (slices: SlicesById): Set<string> => {
   Object.values(slices).forEach(slice => {
     const formData = getFormData(slice);
 
-// для поддержки bi_facts в всех типах графиков:
+    // для поддержки bi_facts в всех типах графиков:
     METRIC_FIELDS.forEach(field => {
       addMetric(formData[field], codes);
     });
@@ -92,7 +100,8 @@ export const getDashboardBiFactCodes = (slices: SlicesById): Set<string> => {
     COLUMN_ARRAY_FIELDS.forEach(field => {
       const columns = formData[field];
       if (Array.isArray(columns)) {
-        columns.forEach(column => addColumn(column, codes));      }
+        columns.forEach(column => addColumn(column, codes));
+      }
     });
   });
 

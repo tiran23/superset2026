@@ -41,18 +41,50 @@ function openDB(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-export async function setInIDB(key: string, value: unknown): Promise<void> {
-  try {
-    const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const req = tx.objectStore(STORE_NAME).put(value, key);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-  } catch (e) {
-    console.warn('Failed to write to IndexedDB:', e);
-  }
+// Чтение и запись в одной транзакции сохраняют параллельные изменения других дашбордов.
+export async function updateInIDB<T>(
+  key: string,
+  fallback: T,
+  update?: (value: T) => void,
+): Promise<T> {
+  const db = await openDB();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.get(key);
+    let value = fallback;
+    let migrated = false;
+    request.onsuccess = () => {
+      try {
+        if (request.result !== undefined) {
+          value = request.result;
+        } else {
+          // При первом сохранении читаем старый снимок внутри той же транзакции.
+          try {
+            const legacy = localStorage.getItem(key);
+            if (legacy) {
+              value = JSON.parse(legacy);
+              migrated = true;
+            }
+          } catch {
+            // Старое хранилище может быть недоступно или содержать повреждённый JSON.
+          }
+        }
+        if (Array.isArray(fallback) && !Array.isArray(value)) value = fallback;
+        if (update) update(value);
+        if (update || migrated) store.put(value, key);
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    };
+    tx.onabort = () =>
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    tx.oncomplete = () => {
+      resolve(value);
+      if (migrated) localStorage.removeItem(key);
+    };
+  });
 }
 
 export async function getFromIDB<T>(key: string, fallback: T): Promise<T> {
@@ -67,15 +99,9 @@ export async function getFromIDB<T>(key: string, fallback: T): Promise<T> {
 
     if (result !== undefined) return result;
 
-    // Key not in IDB — check localStorage for one-time migration
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw) as T;
-      await setInIDB(key, parsed);
-      localStorage.removeItem(key);
-      return parsed;
-    }
-    return fallback;
+    return localStorage.getItem(key)
+      ? await updateInIDB(key, fallback)
+      : fallback;
   } catch {
     return fallback;
   }

@@ -21,6 +21,7 @@ import {
   getNumberFormatter,
   getNumberFormatterRegistry,
   NumberFormats,
+  NumberFormatter,
   getTimeFormatterRegistry,
   smartDateFormatter,
   smartDateVerboseFormatter,
@@ -67,6 +68,23 @@ export default function setupFormatters(
     .registerValue('$,0f', getNumberFormatter('$,.4f'))
     .registerValue('$,.f', getNumberFormatter('$,.4f'))
     .registerValue('DURATION', createDurationFormatter())
+    // новый формат: 6,1 должно показывать как 6,1% а не как 610%
+    .registerValue(
+      ',.1f%',
+      new NumberFormatter({
+        id: ',.1f%',
+        label: ',.1f% (6.1 → 6,1%)',
+        formatFunc: v => `${getNumberFormatter(',.1f')(v)}%`,
+      }),
+    )
+    .registerValue(
+      ',.2f%',
+      new NumberFormatter({
+        id: ',.2f%',
+        label: ',.2f% (6.1 → 6,10%)',
+        formatFunc: v => `${getNumberFormatter(',.2f')(v)}%`,
+      }),
+    )
     .registerValue(
       'DURATION_SUB',
       createDurationFormatter({ formatSubMilliseconds: true }),

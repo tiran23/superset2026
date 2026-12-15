@@ -102,7 +102,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {
         "_comment":"Заполните ключи Rows, Columns, Facts и DataViz значениями через запятую",
         "Rows": ["One"],
-        "Columns": ["Two", "Three"], 
+        "Columns": ["Two", "Three"],
         "Facts": ["fact one","fact two"],
         "Data_viz":["postview_column"]
     }`;

@@ -2,18 +2,17 @@ import { applyEntityColorBinding } from './applyEntityColorBinding';
 import {
   AXIS_ORIGINAL_VALUES,
   AXIS_POINTS_BY_INDEX,
-  adjustStackedTotalsForOthers,
+  adjustChartTotalsForOthers,
   applyDynamicAxisBounds,
   applyFactLimitsToOptions,
-  applyWrappedAxisLabelGridPadding,
   buildBarOthersSeries,
   buildLegendOptions,
   buildSeries,
   expandValueAxisMinForOutsideLabels,
   formAxis,
   getDatumValueArray,
+  getFactLimit,
   getScaleType,
-  getTotalValueFormatter,
   getXAxisScaleTypeOptions,
   hasVisibleBarOthers,
   hasVisiblePieOthers,
@@ -24,38 +23,68 @@ import { getEchartLabelColor, isLabelColorListed } from './getEchartLabelColor';
 const DEFAULT_COLOR = '#262626';
 
 export const applyCustomSettings = (
-  options: any = {},
+  initialOptions: any = {},
   formData: any = {},
   chartProps: any = {},
 ) => {
-  const foundBarSeries = options.series.find(
-    (series: any) => series.type === 'bar',
-  );
-
-  const thresholdLimit = +formData.othersThresholdLimit || 0;
   // 100% рынок/продукт проходят факт-лимит и занимают первые из N мест
   const totalsRank =
     createTotalsMatcher({ formData: chartProps.rawFormData ?? formData })
       ?.rank ?? null;
+  const isPie = formData.vizType === 'pie';
+  const limitDimensionsBeforeOthers = Boolean(
+    formData.addOthersInResult &&
+      (formData.vizType === 'echarts_timeseries_bar' ||
+        formData.vizType === 'mixed_timeseries' ||
+        formData.vizType === 'bar-custom-stack') &&
+      (formData.factLimitBy ?? formData.fact_limit_by) === 'dimensions' &&
+      getFactLimit(formData),
+  );
+  const limitMixedDimensionsBeforeOthers =
+    limitDimensionsBeforeOthers && formData.vizType === 'mixed_timeseries';
+  const limitBeforeOthers =
+    limitDimensionsBeforeOthers ||
+    Boolean(isPie && formData.addOthersInResult && getFactLimit(formData));
+  // Ограничиваем сегменты и серии до расчёта Others, чтобы исключённые значения вошли в остаток.
+  const options = limitBeforeOthers
+    ? {
+        ...applyFactLimitsToOptions(initialOptions, formData, totalsRank),
+        __factLimitApplied: true,
+      }
+    : initialOptions;
+  // Сохраняем исходный bar-набор mixed, даже если лимит удалил все его серии.
+  const foundBarSeries = (
+    limitMixedDimensionsBeforeOthers ? initialOptions : options
+  ).series.find((series: any) => series.type === 'bar');
+  const isOthersQuery = (series: any) =>
+    (series.queryIndex ?? 0) === (foundBarSeries?.queryIndex ?? 0);
+
+  const thresholdLimit = +formData.othersThresholdLimit || 0;
   const othersData =
     chartProps.queriesData[foundBarSeries?.queryIndex || 0]?.othersData;
-  const isPie = formData.vizType === 'pie';
 
-  const addedSeries = formData?.addOthersInResult
-    ? buildBarOthersSeries(
-        foundBarSeries,
-        othersData,
-        options,
-        formData,
-        thresholdLimit,
-      )
-    : undefined;
+  const addedSeries =
+    formData?.addOthersInResult &&
+    (!limitMixedDimensionsBeforeOthers || foundBarSeries)
+      ? buildBarOthersSeries(
+          foundBarSeries,
+          othersData,
+          // Остаток mixed относится только к первому исходному bar-запросу.
+          limitMixedDimensionsBeforeOthers
+            ? { ...options, series: options.series.filter(isOthersQuery) }
+            : options,
+          formData,
+          thresholdLimit,
+        )
+      : undefined;
 
   const { width: chartWidth = 0, height: chartHeight = 0 } = chartProps;
   const widthPercentage = chartWidth / 100 || 10;
 
   // Grid consumed by the axis auto-formatter
   let adjustedGrid: any = options.grid;
+  // Filled in after the plot width is known. Read by the auto-formatter.
+  let scaleType: 'full' | 'half' | 'normal' = 'normal';
 
   // Number of category slots for the auto-scale rotation decision. Datums may
   // be plain arrays or {value: [...]} objects; unset orientation means vertical.
@@ -133,6 +162,7 @@ export const applyCustomSettings = (
   const PRIMARY_AXIS_WIDTH_COEF = 0.55; // коэффициент для первой оси
   const SECONDARY_AXIS_WIDTH_COEF = 0.5; // коэффициент для вторичной оси
   const EXTRA_PADDING_PX = 0; // дополнительный запас сверх grid.left/right
+  const LABEL_SIDE_PADDING_PX = 8;
   const MIN_AUTO_SYMBOLS = 4; // минимальное кол-во символов
 
   const resolveGridPadding = (raw: unknown): number => {
@@ -171,8 +201,23 @@ export const applyCustomSettings = (
     symbolWidth: number,
     axisIndex: number,
     axisCount: number,
+    // Per-category slot is the wrong budget when ticks may be skipped, or when
+    // auto-scale rotates labels: "W 2025 01" then collapses to "W…" on one line.
+    keepReadable: boolean,
   ) => {
-    const axisLength = Array.isArray(axis?.data) ? axis.data.length : 0;
+    let axisLength = Array.isArray(axis?.data) ? axis.data.length : 0;
+    if (!Array.isArray(axis?.data) && axis?.type === 'category') {
+      axisLength = new Set(
+        options.series
+          .filter((series: any) => (series.xAxisIndex ?? 0) === axisIndex)
+          .flatMap((series: any) =>
+            (series.data || []).map(
+              (item: any) => getDatumValueArray(item)?.[0],
+            ),
+          )
+          .filter((value: any) => value !== undefined),
+      ).size;
+    }
     if (!axisLength || !chartWidth || !symbolWidth) return fallback;
 
     const gridPadding = computeHorizontalGridPadding();
@@ -187,10 +232,13 @@ export const applyCustomSettings = (
       ? SECONDARY_AXIS_WIDTH_COEF
       : PRIMARY_AXIS_WIDTH_COEF;
 
-    return Math.max(
-      Math.floor((widthPerLabel * coef) / symbolWidth),
+    const fitted = Math.max(
+      Math.floor(
+        (widthPerLabel * coef - LABEL_SIDE_PADDING_PX * 2) / symbolWidth,
+      ),
       MIN_AUTO_SYMBOLS,
     );
+    return keepReadable ? Math.max(fitted, fallback) : fitted;
   };
 
   const applyAxisFormat = (
@@ -211,6 +259,7 @@ export const applyCustomSettings = (
           symbolWidth,
           axisIndex,
           axisCount,
+          !config.showAllValues || scaleType !== 'normal',
         ),
       },
       widthPercentage,
@@ -318,7 +367,7 @@ export const applyCustomSettings = (
     0,
     canvasWidth - computeHorizontalGridPadding() - yAxisGutter,
   );
-  const scaleType = getScaleType(scaleWidth, dataLength);
+  scaleType = getScaleType(scaleWidth, dataLength);
   const xAxisScaleTypeOptions = getXAxisScaleTypeOptions(
     formData.maxXaxisNameLength,
     widthPercentage,
@@ -387,15 +436,15 @@ export const applyCustomSettings = (
       isPie,
       othersData,
       thresholdLimit,
-    ).map((series: any, idx: number) => {
+    ).map((series: any) => {
       // исправлен порядок присвоения цвета для лейбла, для выходящих за пределы диаграммы лейблов
       const labelPosition = series.label?.position; //
       const seriesLabelPosition = series.data?.[0]?.label?.position;
 
       // алгоритм (называемый из коробки)
       if (
-        !series.label ||
-        typeof labelPosition !== 'string' ||
+        !series.label &&
+        typeof labelPosition !== 'string' &&
         typeof seriesLabelPosition !== 'string'
       ) {
         return series;
@@ -423,7 +472,11 @@ export const applyCustomSettings = (
         };
       };
 
-      if (seriesLabelPosition.includes('inside')) {
+      if (
+        seriesLabelPosition.includes('inside')
+        // ||(labelPosition === 'inside')
+        //&& seriesLabelPosition === 'outside') -- пока отказываемся от данной логики
+      ) {
         const result = listedLabelColor();
 
         if (result !== null) return result;
@@ -472,18 +525,16 @@ export const applyCustomSettings = (
   }
 
   if (addedSeries && !isPie) {
-    const stackedLabelsMode =
-      formData.stackedValueLabelsMode ||
-      (formData.only_total ? 'total' : 'segments');
-    const totalValueFormatter = getTotalValueFormatter(formData);
-
-    newOptions.series = adjustStackedTotalsForOthers(
-      newOptions.series,
-      formData.orientation === 'horizontal',
-      stackedLabelsMode === 'total',
-      totalValueFormatter,
-      Boolean(formData.dynamicTotalHide),
-    );
+    newOptions.series = adjustChartTotalsForOthers({
+      series: newOptions.series,
+      initialSeries: initialOptions.series,
+      limitedSeriesCount: options.series.length,
+      foundBarSeries,
+      formData,
+      limitDimensionsBeforeOthers,
+      isOthersQuery,
+      legendSelected: newOptions.legend?.selected,
+    });
   }
   const resultOptions = applyFactLimitsToOptions(
     newOptions,
@@ -502,16 +553,11 @@ export const applyCustomSettings = (
     ? applyDynamicAxisBounds(withoutDynamicSpec, dynamicAxisBounds)
     : withoutDynamicSpec;
 
-  // Extra wrap-padding / outside-label headroom was added for axis-align metric
-  // collection and shared grid. Only apply when this chart is in an align pass
-  // (__axisAlignKey from useAxisAlignCoordination); otherwise old charts keep
-  // their pre-axis-align layout.
+  // Запас под подписи X рассчитывает axis-align по фактическому тексту.
+  // Здесь оставляем только запас для значений за пределами столбцов.
   const laidOut = !formData?.__axisAlignKey
     ? withBounds
-    : expandValueAxisMinForOutsideLabels(
-        applyWrappedAxisLabelGridPadding(withBounds, formData),
-        formData,
-      );
+    : expandValueAxisMinForOutsideLabels(withBounds, formData);
 
   return applyEntityColorBinding(laidOut, formData, chartProps);
 };

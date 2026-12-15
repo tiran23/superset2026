@@ -10,6 +10,7 @@ import Button from 'src/components/Button';
 import {
   ExternalCode,
   FactFilter,
+  PeriodSelectionType,
   setFactTempFilter,
 } from 'src/dashboard/reducers/customizeSlice';
 import { RootState } from 'src/dashboard/types';
@@ -34,7 +35,7 @@ const OPERATOR_OPTIONS = [
   { value: Comparator.BetweenOrRightEqual, label: '< x ≤' },
 ];
 
-const PERIOD_OPTIONS = [
+const PERIOD_OPTIONS: { label: string; value: PeriodSelectionType }[] = [
   {
     label: t('period'),
     value: 'period',
@@ -169,12 +170,9 @@ export const FactFilterOptions = () => {
     if (!filterSetting) {
       return null;
     }
-    const periodOptions =
-      filterSetting.periodSelection === 'all'
-        ? PERIOD_OPTIONS
-        : PERIOD_OPTIONS.filter(
-            option => option.value === filterSetting.periodSelection,
-          );
+    const periodOptions = PERIOD_OPTIONS.filter(option =>
+      filterSetting.periodSelection.includes(option.value),
+    );
     const factConditionOptions =
       filterSetting.factCondition === 'all'
         ? CONDITION_OPTIONS

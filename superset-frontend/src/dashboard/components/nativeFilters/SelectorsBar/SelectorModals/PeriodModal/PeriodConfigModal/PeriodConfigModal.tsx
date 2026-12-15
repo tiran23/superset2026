@@ -32,7 +32,9 @@ import { PickerLocale } from 'antd/lib/date-picker/generatePicker';
 import moment, { Moment } from 'moment';
 import { Theme } from '@emotion/react';
 import Button from 'src/components/Button';
+import { Radio } from 'src/components/Radio';
 import { Switch } from 'src/components/Switch';
+import { CustomPeriodScope } from 'src/dashboard/components/nativeFilters/FilterBar/customPeriodStorage';
 import { selectorName } from 'src/dashboard/components/nativeFilters/constants';
 import { PeriodOption } from 'src/dashboard/features/selectors/types';
 import PeriodConfigurePane from './PeriodConfigurePane';
@@ -133,7 +135,11 @@ const MyPeriodsToggleContainer = styled.div`
 
 export interface PeriodConfigModalProps {
   isOpen: boolean;
-  onSave: (period: { label: string; value: string }) => Promise<void>;
+  onSave: (period: {
+    label: string;
+    value: string;
+    scope: CustomPeriodScope;
+  }) => Promise<void>;
   onCancel: () => void;
   onApply: (option: PeriodOption) => void;
   onDelete: (option: PeriodOption) => void;
@@ -378,6 +384,7 @@ function PeriodConfigModal({
     : Icons.FullscreenOutlined;
 
   const [saveAlertVisible, setSaveAlertVisible] = useState<boolean>(false);
+  const [scope, setScope] = useState<CustomPeriodScope>('base');
 
   useEffect(() => {
     if (fromDate && toDate) {
@@ -396,16 +403,19 @@ function PeriodConfigModal({
     setFromDate(initialPeriodData.fromDate);
     setToDate(initialPeriodData.toDate);
     setName(initialPeriodData.name);
+    setScope('base');
     setShowMyPeriods(false);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (!fromDate || !toDate) return;
     const period = {
       label: name,
       value: `${fromDate.format(saveFormat)}:${toDate.format(saveFormat)}`,
       isNotActive: false,
+      scope,
     };
-    onSave(period);
+    await onSave(period);
     resetForm();
   };
 
@@ -600,6 +610,16 @@ function PeriodConfigModal({
           />
         </DateRangeContainer>
         <PeriodNameInput name={name} setName={setName} theme={theme} />
+        <Radio.Group
+          value={scope}
+          onChange={event => setScope(event.target.value as CustomPeriodScope)}
+          style={{ display: 'flex', flexDirection: 'column' }}
+        >
+          <Radio value="base" style={{ margin: `${theme.gridUnit * 2}px 0` }}>
+            {t('For all databases of this type')}
+          </Radio>
+          <Radio value="order">{t('Only for this order')}</Radio>
+        </Radio.Group>
         <PeriodCounter
           diff={countDiff}
           counterTitle={counterTitle}
@@ -614,6 +634,7 @@ function PeriodConfigModal({
       fromDate,
       toDate,
       name,
+      scope,
       countDiff,
       DateInput,
       currentYear,

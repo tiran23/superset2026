@@ -41,11 +41,13 @@ export default styled.div<{
       background: ${theme.colors.grayscale.light5};
     }
 
-    thead > tr > th {
+    thead > tr > th,
+    .table > thead > tr > th {
       padding-right: 0;
       position: relative;
       background: ${theme.colors.grayscale.light5};
       text-align: left;
+      vertical-align: top;
     }
     th svg {
       color: ${theme.colors.grayscale.light2};
@@ -103,30 +105,44 @@ export default styled.div<{
 
     th.dt-custom-width,
     td.dt-custom-width {
-      min-width: 0 !important;
       padding-left: ${theme.gridUnit / 2}px;
       padding-right: ${theme.gridUnit / 2}px;
       white-space: normal;
       overflow-wrap: anywhere;
-      word-break: break-word;
+      word-break: normal;
       vertical-align: top;
+    }
+
+    /* Ячейке ручной колонки снимаем общий минимум 4.3em: колонку держит
+       min-width заголовка из inline-стиля, а он равен точной ширине. */
+    td.dt-custom-width {
+      min-width: 0 !important;
     }
 
     ${pinFirstCol &&
     css`
       thead > tr > :first-child,
       tbody > tr > :first-child,
-      tfoot > tr > :first-child {
+      tfoot > tr > :first-child,
+      .table > thead > tr > th:first-child,
+      .table > tbody > tr > td:first-child,
+      .table > tbody > tr > th:first-child,
+      .table > tfoot > tr > td:first-child,
+      .table > tfoot > tr > th:first-child {
         position: sticky;
         left: 0;
       }
 
-      thead > tr > :first-child {
+      thead > tr > :first-child,
+      .table > thead > tr > th:first-child {
         z-index: 3;
+        background: ${theme.colors.grayscale.light5};
       }
 
       tbody > tr > :first-child,
-      tfoot > tr > :first-child {
+      tfoot > tr > :first-child,
+      .table > tbody > tr > :first-child,
+      .table > tfoot > tr > :first-child {
         z-index: 2;
         background: inherit;
       }

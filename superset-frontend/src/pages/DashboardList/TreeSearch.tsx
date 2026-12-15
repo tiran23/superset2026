@@ -64,28 +64,28 @@ const GroupTitle = styled.div<{ isExpanded: boolean }>`
     justify-content: space-between;
     user-select: none;
     transition: background 0.2s;
-    
+
     &:hover {
       background: ${theme.colors.grayscale.light3};
     }
-    
+
     .group-icon {
       margin-right: ${theme.gridUnit}px;
       font-size: ${theme.typography.sizes.m}px;
     }
-    
+
     .group-title-text {
       flex: 1;
       display: flex;
       align-items: center;
       gap: ${theme.gridUnit}px;
     }
-    
+
     .group-count {
       color: ${theme.colors.grayscale.light1};
       font-weight: ${theme.typography.weights.normal};
     }
-    
+
     .expand-icon {
       transition: transform 0.2s;
       transform: rotate(${isExpanded ? '90deg' : '0deg'});
@@ -109,11 +109,11 @@ const resultItemStyles = (theme: SupersetTheme, hasThumbnail?: boolean) => `
     display: flex;
     align-items: flex-start;
     gap: ${theme.gridUnit * 3}px;
-    
+
     &:hover {
       background: ${theme.colors.primary.light5};
     }
-    
+
     .result-thumbnail {
       flex-shrink: 0;
       width: 120px;
@@ -122,30 +122,34 @@ const resultItemStyles = (theme: SupersetTheme, hasThumbnail?: boolean) => `
       overflow: hidden;
       background: ${theme.colors.grayscale.light3};
       border: 1px solid ${theme.colors.grayscale.light2};
-      
+
       img {
         width: 100%;
         height: 100%;
         object-fit: cover;
       }
     }
-    
+
     .result-content {
       flex: 1;
       min-width: 0;
-      ${!hasThumbnail ? `
+      ${
+        !hasThumbnail
+          ? `
         display: flex;
         flex-direction: column;
-      ` : ''}
+      `
+          : ''
+      }
     }
-    
+
     .result-title {
       font-size: ${theme.typography.sizes.m}px;
       font-weight: ${theme.typography.weights.medium};
       color: ${theme.colors.grayscale.dark2};
       margin-bottom: ${theme.gridUnit * 1.5}px;
     }
-    
+
     .result-path {
       font-size: ${theme.typography.sizes.s}px;
       color: ${theme.colors.grayscale.base};
@@ -232,23 +236,36 @@ interface TreeSearchProps {
   outsideDashboards?: any[];
 }
 
-export default function TreeSearch({ books, onSelect, filters, treeFilters, showAllDashboards, favoriteStatus, outsideDashboards }: TreeSearchProps) {
+export default function TreeSearch({
+  books,
+  onSelect,
+  filters,
+  treeFilters,
+  showAllDashboards,
+  favoriteStatus,
+  outsideDashboards,
+}: TreeSearchProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showResults, setShowResults] = useState(false);
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
-    new Set()
-  );
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Извлекаем значения фильтров
-  const favoriteFilter = filters?.find((f: any) => f.id === 'id' && f.urlDisplay === 'favorite');
+  const favoriteFilter = filters?.find(
+    (f: any) => f.id === 'id' && f.urlDisplay === 'favorite',
+  );
   const isFavoriteActive = favoriteFilter?.value !== undefined;
 
   const bookFilter = treeFilters?.find((f: any) => f.id === 'book_filter');
-  const bookFilterValue = bookFilter?.value?.value !== undefined
-    ? bookFilter.value.value
-    : bookFilter?.value;
-  const hasBookFilter = bookFilterValue && bookFilterValue !== 'all_books' && bookFilterValue !== 'all_dashboards' && !showAllDashboards;
+  const bookFilterValue =
+    bookFilter?.value?.value !== undefined
+      ? bookFilter.value.value
+      : bookFilter?.value;
+  const hasBookFilter =
+    bookFilterValue &&
+    bookFilterValue !== 'all_books' &&
+    bookFilterValue !== 'all_dashboards' &&
+    !showAllDashboards;
 
   const searchData = useMemo(() => {
     const data: SearchResult[] = [];
@@ -264,9 +281,13 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
       ? books.filter(b => b.id === bookFilterValue)
       : books;
 
+    // В режиме "Все дашборды" каждый дашборд попадает в поиск один раз
+    // и без пути книга → глава: принадлежность к книгам/главам не показываем
+    const seenDashboardIds = new Set<number>();
+
     booksToSearch.forEach(book => {
-      const hasMatchingDashboards = book.chapters.some(chapter =>
-        chapter.dashboards?.some(isDashboardAllowed),
+      const hasMatchingDashboards = book.chapters.some(
+        chapter => chapter.dashboards?.some(isDashboardAllowed),
       );
 
       if (hasMatchingDashboards) {
@@ -279,7 +300,8 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
       }
 
       book.chapters.forEach(chapter => {
-        const allowedDashboards = chapter.dashboards?.filter(isDashboardAllowed) || [];
+        const allowedDashboards =
+          chapter.dashboards?.filter(isDashboardAllowed) || [];
 
         if (allowedDashboards.length > 0) {
           data.push({
@@ -292,6 +314,16 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         }
 
         allowedDashboards.forEach(dashboard => {
+          if (showAllDashboards) {
+            if (seenDashboardIds.has(dashboard.id)) return;
+            seenDashboardIds.add(dashboard.id);
+            data.push({
+              type: 'dashboard',
+              item: dashboard,
+              path: '',
+            });
+            return;
+          }
           data.push({
             type: 'dashboard',
             item: dashboard,
@@ -310,14 +342,22 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
           data.push({
             type: 'dashboard',
             item: dashboard,
-            path: dashboard.dashboard_title,
+            path: '',
           });
         }
       });
     }
 
     return data;
-  }, [books, isFavoriteActive, favoriteStatus, hasBookFilter, bookFilterValue, showAllDashboards, outsideDashboards]);
+  }, [
+    books,
+    isFavoriteActive,
+    favoriteStatus,
+    hasBookFilter,
+    bookFilterValue,
+    showAllDashboards,
+    outsideDashboards,
+  ]);
 
   const fuse = useMemo(
     () =>
@@ -336,20 +376,23 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
 
   const searchResults = useMemo(() => {
     if (!searchQuery || searchQuery.length < 2) return [];
-    
+
     // Используем Fuse.js для fuzzy search и ранжирования результатов
     // Проверяем matches, чтобы убедиться, что совпадение в названии самого элемента
-    return fuse.search(searchQuery)
+    return fuse
+      .search(searchQuery)
       .filter(fuseResult => {
         const result = fuseResult.item;
         const matches = fuseResult.matches || [];
-        
+
         // Проверяем, в каком поле было найдено совпадение
         // matches - массив объектов с полем key, которое указывает на поле совпадения
         for (const match of matches) {
           // Для вложенных полей key может быть строкой 'item.name' или массивом ['item', 'name']
-          const key = Array.isArray(match.key) ? match.key.join('.') : String(match.key);
-          
+          const key = Array.isArray(match.key)
+            ? match.key.join('.')
+            : String(match.key);
+
           if (result.type === 'book' || result.type === 'chapter') {
             // Для книги/главы совпадение должно быть в item.name
             if (key === 'item.name') return true;
@@ -369,7 +412,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     const dashboards = searchResults.filter(r => r.type === 'dashboard');
     const books = searchResults.filter(r => r.type === 'book');
     const chapters = searchResults.filter(r => r.type === 'chapter');
-    
+
     return {
       dashboards: dashboards.slice(0, MAX_RESULTS_PER_GROUP),
       books: books.slice(0, MAX_RESULTS_PER_GROUP),
@@ -493,7 +536,7 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
         value={searchQuery}
         prefix={<Icons.Search iconSize="l" />}
         onChange={e => {
-          const value = e.target.value;
+          const { value } = e.target;
           setSearchQuery(value);
           if (value) {
             setShowResults(true);
@@ -529,26 +572,36 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     }}
                   >
                     <div className="group-title-text">
-                      <span className="group-icon">{getGroupIcon('dashboard')}</span>
+                      <span className="group-icon">
+                        {getGroupIcon('dashboard')}
+                      </span>
                       <span>{getGroupTitle('dashboard')}</span>
-                      <span className="group-count">({groupedResults.totalDashboards})</span>
+                      <span className="group-count">
+                        ({groupedResults.totalDashboards})
+                      </span>
                     </div>
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
                   <GroupContent isExpanded={expandedGroups.has('dashboards')}>
                     {groupedResults.dashboards.map((result, idx) => {
                       const dashboard = result.item as DashboardInTree;
-                      const hasThumbnail = !!(dashboard.dashboard_image_url || dashboard.thumbnail_url);
+                      const hasThumbnail = !!(
+                        dashboard.dashboard_image_url || dashboard.thumbnail_url
+                      );
                       const content = (
                         <>
                           {hasThumbnail && (
                             <div className="result-thumbnail">
                               <img
-                                src={dashboard.dashboard_image_url || dashboard.thumbnail_url}
+                                src={
+                                  dashboard.dashboard_image_url ||
+                                  dashboard.thumbnail_url
+                                }
                                 alt={dashboard.dashboard_title}
-                                onError={(e) => {
+                                onError={e => {
                                   const target = e.target as HTMLImageElement;
-                                  target.src = '/static/assets/images/dashboard-card-fallback.svg';
+                                  target.src =
+                                    '/static/assets/images/dashboard-card-fallback.svg';
                                 }}
                               />
                             </div>
@@ -558,7 +611,9 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                               <div className="result-title">
                                 {dashboard.dashboard_title}
                               </div>
-                              <div className="result-path">{result.path}</div>
+                              {result.path ? (
+                                <div className="result-path">{result.path}</div>
+                              ) : null}
                             </div>
                             {dashboard.slug ? (
                               <div className="result-slug">
@@ -595,7 +650,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     })}
                     {groupedResults.totalDashboards > MAX_RESULTS_PER_GROUP && (
                       <ResultsLimitMessage>
-                        {t('Показано %s из %s. Уточните поиск для просмотра всех результатов.', MAX_RESULTS_PER_GROUP, groupedResults.totalDashboards)}
+                        {t(
+                          'Показано %s из %s. Уточните поиск для просмотра всех результатов.',
+                          MAX_RESULTS_PER_GROUP,
+                          groupedResults.totalDashboards,
+                        )}
                       </ResultsLimitMessage>
                     )}
                   </GroupContent>
@@ -619,7 +678,9 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     <div className="group-title-text">
                       <span className="group-icon">{getGroupIcon('book')}</span>
                       <span>{getGroupTitle('book')}</span>
-                      <span className="group-count">({groupedResults.totalBooks})</span>
+                      <span className="group-count">
+                        ({groupedResults.totalBooks})
+                      </span>
                     </div>
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
@@ -639,7 +700,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     ))}
                     {groupedResults.totalBooks > MAX_RESULTS_PER_GROUP && (
                       <ResultsLimitMessage>
-                        {t('Показано %s из %s. Уточните поиск для просмотра всех результатов.', MAX_RESULTS_PER_GROUP, groupedResults.totalBooks)}
+                        {t(
+                          'Показано %s из %s. Уточните поиск для просмотра всех результатов.',
+                          MAX_RESULTS_PER_GROUP,
+                          groupedResults.totalBooks,
+                        )}
                       </ResultsLimitMessage>
                     )}
                   </GroupContent>
@@ -661,9 +726,13 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     }}
                   >
                     <div className="group-title-text">
-                      <span className="group-icon">{getGroupIcon('chapter')}</span>
+                      <span className="group-icon">
+                        {getGroupIcon('chapter')}
+                      </span>
                       <span>{getGroupTitle('chapter')}</span>
-                      <span className="group-count">({groupedResults.totalChapters})</span>
+                      <span className="group-count">
+                        ({groupedResults.totalChapters})
+                      </span>
                     </div>
                     <Icons.RightOutlined className="expand-icon" iconSize="s" />
                   </GroupTitle>
@@ -684,7 +753,11 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
                     ))}
                     {groupedResults.totalChapters > MAX_RESULTS_PER_GROUP && (
                       <ResultsLimitMessage>
-                        {t('Показано %s из %s. Уточните поиск для просмотра всех результатов.', MAX_RESULTS_PER_GROUP, groupedResults.totalChapters)}
+                        {t(
+                          'Показано %s из %s. Уточните поиск для просмотра всех результатов.',
+                          MAX_RESULTS_PER_GROUP,
+                          groupedResults.totalChapters,
+                        )}
                       </ResultsLimitMessage>
                     )}
                   </GroupContent>
@@ -697,4 +770,3 @@ export default function TreeSearch({ books, onSelect, filters, treeFilters, show
     </Container>
   );
 }
-

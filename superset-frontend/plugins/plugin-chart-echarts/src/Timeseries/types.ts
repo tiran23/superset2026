@@ -114,11 +114,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   columnFormatting?: Record<string, any>;
   valueFontSize?: number;
   labelCountHideMode?: LabelAlternation;
-  labelCountHideThreshold?: number;
-  labelCountHideCharRules?: {
-    maxChars: number;
-    step: LabelStep;
-  }[];
+  labelHideThreshold?: number;
   labelAutoFit?: boolean;
   labelFontSizeMin?: number;
   labelFontSizeMax?: number;

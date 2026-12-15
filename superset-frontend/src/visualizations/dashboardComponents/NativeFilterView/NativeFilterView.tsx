@@ -18,9 +18,10 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { css, styled, t } from '@superset-ui/core';
+import { css, styled, t, useTheme } from '@superset-ui/core';
 import { useSelector } from 'react-redux';
 import moment from 'moment';
+import { Tooltip } from 'src/components/Tooltip';
 import { RootState } from 'src/dashboard/types';
 import { NATIVE_FILTER_VIEW_FONT_MAX } from 'src/dashboard/util/constants';
 import { buildFactFilterText } from 'src/dashboard/util/factFilterText';
@@ -502,6 +503,8 @@ const NativeFiltersList: React.FC<{ nativeFilters: any; dataMask: any }> = ({
   );
 };
 
+const FOOTNOTE_TOOLTIP_MIN_WIDTH_PX = 320;
+
 type NativeFilterViewProps = {
   dashboardData: any;
   heightPx?: number;
@@ -517,11 +520,20 @@ const NativeFilterView = ({
     (state: RootState) => state.selectors.selectors,
   );
   const charts = useSelector((state: RootState) => state.charts);
+  const editMode = useSelector(
+    (state: RootState) => state.dashboardState.editMode,
+  );
+  const theme = useTheme();
   const { factFilters, periodNameMapping } = useSelector(
     (state: RootState) => state.customizeOptions,
   );
   const { nativeFilters, dataMask } = dashboardData;
   const containerRef = useRef<HTMLDivElement>(null);
+  const [tooltipBox, setTooltipBox] = useState<{
+    width: number;
+    maxHeight: number;
+  }>();
+  const [tooltipVisible, setTooltipVisible] = useState(false);
 
   const factFilterText = useMemo(
     () => buildFactFilterText({ factFilters, periodNameMapping, selectors }),
@@ -556,7 +568,45 @@ const NativeFilterView = ({
     );
   });
 
-  return (
+  const starNote = hasStarredFacts ? (
+    <FactStarNote>
+      <FactStar>*</FactStar>
+      {t('This fact is calculated as an estimate')}
+    </FactStarNote>
+  ) : undefined;
+
+  // полный текст в подсказке нужен, только если на минимальном шрифте текст обрезан
+  const showTooltip =
+    !editMode &&
+    Boolean(
+      isPercentHeight && heightPx && heightPx > 0 && fit.lineClamp != null,
+    );
+
+  // antd не сбрасывает свою видимость при пустом title: без сброса подсказка открылась бы сама
+  useEffect(() => {
+    if (!showTooltip) setTooltipVisible(false);
+  }, [showTooltip]);
+
+  // размер считается до показа: по ширине сноски, но читаемый, и по высоте не больше места в окне
+  const handleTooltipVisibleChange = (visible: boolean) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (visible && rect) {
+      setTooltipBox({
+        width: Math.min(
+          Math.max(rect.width, FOOTNOTE_TOOLTIP_MIN_WIDTH_PX),
+          window.innerWidth - 4 * theme.gridUnit,
+        ),
+        maxHeight:
+          Math.max(rect.top, window.innerHeight - rect.bottom) -
+          6 * theme.gridUnit,
+      });
+    }
+    setTooltipVisible(visible);
+  };
+
+  const tooltipPreRender = { forceRender: showTooltip };
+
+  const footnote = (
     <NativeFilterViewDiv
       ref={containerRef}
       $fitHeight={Boolean(isPercentHeight && heightPx && heightPx > 0)}
@@ -566,28 +616,41 @@ const NativeFilterView = ({
       data-test="native-filter-view"
     >
       <NativeFiltersList nativeFilters={nativeFilters} dataMask={dataMask} />
-      <SelectedSelectors
-        selectors={selectors}
-        notes={
-          hasStarredFacts || factFilterText ? (
-            <>
-              {hasStarredFacts && (
-                <FactStarNote>
-                  <FactStar>*</FactStar>
-                  {t('This fact is calculated as an estimate')}
-                </FactStarNote>
-              )}
-              {factFilterText && (
-                <span>
-                  <SelectorName>Фильтр продуктов:</SelectorName>
-                  <SelectorLabel>{factFilterText}</SelectorLabel>
-                </span>
-              )}
-            </>
-          ) : undefined
-        }
-      />
+      <SelectedSelectors selectors={selectors} notes={starNote} />
     </NativeFilterViewDiv>
+  );
+
+  return (
+    <Tooltip
+      title={
+        showTooltip ? (
+          <>
+            <NativeFiltersList
+              nativeFilters={nativeFilters}
+              dataMask={dataMask}
+            />
+            <SelectedSelectors selectors={selectors} notes={starNote} />
+          </>
+        ) : undefined
+      }
+      visible={showTooltip && tooltipVisible}
+      onVisibleChange={handleTooltipVisibleChange}
+      {...tooltipPreRender}
+      openClassName="native-filter-view-tooltip-open"
+      overlayStyle={{
+        fontSize: theme.typography.sizes.s,
+        lineHeight: '1.6',
+        width: tooltipBox?.width,
+        maxWidth: 'none',
+      }}
+      // вместо обрезки на 40 строк общей подсказки: прокрутка внутри
+      overlayInnerStyle={{
+        maxHeight: tooltipBox?.maxHeight,
+        overflowY: 'auto',
+      }}
+    >
+      {footnote}
+    </Tooltip>
   );
 };
 

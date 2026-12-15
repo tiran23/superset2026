@@ -29,8 +29,24 @@ import {
   DoubleRightOutlined,
   MinusOutlined,
 } from '@ant-design/icons';
-import { PivotData, flatKey, formatHeader } from './utilities';
+import {
+  PivotData,
+  flatKey,
+  formatHeader,
+  localizeRowAttrSpans,
+} from './utilities';
 import { Styles } from './Styles';
+import {
+  autoWidthsToApply,
+  clampToManualRange,
+  columnBaseWidth,
+  CONDITIONAL_FORMAT_ICON_WIDTH,
+  createTextMeasurer,
+  cssFont,
+  manualColumnWidth,
+  manualWidthRange,
+  widestWordWidth,
+} from '../../../../plugin-chart-table/src/utils/autoColumnWidth';
 
 const METRIC_KEY = t('Metric');
 
@@ -68,34 +84,57 @@ const DEFAULT_NUMERIC_COLUMN_MIN_WIDTH = 100;
 const textColumnMinWidth = attrName =>
   attrName === METRIC_KEY ? undefined : DEFAULT_TEXT_COLUMN_MIN_WIDTH;
 
-const resolveColumnMinWidth = (config, defaultMinWidth) => {
-  const configuredMinWidth = Number(config?.minWidth);
-  if (
-    config?.customWidth &&
-    Number.isFinite(configuredMinWidth) &&
-    configuredMinWidth > 0
-  ) {
-    return configuredMinWidth;
-  }
-  return defaultMinWidth;
-};
+// Перенос и обрезка текста в колонке с ручной шириной.
+const customWrapStyle = disableLineWrap => ({
+  whiteSpace: disableLineWrap ? 'nowrap' : 'normal',
+  overflowWrap: 'break-word',
+  ...(disableLineWrap && {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  }),
+});
 
-const getCustomWidthStyle = (config, disableLineWrap, defaultMinWidth) => {
-  const minWidth = resolveColumnMinWidth(config, defaultMinWidth);
-  if (!config?.customWidth) {
-    return minWidth == null ? undefined : { minWidth };
+const autoWidthStyle = (
+  config,
+  disableLineWrap,
+  defaultMinWidth,
+  autoWidth,
+  nowrap,
+) => {
+  if (autoWidth == null) {
+    return getCustomWidthStyle(config, disableLineWrap, defaultMinWidth);
   }
-
+  // Подобранная ширина применяется точно. У ручной колонки она уже зажата
+  // в её мин/макс, а текст переносится и обрезается по правилам ручной колонки.
+  const exactWidth = {
+    width: autoWidth,
+    minWidth: autoWidth,
+    maxWidth: autoWidth,
+    boxSizing: 'border-box',
+  };
+  if (manualColumnWidth(config) != null) {
+    return { ...exactWidth, ...customWrapStyle(disableLineWrap) };
+  }
   return {
-    minWidth,
-    maxWidth: config.maxWidth,
-    whiteSpace: disableLineWrap ? 'nowrap' : 'normal',
-    overflowWrap: 'break-word',
-    ...(disableLineWrap && {
+    ...exactWidth,
+    ...((nowrap || disableLineWrap) && {
+      whiteSpace: 'nowrap',
       overflow: 'hidden',
       textOverflow: 'ellipsis',
     }),
   };
+};
+
+const getCustomWidthStyle = (config, disableLineWrap, defaultMinWidth) => {
+  // 0 и пустое поле значат «не задано»: мин берётся по умолчанию,
+  // макс не ограничивает.
+  const { min, max } = manualWidthRange(config);
+  const minWidth = min ?? defaultMinWidth;
+  if (!config?.customWidth) {
+    return minWidth == null ? undefined : { minWidth };
+  }
+
+  return { minWidth, maxWidth: max, ...customWrapStyle(disableLineWrap) };
 };
 
 const getSignElement = element => {
@@ -203,26 +242,22 @@ const HeaderCell = ({
     <span
       className="toggle-wrapper"
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '4px',
         cursor: onArrowClick ? 'pointer' : 'default',
-        // flexWrap: 'wrap',
+        paddingBottom: extraContent ? 14 : undefined,
       }}
     >
-      {/* {arrowIcon && (
-        <span
-          role="button"
-          tabIndex="0"
-          className="toggle"
-          onClick={onArrowClick}
-        >
-          {arrowIcon}
-        </span>
-      )}*/}
       {labelNode}
       {extraContent && (
-        <span className="toggle" style={{ cursor: 'default' }}>
+        <span
+          className="pvtSortIconAnchor"
+          style={{
+            position: 'absolute',
+            right: 2,
+            bottom: 2,
+            cursor: 'default',
+            lineHeight: 1,
+          }}
+        >
           {extraContent}
         </span>
       )}
@@ -341,12 +376,24 @@ export class TableRenderer extends React.Component {
   }
 
   updateTheadHeight() {
-    if (this.theadRef.current) {
-      const { height } = this.theadRef.current.getBoundingClientRect();
-      if (height && height !== this.state.theadHeight) {
-        this.setState({ theadHeight: height });
-      }
+    const thead = this.theadRef.current;
+    if (!thead) {
+      return;
     }
+    const { height } = thead.getBoundingClientRect();
+    if (height && height !== this.state.theadHeight) {
+      this.setState({ theadHeight: height });
+    }
+    // Each header row sticks below the rows above it, so the whole header
+    // stays visible instead of later rows covering earlier ones at top: 0.
+    let top = 0;
+    Array.from(thead.children).forEach(row => {
+      if (row.tagName !== 'TR') {
+        return;
+      }
+      row.style.setProperty('--header-row-top', `${top}px`);
+      top += row.getBoundingClientRect().height;
+    });
   }
 
   setPage(page) {
@@ -667,7 +714,9 @@ export class TableRenderer extends React.Component {
           colSpan={visibleRowAttrCount}
           rowSpan={colAttrs.length}
           aria-hidden="true"
-          style={pinFirstCol ? { position: 'sticky', left: 0 } : undefined}
+          style={
+            pinFirstCol ? { position: 'sticky', left: 0, zIndex: 6 } : undefined
+          }
           ref={el => {
             if (el) {
               const width = el.offsetWidth;
@@ -700,6 +749,7 @@ export class TableRenderer extends React.Component {
             ? {
                 position: 'sticky',
                 left: 'var(--space-cell-width, 0px)',
+                zIndex: 6,
               }
             : undefined
         }
@@ -759,10 +809,12 @@ export class TableRenderer extends React.Component {
           colSpan === 1
             ? columnIndexConfig?.find(c => c.columnIndex === i)
             : undefined;
-        const customWidthStyle = getCustomWidthStyle(
+        const customWidthStyle = autoWidthStyle(
           columnConfig,
           undefined,
           DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+          colSpan === 1 ? this._autoWidths?.numeric?.[i] : undefined,
+          true,
         );
 
         const headerFilters = {};
@@ -870,6 +922,16 @@ export class TableRenderer extends React.Component {
           key="total"
           className="pvtTotalLabel"
           rowSpan={colAttrs.length + Math.min(rowAttrs.length, 1)}
+          style={
+            this._autoWidths?.rowTotal != null
+              ? {
+                  width: this._autoWidths.rowTotal,
+                  minWidth: this._autoWidths.rowTotal,
+                  maxWidth: this._autoWidths.rowTotal,
+                  boxSizing: 'border-box',
+                }
+              : undefined
+          }
           onClick={this.clickHeaderHandler(
             pivotData,
             [],
@@ -935,6 +997,7 @@ export class TableRenderer extends React.Component {
                 pinFirstCol
                   ? {
                       position: 'sticky',
+                      zIndex: 6,
                       left:
                         visibleIndex === 0
                           ? '0px'
@@ -942,32 +1005,32 @@ export class TableRenderer extends React.Component {
                               visibleIndex - 1
                             }, 0px)`,
                       textAlign: textConfig?.horizontalAlign,
-                      fontWeight: textConfig?.fontWeight,
                       borderLeft: textConfig?.borderLeft
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
                       borderRight: textConfig?.borderRight
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
-                      ...getCustomWidthStyle(
+                      ...autoWidthStyle(
                         textConfig,
                         undefined,
                         textColumnMinWidth(r),
+                        this._autoWidths?.text?.get(i),
                       ),
                     }
                   : {
                       textAlign: textConfig?.horizontalAlign,
-                      fontWeight: textConfig?.fontWeight,
                       borderLeft: textConfig?.borderLeft
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
                       borderRight: textConfig?.borderRight
                         ? '2px solid rgb(120, 120, 120)'
                         : undefined,
-                      ...getCustomWidthStyle(
+                      ...autoWidthStyle(
                         textConfig,
                         undefined,
                         textColumnMinWidth(r),
+                        this._autoWidths?.text?.get(i),
                       ),
                     }
               }
@@ -1011,10 +1074,11 @@ export class TableRenderer extends React.Component {
         <th
           className="pvtTotalLabel"
           key="padding"
-          style={
-            pinFirstCol
+          style={{
+            ...(pinFirstCol
               ? {
                   position: 'sticky',
+                  zIndex: 6,
                   left:
                     visibleRowAttrIndexes.length > 0
                       ? `var(--row-attr-cumulative-${
@@ -1022,8 +1086,16 @@ export class TableRenderer extends React.Component {
                         }, 0px)`
                       : '0px',
                 }
-              : undefined
-          }
+              : {}),
+            ...(colAttrs.length === 0 && this._autoWidths?.rowTotal != null
+              ? {
+                  width: this._autoWidths.rowTotal,
+                  minWidth: this._autoWidths.rowTotal,
+                  maxWidth: this._autoWidths.rowTotal,
+                  boxSizing: 'border-box',
+                }
+              : {}),
+          }}
           onClick={this.clickHeaderHandler(
             pivotData,
             [],
@@ -1048,7 +1120,6 @@ export class TableRenderer extends React.Component {
     textColumnConfigByIndex,
     visibleRowAttrIndexes,
     visibleRowAttrIndexMap,
-    pageEndRowIdx,
   ) {
     // Render a single row in the pivot table.
 
@@ -1066,6 +1137,8 @@ export class TableRenderer extends React.Component {
       cellCallbacks,
       rowTotalCallbacks,
       namesMapping,
+      histogramMaxValues,
+      histogramSkippedRowFlatKey,
       totalVisibleColumns,
     } = pivotSettings;
 
@@ -1117,9 +1190,7 @@ export class TableRenderer extends React.Component {
         // Ячейка с rowspan живёт не в последнем tr, поэтому правило
         // tr:last-of-type её нижнюю границу не рисует.
         const spanReachesPageEnd =
-          !colTotals &&
-          pageEndRowIdx >= 0 &&
-          rowIdx + rowSpan - 1 >= pageEndRowIdx;
+          !colTotals && this._rowSpanPageEndKeys?.has(`${rowIdx}:${i}`);
         if (spanReachesPageEnd) {
           valueCellClassName += ' pvtRowSpanEnd';
         }
@@ -1163,10 +1234,11 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(
+                    ...autoWidthStyle(
                       textConfig,
                       disableLineWrap,
                       textColumnMinWidth(rowAttrs[i]),
+                      this._autoWidths?.text?.get(i),
                     ),
                   }
                 : {
@@ -1178,10 +1250,11 @@ export class TableRenderer extends React.Component {
                     borderRight: textConfig?.borderRight
                       ? '2px solid rgb(120, 120, 120)'
                       : undefined,
-                    ...getCustomWidthStyle(
+                    ...autoWidthStyle(
                       textConfig,
                       disableLineWrap,
                       textColumnMinWidth(rowAttrs[i]),
+                      this._autoWidths?.text?.get(i),
                     ),
                   }
             }
@@ -1285,12 +1358,11 @@ export class TableRenderer extends React.Component {
         : { backgroundColor };
 
       let histogramBlock = <div />;
-      if (foundConfig?.showHistogram) {
-        const width = this.props.maxValuesMap;
-        const mapKey = Array.from(this.props.maxValuesMap.keys()).find(
-          key => key === JSON.stringify(colKey),
-        );
-        const value = this.props.maxValuesMap.get(mapKey);
+      if (
+        foundConfig?.showHistogram &&
+        flatRowKey !== histogramSkippedRowFlatKey
+      ) {
+        const value = histogramMaxValues?.get(JSON.stringify(colKey));
         let innerWidth = 0;
 
         if (value) {
@@ -1333,10 +1405,12 @@ export class TableRenderer extends React.Component {
           onContextMenu={e => this.props.onContextMenu(e, colKey, rowKey)}
           style={{
             ...style,
-            ...getCustomWidthStyle(
+            ...autoWidthStyle(
               foundConfig,
               disableLineWrap,
               DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+              this._autoWidths?.numeric?.[index],
+              true,
             ),
             position: 'relative',
             zIndex: 2,
@@ -1376,6 +1450,17 @@ export class TableRenderer extends React.Component {
           title={disableLineWrap ? String(formattedTotal ?? '') : undefined}
           onClick={rowTotalCallbacks[flatRowKey]}
           onContextMenu={e => this.props.onContextMenu(e, undefined, rowKey)}
+          style={
+            this._autoWidths?.rowTotal != null
+              ? {
+                  width: this._autoWidths.rowTotal,
+                  minWidth: this._autoWidths.rowTotal,
+                  maxWidth: this._autoWidths.rowTotal,
+                  boxSizing: 'border-box',
+                  whiteSpace: 'nowrap',
+                }
+              : undefined
+          }
         >
           {formattedTotal}
         </td>
@@ -1438,7 +1523,9 @@ export class TableRenderer extends React.Component {
         className="pvtTotalLabel pvtRowTotalLabel"
         colSpan={visibleRowAttrCount + Math.min(colAttrs.length, 1)}
         title={disableLineWrap ? totalsRowLabel : undefined}
-        style={pinFirstCol ? { position: 'sticky', left: 0 } : undefined}
+        style={
+          pinFirstCol ? { position: 'sticky', left: 0, zIndex: 6 } : undefined
+        }
         onClick={this.clickHeaderHandler(
           pivotData,
           [],
@@ -1489,10 +1576,12 @@ export class TableRenderer extends React.Component {
           onContextMenu={e => this.props.onContextMenu(e, colKey, undefined)}
           style={{
             padding: '5px',
-            ...getCustomWidthStyle(
+            ...autoWidthStyle(
               foundConfig,
               disableLineWrap,
               DEFAULT_NUMERIC_COLUMN_MIN_WIDTH,
+              this._autoWidths?.numeric?.[index],
+              true,
             ),
           }}
         >
@@ -1516,6 +1605,17 @@ export class TableRenderer extends React.Component {
           }
           onClick={grandTotalCallback}
           onContextMenu={e => this.props.onContextMenu(e, undefined, undefined)}
+          style={
+            this._autoWidths?.rowTotal != null
+              ? {
+                  width: this._autoWidths.rowTotal,
+                  minWidth: this._autoWidths.rowTotal,
+                  maxWidth: this._autoWidths.rowTotal,
+                  boxSizing: 'border-box',
+                  whiteSpace: 'nowrap',
+                }
+              : undefined
+          }
         >
           {formattedGrandTotal}
         </td>
@@ -1547,6 +1647,280 @@ export class TableRenderer extends React.Component {
 
   isDashboardEditMode() {
     return document.contains(document.querySelector('.dashboard--editing'));
+  }
+
+  ensureWidthMeasurers(options) {
+    const key = [
+      options.fontWeight,
+      options.boldFontWeight,
+      options.fontSize,
+      options.fontFamily,
+    ].join('|');
+    if (this._widthFontKey === key && this._measure && this._measureBold) {
+      return;
+    }
+    this._widthFontKey = key;
+    this._measure = createTextMeasurer(
+      cssFont(options.fontWeight, options.fontSize, options.fontFamily),
+    );
+    this._measureBold = createTextMeasurer(
+      cssFont(options.boldFontWeight, options.fontSize, options.fontFamily),
+    );
+  }
+
+  computeAutoColumnWidths(
+    pivotSettings,
+    columnIndexConfig,
+    textColumnConfigByIndex,
+    visibleRowAttrIndexes,
+  ) {
+    const options = this.props.columnWidthOptions;
+    if (!options || !(options.availableWidth > 0)) {
+      return null;
+    }
+    this.ensureWidthMeasurers(options);
+    const {
+      rowAttrs,
+      colAttrs,
+      visibleColKeys,
+      visibleRowKeys,
+      colAttrSpans,
+      pivotData,
+      rowTotals,
+      colTotals,
+      namesMapping = {},
+    } = pivotSettings;
+    const dateFormatters = this.props.tableOptions?.dateFormatters;
+    const disableLineWrap = Boolean(this.props.tableOptions?.disableLineWrap);
+    const padding = options.cellPadding ?? 4;
+    const headerChrome = padding * 2 + 1;
+    const numericChrome = 5 * 2 + 1;
+
+    let axisWidth = 0;
+    if (colAttrs.length > 0) {
+      colAttrs.forEach(attr => {
+        const label = namesMapping[attr] || attr;
+        axisWidth = Math.max(
+          axisWidth,
+          Math.ceil(this._measureBold(String(label ?? '')) + headerChrome),
+        );
+      });
+    }
+
+    const leafHeaders = visibleColKeys.map(() => []);
+    colAttrs.forEach((attrName, attrIdx) => {
+      let cursor = 0;
+      while (cursor < visibleColKeys.length) {
+        const colKey = visibleColKeys[cursor];
+        const rawSpan =
+          attrIdx < colKey.length ? colAttrSpans[cursor]?.[attrIdx] : 1;
+        if (rawSpan < 0) {
+          cursor += 1;
+          continue;
+        }
+        const colSpan = Math.max(rawSpan || 1, 1);
+        if (colSpan === 1) {
+          if (attrIdx < colKey.length) {
+            const rawValue =
+              dateFormatters && typeof dateFormatters[attrName] === 'function'
+                ? dateFormatters[attrName](colKey[attrIdx])
+                : colKey[attrIdx];
+            const label = namesMapping[rawValue] || rawValue;
+            leafHeaders[cursor].push({
+              text: String(label ?? ''),
+              extra: 0,
+            });
+          } else {
+            leafHeaders[cursor].push({ text: String(t('Subtotal')), extra: 0 });
+          }
+        }
+        cursor += colSpan;
+      }
+    });
+
+    const formatAgg = (agg, config, withIcon) => {
+      const aggValue = agg.value();
+      const columnValueFormatter = config?.cellValueD3Format
+        ? getNumberFormatter(config.cellValueD3Format)
+        : undefined;
+      const formatted =
+        typeof aggValue === 'number' && columnValueFormatter
+          ? columnValueFormatter(aggValue)
+          : agg.format(aggValue);
+      let extra = 0;
+      if (
+        withIcon &&
+        typeof aggValue === 'number' &&
+        config?.conditionalFormatting?.length
+      ) {
+        const shown = config.conditionalFormatting.some(
+          cf => getSign(aggValue, cf)?.figure,
+        );
+        if (shown) {
+          extra = CONDITIONAL_FORMAT_ICON_WIDTH + this._measure(' ');
+        }
+      }
+      return {
+        text: formatted == null ? '' : String(formatted),
+        extra,
+      };
+    };
+
+    // Текст с переносом занимает самое длинное слово, без переноса — всю
+    // строку, иначе хвост обрезается. Числа меряются целиком в обоих режимах.
+    const wrapMeasureKind = disableLineWrap ? 'numeric' : 'text';
+    // Ручной диапазон: ширина по содержимому, зажатая в мин/макс. Она
+    // применяется точно, как у авто-колонок, и остаток ширины не забирает.
+    const manualRangeSpec = (kind, config, contentWidth) => ({
+      kind,
+      grow: false,
+      baseWidth: clampToManualRange(contentWidth, config),
+    });
+
+    const lastVisibleRowAttrIndex =
+      visibleRowAttrIndexes[visibleRowAttrIndexes.length - 1];
+    const textSpecs = visibleRowAttrIndexes.map(attrIndex => {
+      const attr = rowAttrs[attrIndex];
+      const config = textColumnConfigByIndex.get(attrIndex);
+      const cells = [];
+      visibleRowKeys.forEach(rowKey => {
+        if (attrIndex >= rowKey.length) {
+          return;
+        }
+        const raw = rowKey[attrIndex];
+        const formatted =
+          dateFormatters && typeof dateFormatters[attr] === 'function'
+            ? dateFormatters[attr](raw)
+            : raw;
+        const label = namesMapping[formatted] || formatted;
+        cells.push({
+          text: String(label ?? ''),
+          bold: config?.fontWeight === 'bold',
+        });
+      });
+      const isManual = manualColumnWidth(config) != null;
+      const measureWidth = (headerText, measuredCells) =>
+        columnBaseWidth({
+          kind: wrapMeasureKind,
+          headerText,
+          cells: measuredCells,
+          measure: this._measure,
+          measureBold: this._measureBold,
+          headerChrome,
+          bodyChrome: headerChrome,
+        });
+      // Ячейки данных последней видимой колонки растянуты и на колонку
+      // подписей столбцов (colSpan), её ширина уже зарезервирована отдельно.
+      // Без вычета эти пиксели учитываются дважды и уходят в пустоту
+      // в текстовых колонках. Поэтому и ручные мин/макс относятся к самой
+      // колонке, без «Рынок/Мера».
+      const spannedAxisWidth =
+        attrIndex === lastVisibleRowAttrIndex ? axisWidth : 0;
+      const contentWidth = Math.max(
+        measureWidth(String(namesMapping[attr] || attr || ''), []),
+        measureWidth('', cells) - spannedAxisWidth,
+      );
+      return isManual
+        ? manualRangeSpec('text', config, contentWidth)
+        : { kind: 'text', baseWidth: contentWidth };
+    });
+
+    const numericSpecs = visibleColKeys.map((colKey, index) => {
+      const config = columnIndexConfig?.find(
+        item => item.columnIndex === index,
+      );
+      let headerText = '';
+      let headerExtra = 0;
+      let headerScore = -1;
+      leafHeaders[index].forEach(item => {
+        const score =
+          widestWordWidth(item.text, this._measureBold) + (item.extra || 0);
+        if (score > headerScore) {
+          headerScore = score;
+          headerText = item.text;
+          headerExtra = item.extra || 0;
+        }
+      });
+      const cells = visibleRowKeys.map(rowKey => {
+        const agg = pivotData.getAggregator(rowKey, colKey);
+        return {
+          ...formatAgg(agg, config, true),
+          bold: Boolean(agg.isSubtotal),
+        };
+      });
+      if (colTotals) {
+        const totalAgg = pivotData.getAggregator([], colKey);
+        cells.push({
+          ...formatAgg(totalAgg, config, false),
+          bold: true,
+        });
+      }
+      const isManual = manualColumnWidth(config) != null;
+      const contentWidth = columnBaseWidth({
+        kind: 'numeric',
+        headerText,
+        cells,
+        measure: this._measure,
+        measureBold: this._measureBold,
+        headerExtra,
+        headerChrome,
+        bodyChrome: numericChrome,
+      });
+      return isManual
+        ? manualRangeSpec('numeric', config, contentWidth)
+        : { kind: 'numeric', baseWidth: contentWidth };
+    });
+
+    const specs = [...textSpecs, ...numericSpecs];
+    if (rowTotals) {
+      const totalHeader = t('Total (%(aggregatorName)s)', {
+        aggregatorName: t(this.props.aggregatorName),
+      });
+      const cells = visibleRowKeys.map(rowKey => {
+        const agg = pivotData.getAggregator(rowKey, []);
+        const formatted = agg.format(agg.value());
+        return {
+          text: formatted == null ? '' : String(formatted),
+          bold: true,
+        };
+      });
+      if (colTotals) {
+        const grand = pivotData.getAggregator([], []);
+        const formatted = grand.format(grand.value());
+        cells.push({
+          text: formatted == null ? '' : String(formatted),
+          bold: true,
+        });
+      }
+      specs.push({
+        kind: 'numeric',
+        baseWidth: columnBaseWidth({
+          kind: 'numeric',
+          headerText: String(totalHeader),
+          cells,
+          measure: this._measure,
+          measureBold: this._measureBold,
+          headerChrome,
+          bodyChrome: numericChrome,
+        }),
+      });
+    }
+
+    const applied = autoWidthsToApply(
+      specs,
+      Math.max(0, options.availableWidth - axisWidth),
+    );
+    const text = new Map();
+    visibleRowAttrIndexes.forEach((attrIndex, index) => {
+      if (applied[index] != null) {
+        text.set(attrIndex, applied[index]);
+      }
+    });
+    const numeric = visibleColKeys.map(
+      (_, index) => applied[textSpecs.length + index],
+    );
+    const rowTotal = rowTotals ? applied[specs.length - 1] : undefined;
+    return { text, numeric, rowTotal };
   }
 
   render() {
@@ -1705,6 +2079,19 @@ export class TableRenderer extends React.Component {
 
     const shouldPinFirstRow = pinFirstRow && pinnedRowIndex !== -1;
 
+    // закреплённая строка (100% продукт/рынок) не участвует в шкале гистограмм
+    // и рисуется без бара - так же, как в Excel-выгрузке
+    const excludePinnedRowFromHistogram =
+      shouldPinFirstRow &&
+      this.props.tableOptions.excludePinnedRowFromHistogram &&
+      typeof this.props.getMaxValuesMapWithoutRow === 'function';
+    pivotSettings.histogramMaxValues = excludePinnedRowFromHistogram
+      ? this.props.getMaxValuesMapWithoutRow(visibleRowKeys[pinnedRowIndex])
+      : this.props.maxValuesMap;
+    pivotSettings.histogramSkippedRowFlatKey = excludePinnedRowFromHistogram
+      ? pinnedRowFlatKey
+      : null;
+
     let rowsToRender = [];
     if (shouldPinFirstRow) {
       const pinnedRow = {
@@ -1729,9 +2116,22 @@ export class TableRenderer extends React.Component {
         .map((r, idx) => ({ rowKey: r, actualIdx: startIdx + idx }));
     }
 
-    const pageEndRowIdx = rowsToRender.length
-      ? rowsToRender[rowsToRender.length - 1].actualIdx
-      : -1;
+    // Группа, начавшаяся на предыдущей странице, хранит span -1.
+    // Без пересчёта колонка группировки на новой странице пустая.
+    const localizedRowSpans = localizeRowAttrSpans(
+      pivotSettings.rowAttrSpans,
+      rowsToRender,
+      !colTotals,
+    );
+    pivotSettings.rowAttrSpans = localizedRowSpans.spans;
+    this._rowSpanPageEndKeys = localizedRowSpans.pageEndKeys;
+
+    this._autoWidths = this.computeAutoColumnWidths(
+      pivotSettings,
+      newColumnIndexConfig,
+      textColumnConfigByIndex,
+      visibleRowAttrIndexes,
+    );
 
     const { disableLineWrap } = this.props.tableOptions || {};
     return (
@@ -1771,7 +2171,6 @@ export class TableRenderer extends React.Component {
                   textColumnConfigByIndex,
                   visibleRowAttrIndexes,
                   visibleRowAttrIndexMap,
-                  pageEndRowIdx,
                 );
               })}
               {colTotals &&

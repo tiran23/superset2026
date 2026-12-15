@@ -71,6 +71,10 @@ export { applyCustomSettings } from './applyCustomSettings';
 export {
   AXIS_ORIGINAL_VALUES,
   AXIS_POINTS_BY_INDEX,
+  applyStackedLabelThreshold,
+  applySeriesLabelThreshold,
+  getAxisLabelThreshold,
+  isBelowLabelThreshold,
   applyDynamicAxisBounds,
   applyFactLimitsToOptions,
   applyFactLimitsToPivotRows,
@@ -82,6 +86,7 @@ export {
   getScaleType,
   getValueAxisTickStep,
   isTotalWithinHideRange,
+  normalizeBarSeriesToPercent,
   getXAxisScaleTypeOptions,
   OTHERS_SERIES_NAME,
   VALUE_LABEL_HEADROOM_RATIO,

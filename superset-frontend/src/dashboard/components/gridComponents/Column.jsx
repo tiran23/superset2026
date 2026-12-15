@@ -281,7 +281,9 @@ class Column extends React.PureComponent {
                         }
                       </Droppable>
                     )}
-                    <div css={emptyColumnContentStyles}>{t('Empty column')}</div>
+                    <div css={emptyColumnContentStyles}>
+                      {t('Empty column')}
+                    </div>
                   </>
                 ) : (
                   <PercentHeightStack
@@ -296,10 +298,7 @@ class Column extends React.PureComponent {
                           index={0}
                           orientation="column"
                           onDrop={handleComponentDrop}
-                          className={cx(
-                            'empty-droptarget',
-                            'droptarget-edge',
-                          )}
+                          className={cx('empty-droptarget', 'droptarget-edge')}
                           editMode
                         >
                           {({ dropIndicatorProps }) =>

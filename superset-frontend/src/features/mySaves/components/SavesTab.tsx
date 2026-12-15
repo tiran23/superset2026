@@ -94,6 +94,14 @@ export function SavesTab<T extends SaveItem>({
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<number | null>(null);
 
+  const filterFields = useMemo(
+    () =>
+      config.filterFields.filter(
+        field => !isExternalUser || field.key !== 'is_shared_internal',
+      ),
+    [config.filterFields, isExternalUser],
+  );
+
   // Нажатые чипы по полю группы
   const activeQuickFilters = useMemo(
     () =>
@@ -339,7 +347,7 @@ export function SavesTab<T extends SaveItem>({
       </List>
       <FilterModal
         show={isFilterOpen}
-        fields={config.filterFields}
+        fields={filterFields}
         filter={filter}
         onApply={setFilter}
         onHide={() => setIsFilterOpen(false)}

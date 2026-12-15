@@ -5,7 +5,9 @@ import { BaseFilter, FilterHandler } from './Base';
 
 interface CheckboxFilterProps extends BaseFilter {
   isFavorite?: boolean;
-  onToggle: (value: { label: string; value: string | number } | undefined) => void;
+  onToggle: (
+    value: { label: string; value: string | number } | undefined,
+  ) => void;
 }
 
 const Container = styled.div`

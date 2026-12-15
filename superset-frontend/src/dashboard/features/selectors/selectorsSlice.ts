@@ -48,6 +48,7 @@ const initialState: InitialState = {
       hasSelectionWarning: false,
       showInDashboardLegend: false,
       options: [],
+      optionsTruncated: false,
       dashboardQuantity: 2,
       constructorQuantity: 10,
       onlyAdvancedMode: false,
@@ -71,6 +72,7 @@ const initialState: InitialState = {
       hasSelectionWarning: false,
       showInDashboardLegend: false,
       options: [],
+      optionsTruncated: false,
       dashboardQuantity: 1,
       onlyAdvancedMode: false,
       settingsModal: ProductConfigurationLink,
@@ -140,6 +142,7 @@ const initialState: InitialState = {
   requiresChartUpdate: false,
   defaultDashboardTab: 'selectors',
   groupsEnabled: false,
+  csvRawExportEnabled: false,
 };
 
 export const selectorsSlice = createSlice({
@@ -242,6 +245,10 @@ export const selectorsSlice = createSlice({
       state.groupsEnabled = action.payload;
     },
 
+    setCsvRawExportEnabled: (state, action: PayloadAction<boolean>) => {
+      state.csvRawExportEnabled = action.payload;
+    },
+
     setRequiresChartUpdate: (state, action: PayloadAction<boolean>) => {
       state.requiresChartUpdate = action.payload;
     },
@@ -254,6 +261,7 @@ export const selectorsSlice = createSlice({
       state.requiresChartUpdate = initialState.requiresChartUpdate;
       state.defaultDashboardTab = initialState.defaultDashboardTab;
       state.groupsEnabled = initialState.groupsEnabled;
+      state.csvRawExportEnabled = initialState.csvRawExportEnabled;
     },
   },
 });
@@ -270,6 +278,7 @@ export const {
   setRequiresChartUpdate,
   setDefaultDashboardTab,
   setGroupsEnabled,
+  setCsvRawExportEnabled,
   resetAllParams,
 } = selectorsSlice.actions;
 

@@ -131,6 +131,10 @@ const MySaves = lazy(
   () => import(/* webpackChunkName: "MySaves" */ 'src/pages/MySaves'),
 );
 
+const MyOrders = lazy(
+  () => import(/* webpackChunkName: "MyOrders" */ 'src/pages/MyOrders'),
+);
+
 type Routes = {
   path: string;
   Component: React.ComponentType;
@@ -241,6 +245,10 @@ export const routes: Routes = [
   {
     path: '/my-saves/',
     Component: MySaves,
+  },
+  {
+    path: '/my-orders/',
+    Component: MyOrders,
   },
 ];
 

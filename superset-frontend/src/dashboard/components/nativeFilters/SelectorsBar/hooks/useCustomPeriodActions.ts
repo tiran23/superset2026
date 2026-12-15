@@ -181,6 +181,8 @@ export function useCustomPeriodActions(modalType: PeriodKey) {
         value: String(option.value),
         periodValue,
         fallbackSelected,
+        scope: option.scope,
+        periodType: period.periodType,
       });
     },
     [
@@ -192,6 +194,7 @@ export function useCustomPeriodActions(modalType: PeriodKey) {
       comparisonPeriod.dictOptions,
       comparisonUpdatesFor,
       periodValue,
+      period.periodType,
       userId,
       dashboardId,
       selectedOrder?.id,

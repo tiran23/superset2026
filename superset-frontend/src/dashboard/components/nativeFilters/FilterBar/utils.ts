@@ -57,10 +57,10 @@ import {
   PeriodOption,
   ProductDictOption,
   ProductOption,
-  SelectorOption,
 } from '../../../features/selectors/types';
 import { SELECTORS_STORAGE_KEYS } from '../../../../constants';
-import { getFromIDB, setInIDB } from './selectorsIdb';
+import { getFromIDB, updateInIDB } from './selectorsIdb';
+import { deleteCustomPeriodFromStorage } from './customPeriodStorage';
 import { checkDefaultPeriodAvailability } from '../SelectorsBar/SelectorModals/utils';
 import {
   ChartSwap,
@@ -75,10 +75,7 @@ import {
   buildBasicProductKey,
 } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils';
 import { hydrateCustomProductsPair } from '../SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
-import {
-  ByodLayoutState,
-  toPersistedByodLayout,
-} from '../../../features/byod';
+import { ByodLayoutState, toPersistedByodLayout } from '../../../features/byod';
 
 export const getOnlyExtraFormData = (data: DataMaskStateWithId) =>
   Object.values(data).reduce(
@@ -767,10 +764,13 @@ export const handleComparisonPeriodSelector = (
     }));
   });
 
-  const dictionaryForSelection = structuredClone(dictionary);
-
-  const localStorageDictionary = localStorageData?.dictionary;
-  localStorageDictionary?.forEach(entity => {
+  // Формирует общий словарь кастомных периодов;
+  // Отдает приоритет выборке с главного экрана, если она включена;
+  const savedDictionaries = [
+    ...(localStorageData?.dictionary ?? []),
+    ...(selection?.comparisonPeriod?.dictionary ?? []),
+  ];
+  savedDictionaries.forEach(entity => {
     if (dictionary[entity.period]) {
       const availableOptions = entity.comparisons.filter(option =>
         isCustomPeriodAvailable(
@@ -816,56 +816,15 @@ export const handleComparisonPeriodSelector = (
     }
   });
 
-  const selectionDictionary = selection?.comparisonPeriod?.dictionary;
-
-  selectionDictionary?.forEach(entity => {
-    if (dictionaryForSelection[entity.period]) {
-      const availableOptions = entity.comparisons.filter(option =>
-        isCustomPeriodAvailable(
-          option.value as string,
-          availablePeriods,
-          periodType,
-        ),
-      );
-      dictionaryForSelection[entity.period].push(...availableOptions);
-    } else if (
-      isCustomPeriodAvailable(entity.period, availablePeriods, periodType)
-    ) {
-      const availableOptions = entity.comparisons.filter(option =>
-        isCustomPeriodAvailable(
-          option.value as string,
-          availablePeriods,
-          periodType,
-        ),
-      );
-      availableOptions.unshift(
-        {
-          value: 'analogous_period_last_year',
-          label: 'Аналогичный период прошлого года',
-          isNotActive: !checkDefaultPeriodAvailability(
-            availablePeriods,
-            periodType === periodGranularity.week,
-            entity.period,
-            'analogous_period_last_year',
-          ),
-        },
-        {
-          value: 'previous_period',
-          label: 'Предыдущий период',
-          isNotActive: !checkDefaultPeriodAvailability(
-            availablePeriods,
-            periodType === periodGranularity.week,
-            entity.period,
-            'previous_period',
-          ),
-        },
-      );
-      dictionaryForSelection[entity.period] = availableOptions;
-    }
+  Object.keys(dictionary).forEach(period => {
+    dictionary[period] = Array.from(
+      new Map(
+        dictionary[period].map(option => [option.value, option]),
+      ).values(),
+    );
   });
 
-  const selectionOptions =
-    dictionaryForSelection[selection?.period?.selectedValue?.value];
+  const selectionOptions = dictionary[selection?.period?.selectedValue?.value];
 
   const options =
     dictionary[currentStoragePeriod || currentPeriod || 'last_month'];
@@ -905,7 +864,7 @@ export const handleComparisonPeriodSelector = (
     updateSelectorByKey({
       key: 'comparisonPeriod',
       updates: {
-        dictOptions: hasSelection ? dictionaryForSelection : dictionary,
+        dictOptions: dictionary,
         options: hasSelection ? selectionOptions : options || [],
         selectedOptions: hasSelection
           ? selectionSelectedOption
@@ -1266,6 +1225,10 @@ export const handleProductSelector = async (
           ...buildChosenHierarchyObject(resultOptions),
         },
         options: resultOptions,
+        optionsTruncated:
+          !hasSelection &&
+          canUseLocalStorageData &&
+          localStorageData?.optionsTruncated === true,
         optionsSource: hasSelection ? 'filterSelection' : 'default',
         hasSelectionWarning,
       },
@@ -1428,6 +1391,10 @@ export const handleProductAllSelector = async (
           ...buildChosenHierarchyObject(resultOptions),
         },
         options: resultOptions,
+        optionsTruncated:
+          !hasSelection &&
+          canUseLocalStorageData &&
+          localStorageData?.optionsTruncated === true,
         optionsSource: hasSelection ? 'filterSelection' : 'default',
         hasSelectionWarning,
       },
@@ -1628,6 +1595,9 @@ export function configureSelectorsValuesObject({
   othersEnabled,
   limit,
   selectionMode,
+  // Dashboard snapshots must not copy base-scoped periods into the order.
+  // Named sets still embed them so a shared set keeps the period definition.
+  includeBaseScopedPeriods = true,
 }: {
   selectors: InitialState['selectors'];
   chartSwaps?: ChartSwap[];
@@ -1644,7 +1614,10 @@ export function configureSelectorsValuesObject({
   othersEnabled?: boolean;
   limit?: number;
   selectionMode?: Exclude<SelectionModeType, 'all'>;
+  includeBaseScopedPeriods?: boolean;
 }) {
+  const keepCustomPeriod = (option: PeriodOption) =>
+    !!option.isCustom && (includeBaseScopedPeriods || option.scope !== 'base');
   const result: StorageSelectorData = {};
 
   const activeSelectors = Object.entries(selectors).filter(
@@ -1668,8 +1641,8 @@ export function configureSelectorsValuesObject({
     if (key === selectorModalType.period) {
       result[key] = {
         selectedValue: selector.selectedOptions,
-        values: selector.options.filter(
-          option => (option as PeriodOption).isCustom,
+        values: selector.options.filter(option =>
+          keepCustomPeriod(option as PeriodOption),
         ),
       };
     } else if (key === selectorModalType.comparisonPeriod) {
@@ -1679,7 +1652,7 @@ export function configureSelectorsValuesObject({
           (selector as ComparisonPeriodType).dictOptions,
         ).map(([name, value]) => ({
           period: name,
-          comparisons: value.filter(period => period.isCustom),
+          comparisons: value.filter(period => keepCustomPeriod(period)),
         })),
       };
     } else {
@@ -1730,6 +1703,9 @@ export function configureSelectorsValuesObject({
         result[key] = {
           selectedValue: cleanedSelected,
           values: cleanedOptions,
+          ...(limit !== undefined &&
+            Array.isArray(selector.options) &&
+            selector.options.length > limit && { optionsTruncated: true }),
         };
       } else {
         result[key] = {
@@ -1800,95 +1776,70 @@ export function configureSelectorsValuesObject({
   return result;
 }
 
-/**
- * Пишет снимок селекторов дашборда в хранилище — при открытии дашборда
- * его восстанавливает useSelectorsLoader. Снимок того же формата, что и
- * selectors_value набора, поэтому сюда можно положить и сохранённый набор
- */
-export async function writeSelectorsSnapshot(
+type DashboardStorageKey = {
+  userId: number;
+  dashboardId: number;
+  orderId: number;
+  companyId: number;
+};
+
+async function updateStoredDashboard(
+  { userId, dashboardId, orderId, companyId }: DashboardStorageKey,
+  update: (previous: StorageSelectorData) => StorageSelectorData,
+) {
+  await updateInIDB<StorageSelectorsData>(
+    SELECTORS_STORAGE_KEYS.selectors,
+    [],
+    users => {
+      let user = users.find(item => item.user_id === userId);
+      if (!user) {
+        user = { user_id: userId, companies: [] };
+        users.push(user);
+      }
+      let company = user.companies.find(item => item.company_id === companyId);
+      if (!company) {
+        company = { company_id: companyId, orders: [] };
+        user.companies.push(company);
+      }
+      let order = company.orders.find(item => item.order_id === orderId);
+      if (!order) {
+        order = { order_id: orderId, dashboards: [] };
+        company.orders.push(order);
+      }
+      const index = order.dashboards.findIndex(
+        item => item.dashboard_id === dashboardId,
+      );
+      const previous = order.dashboards[index];
+      order.dashboards[index < 0 ? order.dashboards.length : index] = {
+        ...update(previous ?? {}),
+        dashboard_id: dashboardId,
+      };
+    },
+  );
+}
+
+export function writeSelectorsSnapshot(
   snapshot: StorageSelectorData,
   userId: number,
   dashboardId: number,
   orderId: number,
   companyId: number,
 ) {
-  const updateSelectors = { ...snapshot };
-
-  const storedData = await getFromIDB<StorageSelectorsData>(
-    SELECTORS_STORAGE_KEYS.selectors,
-    [],
+  return updateStoredDashboard(
+    { userId, dashboardId, orderId, companyId },
+    previous => {
+      const { byodLayout, othersEnabled } = previous.customizeOptions ?? {};
+      if (!byodLayout && othersEnabled === undefined) return snapshot;
+      const options = { ...snapshot.customizeOptions };
+      if (byodLayout && !options.byodLayout) {
+        options.byodLayout = byodLayout;
+      }
+      if (options.othersEnabled === undefined && othersEnabled !== undefined) {
+        options.othersEnabled = othersEnabled;
+      }
+      return { ...snapshot, customizeOptions: options };
+    },
   );
-
-  let userIndex = storedData.findIndex(user => user.user_id === userId);
-  if (userIndex < 0) {
-    storedData.push({
-      user_id: userId,
-      companies: [],
-    });
-    userIndex = storedData.length - 1;
-  }
-
-  const companiesState = storedData[userIndex].companies;
-  let companyIndex = companiesState.findIndex(
-    company => company.company_id === companyId,
-  );
-  if (companyIndex < 0) {
-    companiesState.push({
-      company_id: companyId,
-      orders: [],
-    });
-    companyIndex = companiesState.length - 1;
-  }
-
-  const ordersState = companiesState[companyIndex].orders;
-  let orderIndex = ordersState.findIndex(order => order.order_id === orderId);
-  if (orderIndex < 0) {
-    ordersState.push({
-      order_id: orderId,
-      dashboards: [],
-    });
-    orderIndex = ordersState.length - 1;
-  }
-
-  const dashboardsState = ordersState[orderIndex].dashboards;
-  const dashboardIndex = dashboardsState.findIndex(
-    dashboard => dashboard.dashboard_id === dashboardId,
-  );
-  if (dashboardIndex < 0) {
-    dashboardsState.push({
-      dashboard_id: dashboardId,
-      ...updateSelectors,
-    });
-  } else {
-    const previous = dashboardsState[dashboardIndex];
-    // Selector apply replaces the whole dashboard snapshot. Keep a previously
-    // saved BYOD layout when this write does not include one (BYOD off, or an
-    // older caller that has not started persisting it yet).
-    if (
-      previous?.customizeOptions?.byodLayout &&
-      !updateSelectors.customizeOptions?.byodLayout
-    ) {
-      updateSelectors.customizeOptions = {
-        ...updateSelectors.customizeOptions,
-        byodLayout: previous.customizeOptions.byodLayout,
-      };
-    }
-    if (
-      previous?.customizeOptions?.othersEnabled !== undefined &&
-      updateSelectors.customizeOptions?.othersEnabled === undefined
-    ) {
-      updateSelectors.customizeOptions = {
-        ...updateSelectors.customizeOptions,
-        othersEnabled: previous.customizeOptions.othersEnabled,
-      };
-    }
-    dashboardsState[dashboardIndex] = {
-      dashboard_id: dashboardId,
-      ...updateSelectors,
-    };
-  }
-
-  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
 }
 
 export async function saveSelectors(
@@ -1925,6 +1876,7 @@ export async function saveSelectors(
     byodLayout,
     othersEnabled,
     limit: lengthLimit,
+    includeBaseScopedPeriods: false,
   });
 
   await writeSelectorsSnapshot(
@@ -1933,167 +1885,25 @@ export async function saveSelectors(
     dashboardId,
     orderId,
     companyId,
-  );
+  ).catch(() => message.warning(t('Failed to save dashboard selectors')));
 }
 
-/**
- * Writes only the BYOD layout into the dashboard snapshot.
- *
- * Customize Apply must persist the layout immediately, but `saveSelectors`
- * would also freeze selector values the user has not applied yet.
- */
-export async function saveByodLayoutToStorage({
-  userId,
-  dashboardId,
-  orderId,
-  companyId,
-  byodLayout,
-}: {
-  userId: number;
-  dashboardId: number;
-  orderId: number;
-  companyId: number;
-  byodLayout?: ByodLayoutState;
-}) {
-  if (!userId || !dashboardId || !orderId || !companyId || !byodLayout?.enabled) {
-    return;
-  }
-
-  const storedData = await getFromIDB<StorageSelectorsData>(
-    SELECTORS_STORAGE_KEYS.selectors,
-    [],
-  );
-
-  let userIndex = storedData.findIndex(user => user.user_id === userId);
-  if (userIndex < 0) {
-    storedData.push({
-      user_id: userId,
-      companies: [],
-    });
-    userIndex = storedData.length - 1;
-  }
-
-  const companiesState = storedData[userIndex].companies;
-  let companyIndex = companiesState.findIndex(
-    company => company.company_id === companyId,
-  );
-  if (companyIndex < 0) {
-    companiesState.push({
-      company_id: companyId,
-      orders: [],
-    });
-    companyIndex = companiesState.length - 1;
-  }
-
-  const ordersState = companiesState[companyIndex].orders;
-  let orderIndex = ordersState.findIndex(order => order.order_id === orderId);
-  if (orderIndex < 0) {
-    ordersState.push({
-      order_id: orderId,
-      dashboards: [],
-    });
-    orderIndex = ordersState.length - 1;
-  }
-
-  const dashboardsState = ordersState[orderIndex].dashboards;
-  const dashboardIndex = dashboardsState.findIndex(
-    dashboard => dashboard.dashboard_id === dashboardId,
-  );
-  const persistedLayout = toPersistedByodLayout(byodLayout);
-  if (dashboardIndex < 0) {
-    dashboardsState.push({
-      dashboard_id: dashboardId,
-      customizeOptions: { byodLayout: persistedLayout },
-    });
-  } else {
-    const record = dashboardsState[dashboardIndex];
-    record.customizeOptions = {
-      ...record.customizeOptions,
-      byodLayout: persistedLayout,
-    };
-  }
-
-  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
-}
-
-/**
- * Writes only the dashboard Others switch.
- *
- * The toggle applies immediately, so it must land in storage without waiting
- * for selector Apply — that path rewrites the whole snapshot and would also
- * freeze selector values the user has not applied yet.
- */
-export async function saveOthersEnabledToStorage({
-  userId,
-  dashboardId,
-  orderId,
-  companyId,
-  othersEnabled,
-}: {
-  userId: number;
-  dashboardId: number;
-  orderId: number;
-  companyId: number;
-  othersEnabled: boolean;
-}) {
-  if (!userId || !dashboardId || !orderId || !companyId) {
-    return;
-  }
-
-  const storedData = await getFromIDB<StorageSelectorsData>(
-    SELECTORS_STORAGE_KEYS.selectors,
-    [],
-  );
-
-  let userIndex = storedData.findIndex(user => user.user_id === userId);
-  if (userIndex < 0) {
-    storedData.push({
-      user_id: userId,
-      companies: [],
-    });
-    userIndex = storedData.length - 1;
-  }
-
-  const companiesState = storedData[userIndex].companies;
-  let companyIndex = companiesState.findIndex(
-    company => company.company_id === companyId,
-  );
-  if (companyIndex < 0) {
-    companiesState.push({
-      company_id: companyId,
-      orders: [],
-    });
-    companyIndex = companiesState.length - 1;
-  }
-
-  const ordersState = companiesState[companyIndex].orders;
-  let orderIndex = ordersState.findIndex(order => order.order_id === orderId);
-  if (orderIndex < 0) {
-    ordersState.push({
-      order_id: orderId,
-      dashboards: [],
-    });
-    orderIndex = ordersState.length - 1;
-  }
-
-  const dashboardsState = ordersState[orderIndex].dashboards;
-  const dashboardIndex = dashboardsState.findIndex(
-    dashboard => dashboard.dashboard_id === dashboardId,
-  );
-  if (dashboardIndex < 0) {
-    dashboardsState.push({
-      dashboard_id: dashboardId,
-      customizeOptions: { othersEnabled },
-    });
-  } else {
-    const record = dashboardsState[dashboardIndex];
-    record.customizeOptions = {
-      ...record.customizeOptions,
+export async function saveDashboardCustomization(
+  key: DashboardStorageKey,
+  byodLayout: ByodLayoutState | undefined,
+  othersEnabled: boolean,
+) {
+  if (!key.userId || !key.dashboardId || !key.orderId || !key.companyId) return;
+  await updateStoredDashboard(key, previous => ({
+    ...previous,
+    customizeOptions: {
+      ...previous.customizeOptions,
+      ...(byodLayout?.enabled && {
+        byodLayout: toPersistedByodLayout(byodLayout),
+      }),
       othersEnabled,
-    };
-  }
-
-  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+    },
+  }));
 }
 
 /**
@@ -2112,6 +1922,8 @@ export async function removeCustomPeriodFromStorage({
   value,
   periodValue,
   fallbackSelected,
+  scope,
+  periodType,
 }: {
   userId: number;
   dashboardId: number;
@@ -2121,63 +1933,21 @@ export async function removeCustomPeriodFromStorage({
   value: string;
   periodValue?: string;
   fallbackSelected?: PeriodOption;
+  scope?: PeriodOption['scope'];
+  periodType?: string | null;
 }) {
-  if (!userId || !dashboardId || !orderId || !companyId) {
-    return;
-  }
-
-  const storedData = await getFromIDB<StorageSelectorsData>(
-    SELECTORS_STORAGE_KEYS.selectors,
-    [],
-  );
-
-  // If nothing was ever saved for this dashboard — nothing to clean up.
-  const record = storedData
-    .find(user => user.user_id === userId)
-    ?.companies.find(company => company.company_id === companyId)
-    ?.orders.find(order => order.order_id === orderId)
-    ?.dashboards.find(dashboard => dashboard.dashboard_id === dashboardId);
-
-  if (!record) {
-    return;
-  }
-
-  // Periods are always single-valued, so an array here can only mean "not it".
-  const isDeleted = (option: SelectorOption | SelectorOption[]) =>
-    !Array.isArray(option) && option?.value === value;
-
-  if (key === selectorModalType.period) {
-    if (record.period) {
-      record.period.values = (record.period.values || []).filter(
-        option => !isDeleted(option),
-      );
-      if (isDeleted(record.period.selectedValue)) {
-        record.period.selectedValue = fallbackSelected;
-      }
-    }
-    // Custom comparison periods are keyed by the period they belong to,
-    // so they need to be removed also.
-    if (record.comparisonPeriod?.dictionary) {
-      record.comparisonPeriod.dictionary =
-        record.comparisonPeriod.dictionary.filter(
-          entity => entity.period !== value,
-        );
-    }
-  } else if (record.comparisonPeriod) {
-    const entity = record.comparisonPeriod.dictionary?.find(
-      item => item.period === periodValue,
-    );
-    if (entity) {
-      entity.comparisons = entity.comparisons.filter(
-        option => !isDeleted(option),
-      );
-    }
-    if (isDeleted(record.comparisonPeriod.selectedValue)) {
-      record.comparisonPeriod.selectedValue = fallbackSelected;
-    }
-  }
-
-  await setInIDB(SELECTORS_STORAGE_KEYS.selectors, storedData);
+  await deleteCustomPeriodFromStorage({
+    userId,
+    dashboardId,
+    orderId,
+    companyId,
+    key,
+    value,
+    periodValue,
+    fallbackSelected,
+    scope,
+    periodType,
+  });
 }
 
 /**

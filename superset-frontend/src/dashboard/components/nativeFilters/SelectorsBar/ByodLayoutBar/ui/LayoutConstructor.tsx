@@ -11,6 +11,7 @@ import {
   isByodVizSupported,
   isDimensionOnLayout,
   moveDimensionToSlot,
+  resolveSlotAccess,
   setByodFlag,
   unusedDimensions,
 } from 'src/dashboard/features/byod';
@@ -103,22 +104,29 @@ const LayoutConstructor = () => {
           ))}
         </PoolDropZone>
         <Slots>
-          {slots.map(slot => (
-            <SlotDropZone
-              key={slot}
-              slot={slot}
-              vizType={layout.vizType}
-              dimensions={visibleDimensions(layout.slots[slot])}
-              onDrop={(dimension: ByodDimension, fromSlot) =>
-                updateLayout(
-                  moveDimensionToSlot(layout, dimension, slot, fromSlot),
-                )
-              }
-              onRemove={(dimension: ByodDimension) =>
-                updateLayout(moveDimensionToSlot(layout, dimension, null, slot))
-              }
-            />
-          ))}
+          {slots
+            .filter(
+              slot => resolveSlotAccess(slot, layout.fieldPolicy) !== 'hidden',
+            )
+            .map(slot => (
+              <SlotDropZone
+                key={slot}
+                slot={slot}
+                vizType={layout.vizType}
+                fieldPolicy={layout.fieldPolicy}
+                dimensions={visibleDimensions(layout.slots[slot])}
+                onDrop={(dimension: ByodDimension, fromSlot) =>
+                  updateLayout(
+                    moveDimensionToSlot(layout, dimension, slot, fromSlot),
+                  )
+                }
+                onRemove={(dimension: ByodDimension) =>
+                  updateLayout(
+                    moveDimensionToSlot(layout, dimension, null, slot),
+                  )
+                }
+              />
+            ))}
         </Slots>
       </Section>
 
@@ -152,6 +160,23 @@ const LayoutConstructor = () => {
             }
           >
             {t('Show comparison period')}
+          </AntdCheckbox>
+        </CheckboxRow>
+        <CheckboxRow>
+          <AntdCheckbox
+            checked={layout.showComparisonPeriodPrev}
+            disabled={!periodOnLayout}
+            onChange={event =>
+              updateLayout(
+                setByodFlag(
+                  layout,
+                  'showComparisonPeriodPrev',
+                  event.target.checked,
+                ),
+              )
+            }
+          >
+            {t('Show comparison period - 1')}
           </AntdCheckbox>
         </CheckboxRow>
         {!periodOnLayout && (

@@ -108,7 +108,17 @@ const StyledModalWrapper = styled(StyledModal)<{ expanded: boolean }>`
   }
 
   .ant-modal-body {
+    display: flex;
+    flex-direction: column;
+    height: 550px;
+    min-height: 0;
+    overflow: hidden;
     padding: 0;
+  }
+
+  .ant-modal-header,
+  .ant-modal-footer {
+    flex: 0 0 auto;
   }
 
   ${({ expanded }) =>
@@ -125,9 +135,11 @@ const StyledModalWrapper = styled(StyledModal)<{ expanded: boolean }>`
     `}
 `;
 
-export const StyledModalBody = styled.div<{ expanded: boolean }>`
+export const StyledModalBody = styled.div`
   display: flex;
-  height: ${({ expanded }) => (expanded ? '100%' : '550px')};
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   flex-direction: row;
   flex: 1;
   .filters-list {
@@ -264,6 +276,8 @@ export const Modal = memo(
       null,
     );
     const [editingDynamicName, setEditingDynamicName] = useState('');
+    const [isApplyingDynamicEdit, setIsApplyingDynamicEdit] = useState(false);
+    const pendingDynamicEditRef = useRef<{ cancelled: boolean } | null>(null);
 
     type RatingState = {
       data: RatingData;
@@ -306,6 +320,7 @@ export const Modal = memo(
     );
     const [isDefaultSelection, setIsDefaultSelection] = useState<boolean>(true);
     const [isTreeLoading, setIsTreeLoading] = useState<boolean>(false);
+    const [isRatingLoading, setIsRatingLoading] = useState(false);
     const [isSorting, setIsSorting] = useState<boolean>(false);
     const [isFilterLoading, setIsFilterLoading] = useState<boolean>(false);
 
@@ -379,6 +394,12 @@ export const Modal = memo(
       !!editingDynamicId &&
       !!checkedData.find(d => d.key === editingDynamicId)?.dynamicData
         ?.ratingData;
+
+    const isDynamicEditApplyDisabled =
+      isApplyingDynamicEdit ||
+      isTreeLoading ||
+      !isEqual(chosenItems, debouncedChosenItems) ||
+      (isEditingDynamicRating && isRatingLoading);
 
     const modalTitle = isCustomMode ? (
       <span
@@ -484,6 +505,7 @@ export const Modal = memo(
       lastInitialCheckedDataRef.current = initialCheckedData;
 
       if (!isOpen) {
+        setShowCustomProducts(false);
         return;
       }
 
@@ -640,6 +662,9 @@ export const Modal = memo(
         mode,
       });
       if (lastFetchParamsRef.current === fetchParamsKey) {
+        if (loadingCountRef.current === 0) {
+          setIsTreeLoading(false);
+        }
         return;
       }
       lastFetchParamsRef.current = fetchParamsKey;
@@ -996,6 +1021,9 @@ export const Modal = memo(
 
     const handleCancelEditDynamic = () => {
       if (!constructorSnapshot) return;
+      if (pendingDynamicEditRef.current) {
+        pendingDynamicEditRef.current.cancelled = true;
+      }
       setItemsList(
         availableHierarchies.find(h => h.value === constructorSnapshot.treeId)
           ?.items ?? [],
@@ -1613,7 +1641,7 @@ export const Modal = memo(
       }));
     }, []);
 
-    const handleAcceptEditDynamic = async () => {
+    const applyDynamicEdit = async (request: { cancelled: boolean }) => {
       const newName = editingDynamicName.trim();
       if (newName === '') {
         message.warning({
@@ -1734,6 +1762,7 @@ export const Modal = memo(
             dynamicParentKey: newKey,
           }));
         } catch (e) {
+          if (request.cancelled) return;
           console.error('Failed to fetch dynamic selection products', e);
           message.warning({
             content: t('Failed to load products'),
@@ -1743,6 +1772,8 @@ export const Modal = memo(
           return;
         }
       }
+
+      if (request.cancelled) return;
 
       setCheckedData(prev =>
         prev.map(item =>
@@ -1783,6 +1814,26 @@ export const Modal = memo(
       }
 
       handleCancelEditDynamic();
+    };
+
+    const handleAcceptEditDynamic = async () => {
+      if (
+        !editingDynamicId ||
+        isDynamicEditApplyDisabled ||
+        pendingDynamicEditRef.current
+      ) {
+        return;
+      }
+
+      const request = { cancelled: false };
+      pendingDynamicEditRef.current = request;
+      setIsApplyingDynamicEdit(true);
+      try {
+        await applyDynamicEdit(request);
+      } finally {
+        pendingDynamicEditRef.current = null;
+        setIsApplyingDynamicEdit(false);
+      }
     };
 
     const handleCancel = () => {
@@ -2021,6 +2072,7 @@ export const Modal = memo(
                 initialData={ratingState?.data}
                 onDataChange={handleRatingDataChange}
                 onOpenChange={handleRatingOpenChange}
+                onLoadingChange={setIsRatingLoading}
                 isEditMode={isEditingDynamicRating}
                 onSaveRatingEdit={handleSaveRatingEdit}
                 disabled={
@@ -2082,13 +2134,15 @@ export const Modal = memo(
                 saveAlertVisible={isCustomMode ? false : saveAlertVisible}
                 onConfirmCancel={handleConfirmCancel}
               />
-              <StyledExpandButtonWrapper>
-                <ToggleIcon
-                  iconSize="l"
-                  iconColor={theme.colors.grayscale.dark2}
-                  onClick={() => setExpanded(p => !p)}
-                />
-              </StyledExpandButtonWrapper>
+              {!saveAlertVisible && (
+                <StyledExpandButtonWrapper>
+                  <ToggleIcon
+                    iconSize="l"
+                    iconColor={theme.colors.grayscale.dark2}
+                    onClick={() => setExpanded(p => !p)}
+                  />
+                </StyledExpandButtonWrapper>
+              )}
             </div>
           </div>
         }
@@ -2129,7 +2183,7 @@ export const Modal = memo(
             />
           )}
         </StyledSepFunctionWrapper> */}
-          <StyledModalBody expanded={expanded}>
+          <StyledModalBody>
             <Constructor
               mode={mode}
               setMode={handleModeChange}
@@ -2173,6 +2227,7 @@ export const Modal = memo(
               isSorting={isSorting}
               editingDynamicId={editingDynamicId}
               editingDynamicName={editingDynamicName}
+              isDynamicEditApplyDisabled={isDynamicEditApplyDisabled}
               onStartEditDynamic={handleStartEditDynamic}
               onCancelEditDynamic={handleCancelEditDynamic}
               onAcceptEditDynamic={handleAcceptEditDynamic}

@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { styled, t } from '@superset-ui/core';
 import { Select } from '../../../components';
 import { OptionType } from '../../user/types';
 import { Input } from '../../../components/Input';
 import Icons from '../../../components/Icons';
 import { SingleValue } from './SingleValue';
+import { OrderMetaPopover } from './OrderMeta';
 
 const DropdownMenu = styled.div<{ maxWidth?: number; minWidth?: number }>`
   min-width: ${({ minWidth }) => minWidth}px;
@@ -99,6 +100,8 @@ export const SmartSelect = ({
   favoritesOnly = false,
   onFavoritesOnlyChange,
 }: PropsType) => {
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [hintOpen, setHintOpen] = useState(false);
   const mergedOptions = useMemo(() => {
     const exists = options.some(opt => opt.value === selectedOption?.value);
     if (exists || !selectedOption) return options;
@@ -125,58 +128,75 @@ export const SmartSelect = ({
   ) {
     return (
       <Wrapper maxWidth={maxWidth}>
-        <SingleValue
-          value={selectedOption.label || ''}
-          isOnHold={selectedOption.isOnHold}
-          showOnHold
-          isBold={isBold}
-        />
+        <OrderMetaPopover option={selectedOption} placement="bottom">
+          <div>
+            <SingleValue
+              value={selectedOption.label || ''}
+              isOnHold={selectedOption.isOnHold}
+              showOnHold
+              isBold={isBold}
+            />
+          </div>
+        </OrderMetaPopover>
       </Wrapper>
     );
   }
 
   return (
     <Wrapper maxWidth={maxWidth} alignDropdownRight={alignDropdownRight}>
-      <StyledSelect
-        isBold={isBold}
-        mode="single"
-        value={selectedOption?.value || ''}
-        onChange={onChange}
-        options={mergedOptions}
-        placeholder={t('Select a field')}
-        dropdownAlign={alignDropdownRight ? ALIGN_DROPDOWN_RIGHT : undefined}
-        dropdownMatchSelectWidth={dropdownMatchSelectWidth}
-        showSearch={false}
-        optionLabelProp={optionLabelProp}
-        onDropdownVisibleChange={onDropdownVisibleChange}
-        dropdownRender={menu => (
-          <DropdownMenu maxWidth={maxWidth} minWidth={minWidth}>
-            <StyledInputWrapper>
-              <Input
-                value={searchValue}
-                placeholder={t('Search...')}
-                prefix={<StyledSearchIcon />}
-                onChange={e => onSearchChange(e.target.value)}
-                onPaste={e => e.stopPropagation()}
-              />
-              {onFavoritesOnlyChange && (
-                <FavFilterButton
-                  role="button"
-                  title={t('Only favorites')}
-                  onClick={() => onFavoritesOnlyChange(!favoritesOnly)}
-                >
-                  {favoritesOnly ? (
-                    <Icons.FavoriteSelected iconSize="xl" />
-                  ) : (
-                    <Icons.FavoriteUnselected iconSize="xl" />
-                  )}
-                </FavFilterButton>
-              )}
-            </StyledInputWrapper>
-            {menu}
-          </DropdownMenu>
-        )}
-      />
+      <OrderMetaPopover
+        option={selectedOption}
+        placement="bottom"
+        visible={!dropdownOpen && hintOpen}
+        onVisibleChange={open => {
+          if (!dropdownOpen) setHintOpen(open);
+        }}
+      >
+        <StyledSelect
+          isBold={isBold}
+          mode="single"
+          value={selectedOption?.value || ''}
+          onChange={onChange}
+          options={mergedOptions}
+          placeholder={t('Select a field')}
+          dropdownAlign={alignDropdownRight ? ALIGN_DROPDOWN_RIGHT : undefined}
+          dropdownMatchSelectWidth={dropdownMatchSelectWidth}
+          showSearch={false}
+          optionLabelProp={optionLabelProp}
+          onDropdownVisibleChange={open => {
+            setDropdownOpen(open);
+            if (open) setHintOpen(false);
+            onDropdownVisibleChange?.(open);
+          }}
+          dropdownRender={menu => (
+            <DropdownMenu maxWidth={maxWidth} minWidth={minWidth}>
+              <StyledInputWrapper>
+                <Input
+                  value={searchValue}
+                  placeholder={t('Search...')}
+                  prefix={<StyledSearchIcon />}
+                  onChange={e => onSearchChange(e.target.value)}
+                  onPaste={e => e.stopPropagation()}
+                />
+                {onFavoritesOnlyChange && (
+                  <FavFilterButton
+                    role="button"
+                    title={t('Only favorites')}
+                    onClick={() => onFavoritesOnlyChange(!favoritesOnly)}
+                  >
+                    {favoritesOnly ? (
+                      <Icons.FavoriteSelected iconSize="xl" />
+                    ) : (
+                      <Icons.FavoriteUnselected iconSize="xl" />
+                    )}
+                  </FavFilterButton>
+                )}
+              </StyledInputWrapper>
+              {menu}
+            </DropdownMenu>
+          )}
+        />
+      </OrderMetaPopover>
     </Wrapper>
   );
 };

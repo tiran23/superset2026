@@ -3,12 +3,11 @@
  * Повторяет логику ChartHolder.tsx, но без привязки к React-рендеру.
  */
 import { applyHundredPercentSelectorFallback } from '@superset-ui/core';
-import { getProductDataTag } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
+import {
+  getCustomProductId,
+  getProductDataTag,
+} from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
 import { getClampedSelectorOptionsForByod } from 'src/dashboard/features/byod';
-
-const CUSTOM_PRODUCT_PREFIX = 'custom-';
-const getCustomProductId = (option: any) =>
-  Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
 
 const toProductOptionsArray = (opts: any) =>
   Array.isArray(opts) ? opts : opts ? [opts] : [];
@@ -17,7 +16,7 @@ const extractCustomProductIds = (opts: any): number[] =>
   toProductOptionsArray(opts)
     .filter((option: any) => option?.productMode === 'custom')
     .map(getCustomProductId)
-    .filter((id): id is number => !Number.isNaN(id));
+    .filter((id): id is number => id !== undefined);
 
 function extractOptionValues(selector: any): string[] {
   if (!selector?.isActive) return ['No selector'];
@@ -200,9 +199,6 @@ export default function extractSelectorValues(
     ? productAllSelectedOptionsClamped
     : null;
 
-  const CUSTOM_PRODUCT_PREFIX = 'custom-';
-  const getCustomProductId = (option: any) =>
-    Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
   const toArray = (opts: any) =>
     Array.isArray(opts) ? opts : opts ? [opts] : [];
 

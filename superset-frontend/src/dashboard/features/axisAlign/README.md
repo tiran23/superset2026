@@ -24,7 +24,7 @@ idle → collecting → ready
 ```
 
 1. **collecting** — чарты группы показывают overlay; каждый после `transformProps` + `applyCustomSettings` репортит метрики из финальных `echartOptions`.
-2. **ready** — считается worst-case `SharedAxisSettings`, на formData накладываются overrides, в echarts форсируется общий `grid`.
+2. **ready** — считается worst-case `SharedAxisSettings`, на formData накладываются overrides. Компонент Echart измеряет нижний отступ по `grid.coordinateSystem.getRect()`, сообщает его через `reportAxisAlignLayout` и дополняет `grid.bottom` до максимума группы. Каждый пересчёт начинается с исходных options, поэтому поправка не накапливается. Изменение размера canvas повторяет измерение.
 3. **fallback** — синхронизация отключается, чарты рисуются как обычно (таймаут 5с).
 
 ---
@@ -34,7 +34,7 @@ idle → collecting → ready
 | Область | Как |
 | --- | --- |
 | X label rotate / fontSize / margin / truncate | max rotate, min fontSize, общие truncate-настройки |
-| `grid.top` / `grid.bottom` | max + оценка footprint подписей; `containLabel: false`. Left/right не шарим: у каждого чарта локальный gutter под свои подписи Y, иначе цифры вылезают из карточки |
+| `grid.top` / `grid.bottom` | max `grid.top`; нижний отступ измеряется по готовой области построения ECharts после общих настроек. `containLabel` и локальные отступы Y сохраняются; поправка `grid.bottom` применяется в Echart после `setOption` |
 | Header / subheader rows | max `headerRowLimit` / `subheaderRowLimit` (учитывается и контент `showInSubheader`, даже если limit = 0) |
 | Legend вне canvas | reserved-space только для top/bottom (влияет на линию X). Left/right не трогаем |
 | Value axis | только если в группе есть минус: общий `valueMinRatio = max(|min|/max)`; у каждого max свой, min = `-max * ratio`. Для **stacked** min/max — суммы сегментов по категории (не min/max отдельных кусков), иначе клип верхушки стека. Все положительные — Y без forced bounds |

@@ -23,6 +23,12 @@ import { Tooltip } from 'src/components/Tooltip';
 import ImageLoader, { BackgroundPosition } from './ImageLoader';
 import CertifiedBadge from '../CertifiedBadge';
 
+function truncateSlug(slug: string | undefined, maxLength = 25): string {
+  if (!slug) return '';
+  if (slug.length <= maxLength) return slug;
+  return slug.slice(0, maxLength) + '…';
+}
+
 const ActionsWrapper = styled.div`
   width: 64px;
   display: flex;
@@ -49,9 +55,6 @@ const StyledCard = styled(AntdCard)`
       position: relative;
       height: 100%;
       width: 100%;
-    }
-    .gradient-number {
-      position: absolute;
     }
     &:hover {
       box-shadow: 8px 8px 28px 0px ${theme.colors.grayscale.light1};
@@ -246,7 +249,7 @@ function ListViewCard({
                   </div>
                 </Link>
                 {dashboardSlug && (
-                  <DashboardSlug>{dashboardSlug}</DashboardSlug>
+                  <DashboardSlug>{truncateSlug(dashboardSlug)}</DashboardSlug>
                 )}
               </div>
               <CoverFooter className="cover-footer">

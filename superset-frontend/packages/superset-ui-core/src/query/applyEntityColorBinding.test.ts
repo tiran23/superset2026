@@ -21,6 +21,8 @@ const formData = (overrides: Record<string, unknown> = {}) => ({
   vizType: 'echarts_timeseries_bar',
   colorScheme: SCHEME,
   colorBinding: { enabled: true, source: 'product' },
+  allowColorBinding: true,
+  usePeriodHatching: true,
   groupby: [productColumn],
   selectors: {
     selectors: {
@@ -354,5 +356,43 @@ describe('applyEntityColorBinding', () => {
     expect(result.series[0].data[0].itemStyle.color).toBe('#111111');
     expect(result.series[0].data[1].itemStyle.color).toBe('transparent');
     expect(result.series[0].data[1].itemStyle.borderColor).toBe('#675d5d');
+  });
+
+  it('keeps the legend solid when the comparison period is an axis category', () => {
+    const result = applyEntityColorBinding(
+      {
+        xAxis: { type: 'category', data: ['Период', 'Период сравнения'] },
+        legend: { data: ['Cola|<--|cola'] },
+        series: [
+          bar('Cola|<--|cola', [
+            { value: ['Период', 1] },
+            { value: ['Период сравнения', 2] },
+          ]),
+        ],
+      },
+      formData({
+        xAxis: { label: 'Период', sqlExpression: 'per_name' },
+      }),
+    );
+
+    expect(result.series[0].data[1].itemStyle.decal.dashArrayY).toEqual([2, 7]);
+    expect(result.legendSwatches['Cola|<--|cola'].hatch).toBeNull();
+    expect(result.legend.data[0].itemStyle.decal).toBeUndefined();
+  });
+
+  it('keeps the 100% value label dark', () => {
+    const result = applyEntityColorBinding(
+      {
+        series: [
+          bar('Total|<--|total', [
+            { value: ['x', 1], label: { show: true, position: 'inside' } },
+          ]),
+        ],
+      },
+      formData(),
+    );
+
+    expect(result.series[0].label.color).toBe('#262626');
+    expect(result.series[0].data[0].label.color).toBe('#262626');
   });
 });

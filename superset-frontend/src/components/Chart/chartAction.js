@@ -43,6 +43,7 @@ import { allowCrossDomain as domainShardingEnabled } from 'src/utils/hostNamesCo
 import { updateDataMask } from 'src/dataMask/actions';
 import { waitForAsyncData } from 'src/middleware/asyncEvent';
 import { safeStringify } from 'src/utils/safeStringify';
+import { addCsvRawColumns } from 'src/dashboard/util/csvExport/constants';
 import { factsDataApplier } from './factsUtils';
 
 export const CHART_UPDATE_STARTED = 'CHART_UPDATE_STARTED';
@@ -172,6 +173,8 @@ const v1ChartDataRequest = async (
     setDataMask,
     ownState,
   });
+  // CSV-выгрузка исходных данных: служебные колонки fulldesc / mkt_name
+  addCsvRawColumns(payload, formData);
   // fact group
   // добавляем всторой запос если сипользуем разбиение на сегоменты но не используем группировку по периоду
   if (formData.useGroups && !formData.group_by_period) {

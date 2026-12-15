@@ -38,3 +38,13 @@ export const DEFAULT_FORM_DATA: Partial<EchartsBubbleFormData> = {
 export const MINIMUM_BUBBLE_SIZE = 5;
 
 export const XY_AXIS_SERIES_NAME = 'xy_axis';
+
+/** Зазор от края графика до вертикального пунктира, если он дальше всех пузырьков. */
+export const DOTTED_X_AXIS_GAP_PX = 50;
+/** Зазор от края графика до горизонтального пунктира, если он дальше всех пузырьков. */
+export const DOTTED_Y_AXIS_GAP_PX = 25;
+/**
+ * Примерное место под подписи осей: echarts вычитает его из области графика сам.
+ * Точность не важна — ошибка в 20–30 px меняет зазор меньше чем на пиксель.
+ */
+export const AXIS_LABELS_RESERVE_PX = 30;

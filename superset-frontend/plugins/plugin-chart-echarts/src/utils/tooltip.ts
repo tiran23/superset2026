@@ -21,14 +21,19 @@ import { CallbackDataParams } from 'echarts/types/src/util/types';
 import { TOOLTIP_OVERFLOW_MARGIN, TOOLTIP_POINTER_MARGIN } from '../constants';
 import { Refs } from '../types';
 
-export function getDefaultTooltip(refs: Refs, seriesCount?: number) {
+export function getDefaultTooltip(refs: Refs) {
+  const easing = 'cubic-bezier(0.23,1,0.32,1)';
+  const fade = `opacity 0.2s ${easing}, visibility 0.2s ${easing}`;
+  const move = `${fade}, transform 0.4s ${easing}`;
+  let hasPositioned = false;
+
   return {
     appendToBody: true,
     enterable: true,
-    transitionDuration: seriesCount === 1 ? 0 : 0.4,
+    transitionDuration: 0,
     extraCssText: `max-height: calc(100vh - ${
       TOOLTIP_OVERFLOW_MARGIN * 2
-    }px); max-width: 50vw; overflow-y: auto; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box;`,
+    }px); max-width: 50vw; overflow-y: auto; white-space: normal; overflow-wrap: anywhere; box-sizing: border-box; transition: ${move};`,
     position: (
       canvasMousePos: [number, number],
       params: CallbackDataParams,
@@ -50,6 +55,20 @@ export function getDefaultTooltip(refs: Refs, seriesCount?: number) {
       // The width and height of the tooltip dom element
       const tooltipWidth = sizes.contentSize[0];
       const tooltipHeight = sizes.contentSize[1];
+
+      if (tooltipDom) {
+        const { right, bottom } = tooltipDom.getBoundingClientRect();
+        const { clientWidth, clientHeight } = document.documentElement;
+        const canAnimate =
+          hasPositioned &&
+          right <= clientWidth &&
+          bottom <= clientHeight &&
+          getComputedStyle(tooltipDom).opacity === '1';
+
+        // eslint-disable-next-line no-param-reassign -- Меняем CSS подсказки ECharts
+        tooltipDom.style.transition = canAnimate ? move : fade;
+        hasPositioned = true;
+      }
 
       // Start by placing the tooltip top and right relative to the mouse position
       let xPos = mouseX + TOOLTIP_POINTER_MARGIN;

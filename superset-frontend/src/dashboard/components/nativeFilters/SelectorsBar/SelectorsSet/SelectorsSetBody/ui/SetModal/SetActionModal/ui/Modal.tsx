@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { styled, t, useTheme } from '@superset-ui/core';
 import { Radio } from 'src/components/Radio';
 import { StyledModal } from '../../../../../../../../../../components/Modal';
@@ -47,8 +47,15 @@ export const Modal = ({
   isDeepCopyDisabled,
 }: SetActionModalProps) => {
   const theme = useTheme();
-  const [shareType, setShareType] = useState<ShareTypeValue>(ShareType.ALL);
+  const defaultShareType = isExternalUser ? ShareType.ALL : ShareType.INTERNAL;
+  const [shareType, setShareType] = useState<ShareTypeValue>(defaultShareType);
   const [copyType, setCopyType] = useState<CopyTypeValue>(CopyType.REGULAR);
+
+  useEffect(() => {
+    if (isOpen) {
+      setShareType(defaultShareType);
+    }
+  }, [isOpen, defaultShareType]);
 
   const getModalConfig = () => {
     switch (modalType) {

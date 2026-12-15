@@ -77,7 +77,9 @@ interface ModalProps {
   onCancel: () => void;
 }
 
-const getChartsInOrder = (dashboardLayout: RootState['dashboardLayout']['present']) => {
+const getChartsInOrder = (
+  dashboardLayout: RootState['dashboardLayout']['present'],
+) => {
   const ordered: number[] = [];
   const traverse = (componentId: string) => {
     const component = dashboardLayout[componentId];
@@ -147,14 +149,21 @@ export const AxisAlignModal = memo(
     );
 
     const handleAddGroup = () => {
-      setGroups(prev => [
-        ...prev,
-        {
-          id: createAxisAlignGroupId(),
-          name: t('Group %s', prev.length + 1),
-          chartIds: [],
-        },
-      ]);
+      setGroups(prev => {
+        const takenNames = new Set(prev.map(g => g.name?.trim()));
+        let index = 1;
+        while (takenNames.has(t('Group %s', index))) {
+          index += 1;
+        }
+        return [
+          ...prev,
+          {
+            id: createAxisAlignGroupId(),
+            name: t('Group %s', index),
+            chartIds: [],
+          },
+        ];
+      });
     };
 
     const handleSave = () => {
@@ -270,9 +279,7 @@ export const AxisAlignModal = memo(
                       onClick={() =>
                         setGroups(prev =>
                           prev.map((g, i) =>
-                            i === index
-                              ? { ...g, syncYAxis: !g.syncYAxis }
-                              : g,
+                            i === index ? { ...g, syncYAxis: !g.syncYAxis } : g,
                           ),
                         )
                       }
@@ -296,7 +303,9 @@ export const AxisAlignModal = memo(
                       );
                       const nextIds = (values || [])
                         .map(Number)
-                        .filter(id => Number.isFinite(id) && !takenByOthers.has(id));
+                        .filter(
+                          id => Number.isFinite(id) && !takenByOthers.has(id),
+                        );
                       setGroups(prev =>
                         prev.map((g, i) =>
                           i === index ? { ...g, chartIds: nextIds } : g,

@@ -79,6 +79,7 @@ const toSaveItem = (item: SavesListApiItemBase): SaveItem => ({
   isMine: item.is_mine,
   isShared: item.is_shared,
   isSharedInternal: item.is_shared_internal,
+  containDynamic: item.contain_dynamic ?? false,
   order: toSaveRef(item.order),
   company: toSaveRef(item.company),
   actions: item.actions,
@@ -149,7 +150,11 @@ export const selectionsApi: SavesApi<SelectionSaveItem> = {
   fetchPage: async query =>
     toSavesPage(
       await fetchList<SelectionsListApiItem>('user_custom_selectors', query),
-      item => ({ ...toSaveItem(item), valueType: item.value_type }),
+      item => ({
+        ...toSaveItem(item),
+        valueType: item.value_type,
+        productBaseType: item.product_base_type,
+      }),
     ),
   rename: async (id, name) => {
     await updateSelectionSet(id, { name });

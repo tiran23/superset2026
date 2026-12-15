@@ -149,13 +149,17 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
   const byodLayout = useSelector(
     (state: RootState) => state.customizeOptions?.byodLayout,
   );
+  // Draft layout updates as fields are dragged. Selector limits follow it
+  // immediately; the chart still uses the applied layout until Apply.
+  const quantityLayout = useSelector(
+    (state: RootState) =>
+      state.customizeOptions?.tempByodLayout ??
+      state.customizeOptions?.byodLayout,
+  );
   const canByod = useSelector((state: RootState) =>
     canBuildYourOwnDashboard(state.user?.roles),
   );
   const byodEnabled = Boolean(byodLayout?.enabled) && canByod;
-  const dashboardId = useSelector<any, number>(
-    ({ dashboardInfo }) => dashboardInfo?.id,
-  );
 
   const formatTitle = useCallback(
     (value: any) => {
@@ -182,7 +186,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
           const dashboardQuantity =
             quantityKey && byodEnabled
               ? getSelectorQuantityForDimension(
-                  byodLayout,
+                  quantityLayout,
                   quantityKey,
                   selector.dashboardQuantity,
                 )
@@ -296,6 +300,19 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
                           />
                         </Tooltip>
                       )}
+                      {isProductKey && selector.optionsTruncated && (
+                        <Tooltip
+                          placement="right"
+                          title={t(
+                            'Only the first 500 elements were saved in the selection; some products were truncated',
+                          )}
+                        >
+                          <Icons.AlertSolid
+                            iconSize="l"
+                            iconColor={theme.colors.warning.base}
+                          />
+                        </Tooltip>
+                      )}
                       {selector.isLoading && <SpinLoader size="s" />}
                     </div>
                     <SelectorQuantityTip quantity={dashboardQuantity} />
@@ -318,7 +335,7 @@ const SelectorsControls = ({ selectors, updateSelected }) => {
             />
           ) : null;
         }),
-    [selectors, formatTitle, updateSelected, byodLayout, byodEnabled],
+    [selectors, formatTitle, updateSelected, quantityLayout, byodEnabled],
   );
 
   return (

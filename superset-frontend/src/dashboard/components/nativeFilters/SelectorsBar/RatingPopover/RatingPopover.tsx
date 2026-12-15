@@ -3,6 +3,7 @@ import React, {
   memo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -35,6 +36,7 @@ interface RatingPopoverProps {
   initialData?: RatingData;
   onDataChange?: (data: RatingData) => void;
   onOpenChange?: (opened: boolean) => void;
+  onLoadingChange?: (loading: boolean) => void;
   isEditMode?: boolean;
   onSaveRatingEdit?: (
     data: RatingData,
@@ -109,6 +111,7 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
       initialData,
       onDataChange,
       onOpenChange,
+      onLoadingChange,
       isEditMode = false,
       onSaveRatingEdit,
       handleAddDynamicRating,
@@ -219,6 +222,10 @@ const RatingPopoverInner = forwardRef<RatingPopoverHandle, RatingPopoverProps>(
     useEffect(() => {
       onOpenChange?.(opened);
     }, [opened, onOpenChange]);
+
+    useLayoutEffect(() => {
+      onLoadingChange?.(loading);
+    }, [loading, onLoadingChange]);
 
     return (
       <AntdDropdown

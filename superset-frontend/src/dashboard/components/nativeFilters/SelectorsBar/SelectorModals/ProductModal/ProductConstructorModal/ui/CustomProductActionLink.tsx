@@ -64,7 +64,9 @@ export const CustomProductActionLink: React.FC<Props> = ({
 }) => {
   const theme = useTheme();
   const [isOpen, setOpen] = useState(false);
-  const [shareType, setShareType] = useState<ShareTypeValue>(ShareType.ALL);
+  const [shareType, setShareType] = useState<ShareTypeValue>(
+    isExternalUser ? ShareType.ALL : ShareType.INTERNAL,
+  );
 
   const close = () => setOpen(false);
 

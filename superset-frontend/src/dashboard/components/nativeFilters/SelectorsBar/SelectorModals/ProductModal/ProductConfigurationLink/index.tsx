@@ -102,6 +102,7 @@ export const ProductConfigurationLink: React.FC<FCBProps> = ({
 
       const updates = {
         options: updateData,
+        optionsTruncated: false,
         selectedOptions: limitedSelected,
         optionsSource: 'default',
         hasSelectionWarning: false,

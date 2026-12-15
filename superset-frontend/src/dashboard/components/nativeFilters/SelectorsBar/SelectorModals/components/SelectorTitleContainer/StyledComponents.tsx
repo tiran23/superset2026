@@ -17,9 +17,23 @@ export const StyledEditIcon = styled(Icons.Edit)`
   }
 `;
 
-export const StyledAcceptIcon = styled(Icons.CheckScaled)`
-  color: ${({ theme }) => theme.colors.success.base};
+export const StyledAcceptButton = styled.button`
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+  color: ${({ theme }) => theme.colors.grayscale.dark1};
   cursor: pointer;
+
+  &:enabled:hover {
+    color: ${({ theme }) => theme.colors.primary.base};
+  }
+
+  &:disabled {
+    color: ${({ theme }) => theme.colors.grayscale.light1};
+    cursor: not-allowed;
+  }
 `;
 
 export const StyledCancelIcon = styled(Icons.CancelXScaled)`
@@ -37,6 +51,7 @@ export const StyledWarning = styled.span`
 `;
 
 export const StyledBottomWarning = styled.span`
+  flex-shrink: 0;
   width: 100%;
   display: flex;
   align-items: center;
@@ -47,7 +62,8 @@ export const StyledBottomWarning = styled.span`
 export const Container = styled.div`
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 `;
 
@@ -81,6 +97,7 @@ export const StyledItemTitle = styled.div`
 `;
 
 export const StyledWrapper = styled.div`
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;

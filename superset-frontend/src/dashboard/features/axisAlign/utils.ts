@@ -7,11 +7,7 @@ import {
   resolveXAxisWrapLineCount,
 } from '@superset-ui/core';
 import { AXIS_ALIGN_SUPPORTED_VIZ_TYPES } from './constants';
-import {
-  AxisAlignGroup,
-  AxisMetrics,
-  SharedAxisSettings,
-} from './types';
+import { AxisAlignGroup, AxisMetrics, SharedAxisSettings } from './types';
 
 export const isAxisAlignSupportedViz = (vizType?: string): boolean =>
   Boolean(vizType && AXIS_ALIGN_SUPPORTED_VIZ_TYPES.has(vizType));
@@ -20,7 +16,9 @@ export const isAxisAlignSupportedViz = (vizType?: string): boolean =>
 export const isAxisAlignStackedFormData = (formData?: any): boolean => {
   if (!formData) return false;
   const vizType = formData.viz_type || formData.vizType;
-  if (vizType === 'bar-custom-stack') return true;
+  if (vizType === 'bar-custom-stack') {
+    return Boolean(formData.stackByDimension && formData.stackDimension);
+  }
   return Boolean(formData.stack) || Boolean(formData.useGroup);
 };
 
@@ -86,7 +84,9 @@ export const extractValueExtent = (
             const t = coltypes[i];
             return t === 0 || t === undefined;
           })
-        : Object.keys(data[0] || {}).filter(k => typeof data[0][k] === 'number');
+        : Object.keys(data[0] || {}).filter(
+            k => typeof data[0][k] === 'number',
+          );
 
     data.forEach((row: Record<string, unknown>) => {
       if (!row || typeof row !== 'object') return;
@@ -324,32 +324,16 @@ export const extractLegendSpaceMetrics = (
   };
 };
 
-/**
- * Estimate label reserve when first-pass grid.bottom is still small (rotate 0)
- * but shared rotate will be steeper on the second pass.
- */
+/** Предварительный запас до получения фактической геометрии ECharts. */
 export const estimateXLabelGridBottom = (
-  rotate: number,
+  _rotate: number,
   fontSize: number,
-  maxNameLength: number,
+  _maxNameLength: number,
   xAxisMargin: number,
-  chartWidth: number,
+  _chartWidth: number,
   lineCount = 1,
-): number => {
-  const lines = Math.max(1, lineCount);
-  const lineHeight = fontSize * 1.25;
-  const widthPercentage = chartWidth / 100 || 10;
-  const labelBudget = Math.max(maxNameLength, 4) * widthPercentage;
-  const rad = (Math.abs(rotate) * Math.PI) / 180;
-  // Unrotated wrap: height is lineCount * lineHeight.
-  // Steep rotation: vertical size is the projected label width (one line).
-  const projected =
-    Math.abs(rotate) < 15
-      ? lineHeight * lines
-      : Math.abs(Math.sin(rad)) * labelBudget +
-        Math.abs(Math.cos(rad)) * lineHeight;
-  return Math.ceil(projected + xAxisMargin + 8);
-};
+): number =>
+  Math.ceil(fontSize * 1.25 * Math.max(1, lineCount) + xAxisMargin + 8);
 
 /**
  * Read effective X label style from final options (after auto-scale in applyCustomSettings).
@@ -364,7 +348,10 @@ export const extractXAxisLabelMetricsFromEchartsOptions = (
 
   return {
     rotate: toFiniteNumber(label.rotate ?? formData?.xAxisLabelRotation, 0),
-    fontSize: toFiniteNumber(label.fontSize ?? formData?.xAxisLabelFontSize, 12),
+    fontSize: toFiniteNumber(
+      label.fontSize ?? formData?.xAxisLabelFontSize,
+      12,
+    ),
     xAxisMargin: toFiniteNumber(label.margin ?? formData?.xAxisMargin, 0),
   };
 };
@@ -376,10 +363,7 @@ const estimateCategoryCount = (
   const first = queriesData?.[0]?.data;
   if (!Array.isArray(first)) return 0;
   const xKey =
-    formData?.x_axis ||
-    formData?.xAxis ||
-    formData?.groupby?.[0] ||
-    undefined;
+    formData?.x_axis || formData?.xAxis || formData?.groupby?.[0] || undefined;
   if (typeof xKey === 'string') {
     return new Set(first.map((row: any) => row?.[xKey]).filter(v => v != null))
       .size;
@@ -479,32 +463,15 @@ export const extractAxisMetrics = ({
   let gridBottom = 0;
 
   if (echartOptions) {
-    const labelMetrics = extractXAxisLabelMetricsFromEchartsOptions(
-      echartOptions,
-      formData,
-    );
-    rotate = labelMetrics.rotate;
-    fontSize = labelMetrics.fontSize;
-    xAxisMargin = labelMetrics.xAxisMargin;
+    ({ rotate, fontSize, xAxisMargin } =
+      extractXAxisLabelMetricsFromEchartsOptions(echartOptions, formData));
     extent = extractValueExtentFromEchartsOptions(echartOptions, false, {
       stacked: isAxisAlignStackedFormData(formData),
     });
-    const grid = extractGridMetricsFromEchartsOptions(
+    ({ gridTop, gridBottom } = extractGridMetricsFromEchartsOptions(
       echartOptions,
       chartHeight,
-    );
-    gridTop = grid.gridTop;
-    gridBottom = Math.max(
-      grid.gridBottom,
-      estimateXLabelGridBottom(
-        rotate,
-        fontSize,
-        maxNameLength,
-        xAxisMargin,
-        chartWidth,
-        xLabelLineCount,
-      ),
-    );
+    ));
   } else {
     // Fallback before first transform (should rarely be used for reporting)
     const widthPercentage = chartWidth / 100 || 10;
@@ -607,24 +574,21 @@ export const computeSharedAxisSettings = (
   const fontSize = Math.min(...active.map(m => m.fontSize));
   const xAxisMargin = Math.max(...active.map(m => m.xAxisMargin));
   const maxNameLength = Math.max(...active.map(m => m.maxNameLength));
-  const xLabelLineCount = Math.max(
-    1,
-    ...active.map(m => m.xLabelLineCount || 1),
-  );
-
-  // Bottom reserve must cover the steepest labels, not only first-pass grids
-  const estimatedBottoms = active.map(m =>
-    Math.max(
-      m.gridBottom,
-      estimateXLabelGridBottom(
-        rotate,
-        fontSize,
-        maxNameLength,
-        xAxisMargin,
-        400, // conservative mid-size width for projection
-        xLabelLineCount,
+  // Фактический отступ приходит после применения общих настроек в ECharts.
+  const estimatedBottoms = active.map(
+    m =>
+      m.alignedGridBottom ??
+      Math.max(
+        m.gridBottom,
+        estimateXLabelGridBottom(
+          rotate,
+          fontSize,
+          maxNameLength,
+          xAxisMargin,
+          0,
+          m.xLabelLineCount,
+        ),
       ),
-    ),
   );
 
   const legendOutsideTop = Math.max(...active.map(m => m.legendOutsideTop));
@@ -732,10 +696,7 @@ export const computeAlignedValueBounds = (
     return undefined;
   }
   const alignedMin = Math.min(dataMin, -dataMax * ratio);
-  return [
-    roundAxisBound(alignedMin, 'min'),
-    roundAxisBound(dataMax, 'max'),
-  ];
+  return [roundAxisBound(alignedMin, 'min'), roundAxisBound(dataMax, 'max')];
 };
 
 /**
@@ -809,6 +770,8 @@ export const applyAxisAlignOverrides = (
   if (metrics && !metrics.skipped) {
     const bounds = resolveSharedValueBounds(shared, metrics);
     if (bounds) {
+      // Сохраняем исходный масштаб второй оси смешанного графика.
+      next.axisAlignOriginalTruncateYAxis = Boolean(formData.truncateYAxis);
       next.truncateYAxis = true;
       next.dynamicYAxisMin = false;
       next.dynamicYAxisMax = false;
@@ -939,59 +902,22 @@ export const estimateYAxisHorizontalGutters = (
   );
 };
 
-/**
- * Force identical vertical plot chrome after applyCustomSettings.
- * containLabel must be off, otherwise ECharts re-pads per chart.
- * Left/right stay local: we only raise them enough so this chart's Y labels
- * still fit after containLabel is disabled (they used to live in that auto-pad).
- */
+/** Выравниваем вертикальные отступы, сохраняя штатную ширину области построения. */
 export const applySharedGridToEchartsOptions = (
   echartOptions: any,
   shared: SharedAxisSettings,
   chartSize?: { chartWidth?: number; chartHeight?: number },
 ): any => {
   if (!echartOptions) return echartOptions;
-
-  const chartWidth = chartSize?.chartWidth ?? 0;
   const chartHeight = chartSize?.chartHeight ?? 0;
-  const gutters = estimateYAxisHorizontalGutters(echartOptions);
-  const maxSideGutter =
-    chartWidth > 0 ? Math.max(48, chartWidth * 0.35) : 160;
-
-  const patchGrid = (g: any) => {
-    const left = Math.max(
-      resolveGridPixel(g?.left, chartWidth, 0),
-      Math.min(gutters.left, maxSideGutter),
-    );
-    const right = Math.max(
-      resolveGridPixel(g?.right, chartWidth, 0),
-      Math.min(gutters.right, maxSideGutter),
-    );
-
-    if (!g || typeof g !== 'object') {
-      return {
-        containLabel: false,
-        top: shared.gridTop,
-        bottom: shared.gridBottom,
-        left,
-        right,
-      };
-    }
-    return {
-      ...g,
-      containLabel: false,
-      top: Math.max(resolveGridPixel(g.top, chartHeight, 0), shared.gridTop),
-      bottom: Math.max(
-        resolveGridPixel(g.bottom, chartHeight, 0),
-        shared.gridBottom,
-      ),
-      left,
-      right,
-    };
-  };
+  const patchGrid = (g: any = {}) => ({
+    ...g,
+    top: Math.max(resolveGridPixel(g.top, chartHeight, 0), shared.gridTop),
+  });
 
   return {
     ...echartOptions,
+    __axisAlignLayout: { gridBottom: shared.gridBottom },
     grid: Array.isArray(echartOptions.grid)
       ? echartOptions.grid.map(patchGrid)
       : patchGrid(echartOptions.grid),

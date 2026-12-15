@@ -8,6 +8,8 @@ export type OptionType = {
   value: number;
   isOnHold?: boolean;
   isFavorite?: boolean;
+  updatedAt?: string;
+  lastPeriod?: string;
 };
 
 export type ILookupItem = {
@@ -15,4 +17,6 @@ export type ILookupItem = {
   name: string;
   on_hold?: boolean;
   is_favorite?: boolean;
+  updated_at?: string;
+  last_period?: string;
 };

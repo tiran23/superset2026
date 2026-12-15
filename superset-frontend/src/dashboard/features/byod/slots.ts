@@ -1,8 +1,12 @@
 import {
   BYOD_VIZ_TYPES,
   ByodDimension,
+  ByodFieldPolicy,
   ByodLayoutState,
   ByodSlot,
+  ByodSlotAccess,
+  ByodSlotLimit,
+  ByodSlotPolicy,
   ByodSupportedVizType,
 } from './types';
 
@@ -12,11 +16,7 @@ export const BYOD_SLOTS_BY_VIZ: Record<ByodSupportedVizType, ByodSlot[]> = {
   echarts_timeseries_line: ['axis', 'dimension'],
   table: ['column'],
   'bar-custom-stack': ['axis', 'axis2', 'dimension'],
-  'bubble-custom': [
-    'entity',
-    // Dimension (series) is temporarily hidden in the BYOD menu.
-    // 'series',
-  ],
+  'bubble-custom': ['entity', 'series'],
   mixed_timeseries: ['axis', 'dimension', 'dimensionB'],
 };
 
@@ -28,8 +28,12 @@ export type ByodSlotConstraint = {
 };
 
 /**
- * Per-viz slot capacity and required-field rules for the BYOD constructor.
- * Slots omitted here have no min/max limits.
+ * Chart-constructor capacity. A slot with `max: 1` cannot take a developer
+ * limit: the chart itself accepts only one entity (X axis, stack axis, entity).
+ * Slots without `max` accept many entities; the developer limit (1, 2, or
+ * multiple) narrows that further. `min` marks fields the chart cannot render
+ * without — those values are inherited from the chart and stay required.
+ * Bubble dimension (`series`) accepts one entity and is optional.
  */
 export const BYOD_SLOT_CONSTRAINTS: Record<
   ByodSupportedVizType,
@@ -40,30 +44,49 @@ export const BYOD_SLOT_CONSTRAINTS: Record<
   },
   echarts_timeseries_bar: {
     axis: { min: 1, max: 1 },
-    dimension: { max: 1 },
   },
   echarts_timeseries_line: {
     axis: { min: 1, max: 1 },
-    dimension: { max: 1 },
   },
   table: {
     column: { min: 1 },
   },
   'bar-custom-stack': {
     axis: { min: 1, max: 1 },
-    axis2: { min: 1, max: 1 },
-    dimension: { min: 1, max: 1 },
+    // X Axis 2 is stackDimension. Empty means a regular bar.
+    axis2: { max: 1 },
   },
   'bubble-custom': {
     entity: { min: 1, max: 1 },
-    // series: { max: 1 },
+    series: { max: 1 },
   },
   mixed_timeseries: {
     axis: { min: 1, max: 1 },
-    dimension: { max: 1 },
-    dimensionB: { max: 1 },
   },
 };
+
+const BYOD_SLOT_LIMITS: ReadonlySet<ByodSlotLimit> = new Set([
+  1,
+  2,
+  'multiple',
+]);
+
+const BYOD_SLOT_ACCESS: ReadonlySet<ByodSlotAccess> = new Set([
+  'editable',
+  'hidden',
+  'readonly',
+]);
+
+const BYOD_SLOTS: readonly ByodSlot[] = [
+  'row',
+  'column',
+  'axis',
+  'axis2',
+  'dimension',
+  'dimensionB',
+  'entity',
+  'series',
+];
 
 /**
  * Slot groups where the same dimension may sit in every member at once
@@ -118,15 +141,94 @@ export const getSlotConstraint = (
   return BYOD_SLOT_CONSTRAINTS[vizType][slot] ?? {};
 };
 
-export const isSlotRequired = (
+/** The chart constructor accepts more than one entity in this slot. */
+export const slotAllowsMultiple = (
+  vizType: string | undefined,
+  slot: ByodSlot,
+): boolean => {
+  const { max } = getSlotConstraint(vizType, slot);
+  return max == null || max > 1;
+};
+
+/** The chart cannot be built without this slot, so the developer cannot make it optional. */
+export const isChartSlotRequired = (
   vizType: string | undefined,
   slot: ByodSlot,
 ): boolean => (getSlotConstraint(vizType, slot).min ?? 0) > 0;
 
+export const normalizeByodFieldPolicy = (value: unknown): ByodFieldPolicy => {
+  if (!value || typeof value !== 'object') {
+    return {};
+  }
+
+  const policy: ByodFieldPolicy = {};
+  Object.entries(value as Record<string, unknown>).forEach(([key, raw]) => {
+    if (
+      !BYOD_SLOTS.includes(key as ByodSlot) ||
+      !raw ||
+      typeof raw !== 'object'
+    ) {
+      return;
+    }
+    const source = raw as ByodSlotPolicy;
+    const next: ByodSlotPolicy = {};
+    if (source.limit != null && BYOD_SLOT_LIMITS.has(source.limit)) {
+      next.limit = source.limit;
+    }
+    if (typeof source.required === 'boolean') {
+      next.required = source.required;
+    }
+    if (source.access && BYOD_SLOT_ACCESS.has(source.access)) {
+      next.access = source.access;
+    }
+    if (next.limit || next.required != null || next.access) {
+      policy[key as ByodSlot] = next;
+    }
+  });
+  return policy;
+};
+
+export const resolveSlotAccess = (
+  slot: ByodSlot,
+  policy?: ByodFieldPolicy,
+): ByodSlotAccess => policy?.[slot]?.access ?? 'editable';
+
+export const isSlotRequired = (
+  vizType: string | undefined,
+  slot: ByodSlot,
+  policy?: ByodFieldPolicy,
+): boolean =>
+  isChartSlotRequired(vizType, slot) || Boolean(policy?.[slot]?.required);
+
 export const getSlotMaxCount = (
   vizType: string | undefined,
   slot: ByodSlot,
-): number | undefined => getSlotConstraint(vizType, slot).max;
+  policy?: ByodFieldPolicy,
+): number | undefined => {
+  const nativeMax = getSlotConstraint(vizType, slot).max;
+  if (nativeMax != null && nativeMax <= 1) {
+    return nativeMax;
+  }
+
+  const limit = policy?.[slot]?.limit ?? 'multiple';
+  if (limit === 'multiple') {
+    return nativeMax;
+  }
+  if (nativeMax != null) {
+    return Math.min(nativeMax, limit);
+  }
+  return limit;
+};
+
+/** 1 or 2 when the layout should show a capacity hint. Unlimited slots return null. */
+export const getDisplayedSlotLimit = (
+  vizType: string | undefined,
+  slot: ByodSlot,
+  policy?: ByodFieldPolicy,
+): 1 | 2 | null => {
+  const max = getSlotMaxCount(vizType, slot, policy);
+  return max === 1 || max === 2 ? max : null;
+};
 
 export const createEmptySlots = (
   vizType?: string,
@@ -146,7 +248,9 @@ export const createEmptyByodLayout = (
   slots: {},
   groupByPeriod: true,
   showComparisonPeriod: false,
+  showComparisonPeriodPrev: false,
   chartFacts: [],
+  fieldPolicy: {},
   ...overrides,
 });
 
@@ -171,5 +275,6 @@ export const enforcePeriodRules = (
     ...layout,
     groupByPeriod: true,
     showComparisonPeriod: false,
+    showComparisonPeriodPrev: false,
   };
 };

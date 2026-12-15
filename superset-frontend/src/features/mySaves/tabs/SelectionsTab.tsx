@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useSelector } from 'react-redux';
-import { t } from '@superset-ui/core';
+import { styled, t } from '@superset-ui/core';
 import { RootState } from 'src/dashboard/types';
 import { findPermission } from 'src/utils/findPermission';
 import SetPreview from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorsSet/SelectorsSetBody/ui/SetPreview';
@@ -12,12 +12,25 @@ import {
 } from 'src/dashboard/components/nativeFilters/constants';
 import { SelectionApiType } from 'src/dashboard/components/nativeFilters/SelectorsBar/SelectorsSet/types';
 import { selectionsApi } from '../api';
-import { filterFieldsWith, quickFiltersWith, sortKeysWith } from '../constants';
+import {
+  filterFieldsWith,
+  PRODUCT_TYPE_LABELS,
+  quickFiltersWith,
+  sortKeysWith,
+} from '../constants';
+import { MetaField } from '../components/MetaField';
 import { SavesTab } from '../components/SavesTab';
 import { TypeTag } from '../components/TypeTag';
 import { SavesTabConfig, SelectionSaveItem, TagColor } from '../types';
 
 type SelectionMode = keyof typeof selectionTypeMap;
+
+const Details = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: ${({ theme }) => theme.gridUnit * 2}px;
+`;
 
 // Тип, которого фронт ещё не знает (бэк добавил новый), даёт undefined
 const SELECTION_MODE_BY_TYPE = Object.fromEntries(
@@ -90,13 +103,27 @@ export const SelectionsTab = ({
       quickFilters: QUICK_FILTERS,
       renderDetails: item => {
         const mode = SELECTION_MODE_BY_TYPE[item.valueType];
+        const constructorLabel =
+          (mode === 'product' || mode === 'productAll') && item.productBaseType
+            ? PRODUCT_TYPE_LABELS[item.productBaseType]
+            : undefined;
         // Незнакомый тип показываем как есть, серой меткой
-        return mode ? (
-          <TypeTag tagColor={SELECTION_MODE_COLORS[mode]}>
-            {t(selectorName[mode])}
-          </TypeTag>
-        ) : (
-          <TypeTag>{item.valueType}</TypeTag>
+        return (
+          <Details>
+            {mode ? (
+              <TypeTag tagColor={SELECTION_MODE_COLORS[mode]}>
+                {t(selectorName[mode])}
+              </TypeTag>
+            ) : (
+              <TypeTag>{item.valueType}</TypeTag>
+            )}
+            {constructorLabel && (
+              <MetaField
+                label={t('Constructor type')}
+                value={t(constructorLabel)}
+              />
+            )}
+          </Details>
         );
       },
       renderPreview: item => {

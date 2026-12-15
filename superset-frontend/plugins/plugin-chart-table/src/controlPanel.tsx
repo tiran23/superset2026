@@ -497,6 +497,22 @@ const config: ControlPanelConfig = {
         ],
         [
           {
+            name: 'exclude_pinned_row_from_histogram',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Ignore first row when calculating histograms'),
+              default: false,
+              description: t(
+                'The pinned row is excluded from the histogram scale and is shown without a bar',
+              ),
+              renderTrigger: true,
+              visibility: ({ controls }) =>
+                Boolean(controls.pin_first_row?.value),
+            },
+          },
+        ],
+        [
+          {
             name: 'pin_first_col',
             config: {
               type: 'CheckboxControl',

@@ -55,6 +55,8 @@ import { OrdersSelection } from './OrdersSelection';
 import { ORDERS_STORAGE_KEYS } from '../../constants';
 import { SelectionSetsSelection } from './SelectionSetsSelection';
 import { MY_SAVES_PATH } from '../mySaves/constants';
+import { MY_ORDERS_PATH } from '../notifications/constants';
+import { NotificationsBell } from '../notifications/components/NotificationsBell';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -491,6 +493,14 @@ const RightMenu = ({
                   {t('My saves')}
                 </MenuLink>
               </Menu.Item>
+              <Menu.Item key="my-orders">
+                <MenuLink
+                  url={MY_ORDERS_PATH}
+                  isFrontendRoute={isFrontendRoute}
+                >
+                  {t('My orders')}
+                </MenuLink>
+              </Menu.Item>
               {navbarRight.user_info_url && (
                 <Menu.Item key="info">
                   <a href={navbarRight.user_info_url}>{t('Info')}</a>
@@ -544,6 +554,7 @@ const RightMenu = ({
           />
         )}
       </Menu>
+      {!navbarRight.user_is_anonymous && <NotificationsBell />}
       {navbarRight.documentation_url && (
         <>
           <StyledAnchor

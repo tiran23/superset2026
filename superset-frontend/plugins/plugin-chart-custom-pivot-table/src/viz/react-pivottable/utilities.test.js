@@ -1,4 +1,4 @@
-import { PivotData } from './utilities';
+import { PivotData, localizeRowAttrSpans } from './utilities';
 
 jest.mock('@superset-ui/core', () => ({
   formatFulldesc: value => {
@@ -210,4 +210,85 @@ test('metric sort keeps the incoming row order', () => {
   });
 
   expect(pivot.getRowKeys()).toEqual(firstSeen);
+});
+
+test('row group label is repeated when a span starts on a previous page', () => {
+  // One market spanning four products. Page size 2.
+  const spans = [
+    [4, 1],
+    [-1, 1],
+    [-1, 1],
+    [-1, 1],
+  ];
+  const page = (indexes, markPageEnd = true) =>
+    localizeRowAttrSpans(
+      spans,
+      indexes.map(actualIdx => ({ actualIdx })),
+      markPageEnd,
+    );
+
+  const firstPage = page([0, 1]);
+  expect(firstPage.spans[0]).toEqual([2, 1]);
+  expect(firstPage.spans[1]).toEqual([-1, 1]);
+  expect(firstPage.pageEndKeys.has('0:0')).toBe(true);
+
+  const secondPage = page([2, 3]);
+  expect(secondPage.spans[2]).toEqual([2, 1]);
+  expect(secondPage.spans[3]).toEqual([-1, 1]);
+  expect(secondPage.pageEndKeys.has('2:0')).toBe(true);
+  // Full-list spans stay intact for rows that are not on this page.
+  expect(secondPage.spans[0]).toEqual([4, 1]);
+});
+
+test('row group span stops at the next group on the same page', () => {
+  const spans = [
+    [2, 1],
+    [-1, 1],
+    [2, 1],
+    [-1, 1],
+  ];
+  const { spans: localized, pageEndKeys } = localizeRowAttrSpans(
+    spans,
+    [0, 1, 2, 3].map(actualIdx => ({ actualIdx })),
+    true,
+  );
+  expect(localized.map(row => row[0])).toEqual([2, -1, 2, -1]);
+  expect(pageEndKeys.has('0:0')).toBe(false);
+  expect(pageEndKeys.has('2:0')).toBe(true);
+});
+
+test('pinned row keeps the group label across the page it still covers', () => {
+  const spans = [
+    [4, 1],
+    [-1, 1],
+    [-1, 1],
+    [-1, 1],
+  ];
+  // Pinned first row, then page 2 of the same group.
+  const { spans: localized } = localizeRowAttrSpans(
+    spans,
+    [0, 2, 3].map(actualIdx => ({ actualIdx })),
+    true,
+  );
+  expect(localized[0]).toEqual([3, 1]);
+  expect(localized[2]).toEqual([-1, 1]);
+  expect(localized[3]).toEqual([-1, 1]);
+});
+
+test('pinned row does not cover a different group on the page', () => {
+  const spans = [
+    [2, 1],
+    [-1, 1],
+    [2, 1],
+    [-1, 1],
+  ];
+  const { spans: localized, pageEndKeys } = localizeRowAttrSpans(
+    spans,
+    [0, 2, 3].map(actualIdx => ({ actualIdx })),
+    false,
+  );
+  expect(localized[0]).toEqual([1, 1]);
+  expect(localized[2]).toEqual([2, 1]);
+  expect(localized[3]).toEqual([-1, 1]);
+  expect(pageEndKeys.size).toBe(0);
 });

@@ -13,11 +13,17 @@ import { pivotByMulti } from './groupHelpers';
 import { sortData } from './sortHelpers';
 import { calculateColumnsValuesAsync } from './dataHelperAsync';
 
+export type FactsDataApplierOptions = {
+  // строки до cleanedData — для CSV-выгрузки
+  collectRawRows?: boolean;
+};
+
 export const factsDataApplier = async (
   formData: any,
   json: any,
   state: any,
   query: any,
+  options: FactsDataApplierOptions = {},
 ) => {
   const start = Date.now();
   const showLogs = localStorage.getItem('facts_show_logs') || false;
@@ -206,7 +212,7 @@ export const factsDataApplier = async (
             state,
           );
 
-          const transformData = (formedData = []) => {
+          const transformData = (formedData: any[] = []) => {
             if (showLogs) {
               console.log('formed data', formedData);
             }
@@ -336,6 +342,11 @@ export const factsDataApplier = async (
               item?.selected_period || {},
             );
 
+            // для CSV: до cleanedData, пока целы prod_tag/mkt_tag
+            const rawRows = options.collectRawRows
+              ? mappedData.map((row: any) => ({ ...row }))
+              : undefined;
+
             // Оптимизация: объединяем adoptDataKeys и cleanData в один проход для больших массивов
             // Предварительно вычисляем, какие ключи нужно заменить
             const firstItem = mappedData[0];
@@ -446,18 +457,26 @@ export const factsDataApplier = async (
               console.log('pivoted data', pivotedData);
             }
 
-            return { pivotedData, periodValues, periodRoleByLabel };
+            return { pivotedData, periodValues, periodRoleByLabel, rawRows };
           };
 
           const {
             pivotedData: transformedData,
             periodValues,
             periodRoleByLabel,
+            rawRows,
           } = transformData(formedData);
-          const { pivotedData: othersData, periodValues: othersPeriodValues } =
-            othersValue
-              ? transformData(othersValue)
-              : { pivotedData: undefined, periodValues: undefined };
+          const {
+            pivotedData: othersData,
+            periodValues: othersPeriodValues,
+            rawRows: othersRawRows,
+          } = othersValue
+            ? transformData(othersValue)
+            : {
+                pivotedData: undefined,
+                periodValues: undefined,
+                rawRows: undefined,
+              };
 
           // console.log(
           //   'dataSize: ',
@@ -512,6 +531,7 @@ export const factsDataApplier = async (
             data: transformedData,
             othersData,
             estimatedFacts,
+            ...(options.collectRawRows ? { rawRows, othersRawRows } : {}),
           };
         }),
     ),

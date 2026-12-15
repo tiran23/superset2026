@@ -31,6 +31,7 @@ import {
   selectorModalType,
 } from 'src/dashboard/components/nativeFilters/constants';
 import { PeriodOption } from 'src/dashboard/features/selectors/types';
+import { saveCustomPeriodToCatalog } from 'src/dashboard/components/nativeFilters/FilterBar/customPeriodStorage';
 import { useModalState } from '../../../hooks/useModalState';
 import { useCustomPeriodActions } from '../../../hooks/useCustomPeriodActions';
 import PeriodConfigModal from '../PeriodConfigModal/PeriodConfigModal';
@@ -76,18 +77,38 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
     (state: RootState) => state.selectors.selectors.period,
   );
   const { applyPeriod, deletePeriod } = useCustomPeriodActions(modalType);
+  const userId = useSelector<any, number>(({ user }) => user?.userId);
+  const {
+    orders: { selectedValue: selectedOrder },
+    companies: { selectedValue: selectedCompany },
+  } = useSelector((state: RootState) => state.orders);
 
   const { value: periodValue } = selectedOptions || { value: '' };
 
   const isWeekMode = periodType === periodGranularity.week;
 
   const submit = useCallback(
-    (period: { label: string; value: string }) => {
+    async (period: {
+      label: string;
+      value: string;
+      scope: 'base' | 'order';
+    }) => {
+      const option: PeriodOption = { ...period, isCustom: true };
+      await saveCustomPeriodToCatalog({
+        userId,
+        companyId: selectedCompany?.id as number,
+        orderId: selectedOrder?.id as number,
+        periodType,
+        scope: period.scope,
+        key: modalType,
+        option,
+        parentPeriod: isComparisonPeriod ? String(periodValue) : undefined,
+      });
       if (isComparisonPeriod) {
         dispatch(
           updateComparisonPeriodOptions({
             periodValue,
-            option: { ...period, isCustom: true },
+            option,
           }),
         );
         dispatch(
@@ -95,7 +116,7 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
             key: modalType,
             updates: {
               isValueCustom: true,
-              selectedOptions: { ...period, isCustom: true },
+              selectedOptions: option,
             },
           }),
         );
@@ -125,14 +146,14 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
         dispatch(
           updateOptions({
             key: modalType,
-            option: { ...period, isCustom: true },
+            option,
           }),
         );
-        defaultComparisonOptions.forEach(option => {
+        defaultComparisonOptions.forEach(comparisonOption => {
           dispatch(
             updateComparisonPeriodOptions({
               periodValue: period.value,
-              option,
+              option: comparisonOption,
             }),
           );
         });
@@ -140,7 +161,7 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
           updateSelectorByKey({
             key: modalType,
             updates: {
-              selectedOptions: { ...period, isCustom: true },
+              selectedOptions: option,
               isValueCustom: true,
             },
           }),
@@ -169,6 +190,10 @@ export const PeriodConfigurationLink: React.FC<FCBProps> = ({
       modalType,
       availablePeriods,
       isWeekMode,
+      userId,
+      selectedCompany?.id,
+      selectedOrder?.id,
+      periodType,
     ],
   );
 

@@ -29,7 +29,11 @@ export {
   getByodWarnings,
   inspectByodCharts,
 } from './chartSources';
-export type { ByodChartInspection, ByodWarning, ByodWarningCode } from './chartSources';
+export type {
+  ByodChartInspection,
+  ByodWarning,
+  ByodWarningCode,
+} from './chartSources';
 export {
   applyByodLayoutToFormData,
   BYOD_QUANTITY_SELECTOR_KEYS,
@@ -46,22 +50,29 @@ export {
   createEmptyByodLayout,
   createEmptySlots,
   enforcePeriodRules,
+  getDisplayedSlotLimit,
   getSlotConstraint,
   getSlotMaxCount,
   getSlotsForVizType,
   getPlaceableDimensions,
   isByodVizSupported,
+  isChartSlotRequired,
   isDimensionOnLayout,
   isSlotRequired,
   listLayoutDimensions,
+  normalizeByodFieldPolicy,
+  resolveSlotAccess,
+  slotAllowsMultiple,
   slotsAllowSharedDimension,
 } from './slots';
 export type { ByodSlotConstraint } from './slots';
-export { validateByodLayout, canApplyByodLayout, getMissingRequiredSlots } from './validateLayout';
 export {
-  mergeStoredByodLayout,
-  toPersistedByodLayout,
-} from './persist';
+  validateByodLayout,
+  canApplyByodLayout,
+  getMissingRequiredSlots,
+  getOverLimitSlots,
+} from './validateLayout';
+export { mergeStoredByodLayout, toPersistedByodLayout } from './persist';
 export type { PersistedByodLayout } from './persist';
 export { createMetricFromFact, getFactColumnName, toByodFact } from './facts';
 export type {
@@ -70,10 +81,14 @@ export type {
   ByodChartSource,
   ByodDimension,
   ByodFact,
+  ByodFieldPolicy,
   ByodLayoutState,
   ByodLayoutValidation,
   ByodLayoutValidationError,
   ByodSlot,
+  ByodSlotAccess,
+  ByodSlotLimit,
+  ByodSlotPolicy,
   ByodSupportedVizType,
 } from './types';
 export {

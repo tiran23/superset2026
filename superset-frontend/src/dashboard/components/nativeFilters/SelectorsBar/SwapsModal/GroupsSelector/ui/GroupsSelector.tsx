@@ -34,11 +34,11 @@ const FACTS_EXT_CODES = [
   // 'V_CHG',
 ];
 
-const StyledInputNumber = styled(InputNumber) <{ hasError: boolean }>`
+const StyledInputNumber = styled(InputNumber)<{ hasError: boolean }>`
   border-color: ${({ theme, hasError }) =>
     hasError ? theme.colors.error.base : theme.colors.grayscale.light3};
 `;
-const StyledSelect = styled(Select) <{ hasError: boolean }>`
+const StyledSelect = styled(Select)<{ hasError: boolean }>`
   border-color: ${({ theme, hasError }) =>
     hasError ? theme.colors.error.base : theme.colors.grayscale.light3};
   width: 120px;
@@ -85,7 +85,7 @@ const FlexElement = styled.div`
 
 const ModalButton = styled(Button)``;
 
-const StyledModalWrapper = styled(StyledModal) <{ expanded: boolean }>``;
+const StyledModalWrapper = styled(StyledModal)<{ expanded: boolean }>``;
 
 const StyledBlock = styled.div`
   margin-bottom: 12px;
@@ -176,11 +176,11 @@ export const GroupsSelector = memo(
           groups: options.groups.map(group =>
             group.id === activeOptions[activeOptions.length - 1]?.id
               ? {
-                ...group,
-                lessThen:
-                  (activeOptions[activeOptions.length - 2].lessThen || 0) +
-                  50,
-              }
+                  ...group,
+                  lessThen:
+                    (activeOptions[activeOptions.length - 2].lessThen || 0) +
+                    50,
+                }
               : group,
           ),
         }));
@@ -319,10 +319,10 @@ export const GroupsSelector = memo(
                                 .includes(+e)
                                 ? undefined
                                 : {
-                                  label: e,
-                                  value: +e,
-                                  type: group.name,
-                                },
+                                    label: e,
+                                    value: +e,
+                                    type: group.name,
+                                  },
                             );
                           }}
                           onChange={e => {

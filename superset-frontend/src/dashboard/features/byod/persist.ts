@@ -3,13 +3,19 @@ import {
   createEmptySlots,
   enforcePeriodRules,
   getPlaceableDimensions,
+  getSlotMaxCount,
   getSlotsForVizType,
+  resolveSlotAccess,
   slotsAllowSharedDimension,
 } from './slots';
 
 export type PersistedByodLayout = Pick<
   ByodLayoutState,
-  'vizType' | 'slots' | 'groupByPeriod' | 'showComparisonPeriod'
+  | 'vizType'
+  | 'slots'
+  | 'groupByPeriod'
+  | 'showComparisonPeriod'
+  | 'showComparisonPeriodPrev'
 >;
 
 export const toPersistedByodLayout = (
@@ -19,6 +25,7 @@ export const toPersistedByodLayout = (
   slots: layout.slots,
   groupByPeriod: layout.groupByPeriod,
   showComparisonPeriod: layout.showComparisonPeriod,
+  showComparisonPeriodPrev: layout.showComparisonPeriodPrev,
 });
 
 /**
@@ -58,10 +65,30 @@ export const mergeStoredByodLayout = (
 
   const slots = createEmptySlots(current.vizType);
   const placeable = new Set(getPlaceableDimensions(current.vizType));
+  const policy = current.fieldPolicy;
+
+  // Locked slots keep every entity inherited from the chart.
+  allowedSlots.forEach((slot: ByodSlot) => {
+    if (resolveSlotAccess(slot, policy) === 'editable') {
+      return;
+    }
+    slots[slot] = [...(current.slots[slot] ?? [])];
+  });
 
   allowedSlots.forEach((slot: ByodSlot) => {
+    if (resolveSlotAccess(slot, policy) !== 'editable') {
+      return;
+    }
     const next: ByodDimension[] = [];
-    (storedSlots[slot] ?? []).forEach(dimension => {
+    // A slot missing from an older saved layout was not part of BYOD yet
+    // (bubble dimension). Keep the entities inferred from the chart.
+    const storedDimensions = Object.prototype.hasOwnProperty.call(
+      storedSlots,
+      slot,
+    )
+      ? storedSlots[slot] ?? []
+      : current.slots[slot] ?? [];
+    storedDimensions.forEach(dimension => {
       if (!placeable.has(dimension) || next.includes(dimension)) {
         return;
       }
@@ -76,7 +103,8 @@ export const mergeStoredByodLayout = (
       }
       next.push(dimension);
     });
-    slots[slot] = next;
+    const maxCount = getSlotMaxCount(current.vizType, slot, policy);
+    slots[slot] = maxCount == null ? next : next.slice(0, maxCount);
   });
 
   return enforcePeriodRules({
@@ -85,5 +113,7 @@ export const mergeStoredByodLayout = (
     groupByPeriod: stored.groupByPeriod ?? current.groupByPeriod,
     showComparisonPeriod:
       stored.showComparisonPeriod ?? current.showComparisonPeriod,
+    showComparisonPeriodPrev:
+      stored.showComparisonPeriodPrev ?? current.showComparisonPeriodPrev,
   });
 };

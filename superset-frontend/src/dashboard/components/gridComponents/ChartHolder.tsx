@@ -56,7 +56,10 @@ import {
 } from 'src/dashboard/features/byod';
 import { periodValueType, periodGranularity } from '../nativeFilters/constants';
 import { formatFulldesc } from '../nativeFilters/FilterBar/utils';
-import { getProductDataTag } from '../nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
+import {
+  getCustomProductId,
+  getProductDataTag,
+} from '../nativeFilters/SelectorsBar/SelectorModals/ProductModal/ProductConstructorModal/utils/basicProductKey';
 
 export const CHART_MARGIN = 32;
 
@@ -447,11 +450,6 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
         )
       : productSelectedOptionsClamped;
 
-  // `customData` is not preserved once the selection is persisted/restored.
-  const CUSTOM_PRODUCT_PREFIX = 'custom-';
-  const getCustomProductId = (option: any) =>
-    Number(String(option.value).slice(CUSTOM_PRODUCT_PREFIX.length));
-
   const isProductSelectorActive = selectors.product.isActive;
   const productSelectedOptions = isProductSelectorActive
     ? filteredSelectedProducts
@@ -473,7 +471,7 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const customSelectedProducts = productSelectedArray
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
-    .filter((id): id is number => !Number.isNaN(id));
+    .filter((id): id is number => id !== undefined);
 
   const productMode = Array.isArray(productSelectedOptions)
     ? productSelectedOptions[0]?.productMode
@@ -572,7 +570,7 @@ const ChartHolder: React.FC<ChartHolderProps> = ({
   const customSelected100Products = product100SelectedArray
     .filter(option => option?.productMode === 'custom')
     .map(getCustomProductId)
-    .filter((id): id is number => !Number.isNaN(id));
+    .filter((id): id is number => id !== undefined);
 
   const product100Mode = Array.isArray(product100SelectedOptions)
     ? product100SelectedOptions[0]?.productMode

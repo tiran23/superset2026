@@ -258,7 +258,6 @@ export const sortData = (
 
   const marketOrderMap = createOrderMap(marketOrder);
   const productOrderMap = createOrderMap(productOrder);
-  const periodOrderMap = createOrderMap(periodOrder);
 
   const dataWithIndex = data.map((item, index) => ({ item, index }));
 
@@ -269,6 +268,8 @@ export const sortData = (
 
     return String(value).split('|<--|')[0];
   };
+  // убираем |<--|period (тип периода) из порядка периодов, иначе ключи не совпадают с данными
+  const periodOrderMap = createOrderMap(periodOrder.map(prepareValue));
 
   dataWithIndex.sort((a, b) => {
     if (hasMarketKey) {

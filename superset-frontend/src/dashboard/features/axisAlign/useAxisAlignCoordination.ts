@@ -6,6 +6,7 @@ import {
   fallbackAxisAlignGroup,
   markAxisAlignChartFailed,
   reportAxisAlignMetrics,
+  reportAxisAlignLayout,
 } from 'src/dashboard/reducers/customizeSlice';
 import { AXIS_ALIGN_TIMEOUT_MS } from './constants';
 import {
@@ -110,6 +111,30 @@ export function useAxisAlignCoordination({
     supported,
   };
 
+  const groupId = group?.id;
+  const previousWidth = useRef({ groupId, width: chartWidth });
+  useEffect(() => {
+    const previous = previousWidth.current;
+    if (previous.groupId !== groupId || !previous.width) {
+      previousWidth.current = { groupId, width: chartWidth };
+      return undefined;
+    }
+    if (
+      !groupId ||
+      !supported ||
+      chartWidth <= 0 ||
+      previous.width === chartWidth
+    ) {
+      return undefined;
+    }
+    // Пересобираем общие параметры после завершения изменения ширины.
+    const timer = window.setTimeout(() => {
+      previousWidth.current = { groupId, width: chartWidth };
+      dispatch(beginAxisAlignCollection({ groupId, force: true }));
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [groupId, supported, chartWidth, dispatch]);
+
   // Expose a console helper for dashboard debugging
   useEffect(() => {
     (window as any).__axisAlignDebug = () => {
@@ -153,7 +178,11 @@ export function useAxisAlignCoordination({
       return;
     }
     if (!supported) {
-      axisAlignLog('skip:unsupported-viz', { chartId, vizType, groupId: group.id });
+      axisAlignLog('skip:unsupported-viz', {
+        chartId,
+        vizType,
+        groupId: group.id,
+      });
     }
   }, [group, supported, chartId, vizType]);
 
@@ -178,9 +207,7 @@ export function useAxisAlignCoordination({
       lastBeginKeyRef.current = key;
 
       const shouldRestart =
-        !current ||
-        prevStatus !== 'collecting' ||
-        alreadyContributed;
+        !current || prevStatus !== 'collecting' || alreadyContributed;
 
       if (shouldRestart) {
         axisAlignLog('begin-collection', {
@@ -269,19 +296,20 @@ export function useAxisAlignCoordination({
   }, [group, supported, runtime, chartStatus, chartId, dispatch]);
 
   const reportFromTransformed = useCallback(
-    (transformed: any) => {
-      const ctx = ctxRef.current;
+    (transformed: any, ctx: typeof ctxRef.current) => {
       if (!ctx.group || !ctx.supported) return;
-      if (!ctx.runtime || ctx.runtime.status !== 'collecting') return;
+      if (!ctx.runtime) return;
 
       const echartOptions = transformed?.echartOptions;
       // Wait until transform actually produced options (cartesian echarts charts)
       if (!echartOptions) return;
 
+      if (ctx.runtime.status !== 'collecting') return;
+
       const metrics = extractAxisMetrics({
         formData: ctx.formData,
-        chartWidth: ctx.chartWidth,
-        chartHeight: ctx.chartHeight,
+        chartWidth: transformed.width ?? ctx.chartWidth,
+        chartHeight: transformed.height ?? ctx.chartHeight,
         queriesData: ctx.queriesResponse,
         echartOptions,
       });
@@ -312,21 +340,18 @@ export function useAxisAlignCoordination({
         metrics,
         gridBottom: metrics.gridBottom,
         gridTop: metrics.gridTop,
-        xAxisLabel: (
-          Array.isArray(echartOptions?.xAxis)
-            ? echartOptions.xAxis[0]
-            : echartOptions?.xAxis
+        xAxisLabel: (Array.isArray(echartOptions?.xAxis)
+          ? echartOptions.xAxis[0]
+          : echartOptions?.xAxis
         )?.axisLabel,
         yAxisBounds: {
-          min: (
-            Array.isArray(echartOptions?.yAxis)
-              ? echartOptions.yAxis[0]
-              : echartOptions?.yAxis
+          min: (Array.isArray(echartOptions?.yAxis)
+            ? echartOptions.yAxis[0]
+            : echartOptions?.yAxis
           )?.min,
-          max: (
-            Array.isArray(echartOptions?.yAxis)
-              ? echartOptions.yAxis[0]
-              : echartOptions?.yAxis
+          max: (Array.isArray(echartOptions?.yAxis)
+            ? echartOptions.yAxis[0]
+            : echartOptions?.yAxis
           )?.max,
         },
       });
@@ -350,10 +375,13 @@ export function useAxisAlignCoordination({
         : chartProps;
 
       const ctx = ctxRef.current;
+      const measured = next;
       // Second pass: lock identical grid chrome so X baselines match in-canvas
       if (
         ctx.runtime?.status === 'ready' &&
         ctx.runtime.shared &&
+        !ctx.runtime.metricsByChartId[ctx.chartId]?.skipped &&
+        ctx.formData?.orientation !== 'horizontal' &&
         next?.echartOptions
       ) {
         next = {
@@ -364,6 +392,18 @@ export function useAxisAlignCoordination({
             { chartWidth: next.width, chartHeight: next.height },
           ),
         };
+        // Замыкание привязано к поколению, чтобы старый рендер не менял новое.
+        const { __axisAlignLayout: layout } = next.echartOptions;
+        layout.onMeasured = (gridBottom: number) => {
+          dispatch(
+            reportAxisAlignLayout({
+              groupId: ctx.group!.id,
+              chartId: ctx.chartId,
+              generation: ctx.runtime!.generation,
+              gridBottom,
+            }),
+          );
+        };
         axisAlignLog('apply-shared-grid', {
           chartId: ctx.chartId,
           gridTop: ctx.runtime.shared.gridTop,
@@ -373,11 +413,11 @@ export function useAxisAlignCoordination({
       }
 
       // Defer Redux write out of the transform/render path
-      queueMicrotask(() => reportFromTransformed(next));
+      queueMicrotask(() => reportFromTransformed(measured, ctx));
 
       return next;
     },
-    [outerPostTransform, reportFromTransformed],
+    [outerPostTransform, reportFromTransformed, dispatch],
   );
 
   if (!group || !supported) {
@@ -389,9 +429,10 @@ export function useAxisAlignCoordination({
   }
 
   const isSynced =
-    runtime?.status === 'ready' && Boolean(runtime.shared) && !isGroupDataLoading;
-  const isAxisAlignBlocking =
-    runtime?.status !== 'fallback' && !isSynced;
+    runtime?.status === 'ready' &&
+    Boolean(runtime.shared) &&
+    !isGroupDataLoading;
+  const isAxisAlignBlocking = runtime?.status !== 'fallback' && !isSynced;
 
   // Never reuse previous y-bounds while collecting — otherwise dataMin stays
   // at the last aligned floor instead of the new query extent.
@@ -399,16 +440,13 @@ export function useAxisAlignCoordination({
     ...formData,
     yAxisBounds: undefined,
     y_axis_bounds: undefined,
+    axisAlignOriginalTruncateYAxis: Boolean(formData.truncateYAxis),
     truncateYAxis: false,
     dynamicYAxisMin: false,
     dynamicYAxisMax: false,
   };
 
-  if (
-    runtime?.status === 'ready' &&
-    runtime.shared &&
-    !isGroupDataLoading
-  ) {
+  if (runtime?.status === 'ready' && runtime.shared && !isGroupDataLoading) {
     const localMetrics =
       runtime.metricsByChartId[Number(chartId)] ||
       extractAxisMetrics({

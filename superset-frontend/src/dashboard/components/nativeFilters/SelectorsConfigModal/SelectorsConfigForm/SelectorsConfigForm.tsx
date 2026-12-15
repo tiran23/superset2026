@@ -23,6 +23,7 @@ import { InputNumber } from 'src/components/Input';
 import { AntdCheckbox, AntdSelect } from 'src/components';
 import Button from 'src/components/Button';
 import { setAxisAlignGroups } from 'src/dashboard/reducers/customizeSlice';
+import { collectByodChartSources } from 'src/dashboard/features/byod';
 import { RootState } from 'src/dashboard/types';
 import {
   Action,
@@ -36,6 +37,7 @@ import { RecommendationInfo } from './RecommendationInfo';
 import { theme } from '../../../../../preamble';
 import { FactFilterConfigurationLink } from '../../SelectorsBar/FactFiltersModal';
 import { AxisAlignConfigurationLink } from '../../SelectorsBar/AxisAlignModal';
+import ByodFieldPolicyModal from './ByodFieldPolicyModal';
 
 const StyledLabel = styled.span`
   color: ${({ theme }) => theme.colors.grayscale.base};
@@ -254,6 +256,12 @@ const SelectorsConfigForm = ({
   const [axisAlignChecked, setAxisAlignChecked] = useState(
     () => axisAlignGroups.length > 0,
   );
+  const byodVizType = useSelector(
+    (state: RootState) => state.customizeOptions.byodLayout.vizType,
+  );
+  const charts = useSelector((state: RootState) => state.charts);
+  const byodChartVizType =
+    byodVizType || collectByodChartSources(charts)[0]?.formData.viz_type || '';
 
   useEffect(() => {
     if (axisAlignGroups.length > 0) {
@@ -438,6 +446,38 @@ const SelectorsConfigForm = ({
         </CollapsibleControl>
 
         <CollapsibleControl
+          checked={config.factsFiltersEnabled}
+          title={t('Filters')}
+          onChange={value =>
+            dispatch({
+              type: 'SET_FACTS_FILTERS_ENABLED',
+              value,
+            })
+          }
+        >
+          <FactFilterConfigurationLink>
+            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
+              {t('facts filters edit')}
+            </Button>
+          </FactFilterConfigurationLink>
+        </CollapsibleControl>
+        <CollapsibleControl
+          checked={config.byodEnabled}
+          title={t('Build Your Own Dashboard')}
+          onChange={value =>
+            dispatch({
+              type: 'SET_BYOD_ENABLED',
+              value,
+            })
+          }
+        >
+          <ByodFieldPolicyModal
+            vizType={byodChartVizType}
+            policy={config.byodFieldPolicy}
+            onSave={value => dispatch({ type: 'SET_BYOD_FIELD_POLICY', value })}
+          />
+        </CollapsibleControl>
+        <CollapsibleControl
           checked={config.facts.isActive}
           title={t('Facts')}
           onChange={value =>
@@ -473,33 +513,6 @@ const SelectorsConfigForm = ({
         </CollapsibleControl>
 
         <CollapsibleControl
-          checked={config.factsFiltersEnabled}
-          title={t('Filters by facts')}
-          onChange={value =>
-            dispatch({
-              type: 'SET_FACTS_FILTERS_ENABLED',
-              value,
-            })
-          }
-        >
-          <FactFilterConfigurationLink>
-            <Button style={{ paddingLeft: 0 }} buttonStyle="link">
-              {t('facts filters edit')}
-            </Button>
-          </FactFilterConfigurationLink>
-        </CollapsibleControl>
-        <CollapsibleControl
-          checked={config.byodEnabled}
-          title={t('Build Your Own Dashboard')}
-          onChange={value =>
-            dispatch({
-              type: 'SET_BYOD_ENABLED',
-              value,
-            })
-          }
-        />
-
-        <CollapsibleControl
           checked={config.defaultDashboardTab === 'filters'}
           title={t('Default Filters')}
           onChange={value =>
@@ -516,6 +529,20 @@ const SelectorsConfigForm = ({
           title={t('Groups enabled')}
           onChange={value =>
             dispatch({ type: 'SET_ACTIVE', key: 'groupsEnabled', value })
+          }
+        />
+
+        <CollapsibleControl
+          checked={config.csvRawExportEnabled}
+          disabled={config.groupsEnabled}
+          title={t('Chart raw data CSV export')}
+          tooltip={
+            config.groupsEnabled
+              ? t('Not available when groups are enabled')
+              : undefined
+          }
+          onChange={value =>
+            dispatch({ type: 'SET_ACTIVE', key: 'csvRawExportEnabled', value })
           }
         />
 

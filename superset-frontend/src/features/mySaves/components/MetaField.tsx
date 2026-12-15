@@ -1,4 +1,4 @@
-import React, { ReactNode, useRef, useState } from 'react';
+import React, { ReactNode } from 'react';
 import { styled, t } from '@superset-ui/core';
 import Icons from 'src/components/Icons';
 import { Tooltip } from 'src/components/Tooltip';
@@ -27,6 +27,7 @@ const Value = styled.span<{
   font-weight: ${({ theme, variant }) =>
     variant === 'bold' ? theme.typography.weights.bold : 'inherit'};
   font-style: ${({ variant }) => (variant === 'italic' ? 'italic' : 'normal')};
+  padding-right: ${({ theme }) => theme.gridUnit * 0.5}px;
 `;
 
 const MarkWrapper = styled.span`
@@ -45,6 +46,7 @@ const Content = styled.div`
 
 interface Props {
   label: string;
+  hideLabel?: boolean;
   value: ReactNode;
   variant?: 'bold' | 'italic';
   isAvailable?: boolean;
@@ -53,46 +55,34 @@ interface Props {
 
 export const MetaField = ({
   label,
+  hideLabel = false,
   value,
   variant,
   isAvailable = true,
   unavailableHint = t('No access'),
-}: Props) => {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [isTruncated, setIsTruncated] = useState(false);
-
-  // Меряем при наведении: ширина колонки меняется вместе с окном
-  const checkTruncation = () => {
-    const element = contentRef.current;
-    setIsTruncated(!!element && element.scrollWidth > element.clientWidth);
-  };
-
-  return (
-    <Line>
-      {!isAvailable && (
-        <Tooltip title={unavailableHint} placement="top">
-          <MarkWrapper data-test="unavailable-mark">
-            <Icons.CloseCircleOutlined iconSize="m" />
-          </MarkWrapper>
-        </Tooltip>
-      )}
-      <Tooltip
-        title={
-          isTruncated ? (
-            <>
-              {label}: {value}
-            </>
-          ) : null
-        }
-        placement="top"
-      >
-        <Content ref={contentRef} onMouseEnter={checkTruncation}>
-          {/* на скриншоте нет лейбла поэтому убрал */}
-          <Value variant={variant} isUnavailable={!isAvailable}>
-            {value}
-          </Value>
-        </Content>
+}: Props) => (
+  <Line>
+    {!isAvailable && (
+      <Tooltip title={unavailableHint} placement="top">
+        <MarkWrapper data-test="unavailable-mark">
+          <Icons.CloseCircleOutlined iconSize="m" />
+        </MarkWrapper>
       </Tooltip>
-    </Line>
-  );
-};
+    )}
+    <Tooltip
+      title={
+        <>
+          {label}: {value}
+        </>
+      }
+      placement="top"
+    >
+      <Content>
+        {!hideLabel && <Label>{label}: </Label>}
+        <Value variant={variant} isUnavailable={!isAvailable}>
+          {value}
+        </Value>
+      </Content>
+    </Tooltip>
+  </Line>
+);

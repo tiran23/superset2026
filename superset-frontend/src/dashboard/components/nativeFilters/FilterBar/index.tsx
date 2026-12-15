@@ -89,11 +89,7 @@ import {
   useNativeFiltersDataMask,
 } from './state';
 import { FiltersBarProps } from './types';
-import {
-  checkIsApplyDisabled,
-  saveByodLayoutToStorage,
-  saveOthersEnabledToStorage,
-} from './utils';
+import { checkIsApplyDisabled, saveDashboardCustomization } from './utils';
 import Vertical from './Vertical';
 import SelectorsActionButtons from './SelectorsActionButtons';
 import SetsEmptyFooter from './SetsEmptyFooter';
@@ -491,7 +487,8 @@ const FilterBar: React.FC<FiltersBarProps> = ({
     selectors.productAll?.selectedOptions,
   ]);
 
-  const handleCustomizeOptionsApply = async () => {
+  // Применяет черновик настроек дашборда в стор, без записи в хранилище и перезапроса чартов.
+  const applyCustomizeDraft = async () => {
     let appliedProdTags = filteredProdTags;
     // Only re-resolve prod tags when the fact filters actually changed since
     // the last apply;
@@ -551,23 +548,7 @@ const FilterBar: React.FC<FiltersBarProps> = ({
           );
         },
       );
-
-      saveByodLayoutToStorage({
-        userId: user?.userId as number,
-        dashboardId,
-        orderId: selectedOrder?.id as number,
-        companyId: selectedCompany?.id as number,
-        byodLayout: tempByodLayout,
-      });
     }
-
-    saveOthersEnabledToStorage({
-      userId: user?.userId as number,
-      dashboardId,
-      orderId: selectedOrder?.id as number,
-      companyId: selectedCompany?.id as number,
-      othersEnabled: tempOthersEnabled,
-    });
 
     if (
       tempAdditionalProductLevels.length > 0 ||
@@ -579,13 +560,30 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       );
     }
 
+    return appliedProdTags;
+  };
+
+  // «Применить» настроек дашборда: селекторы не меняются, поэтому сохраняем
+  // только настройки и сами перезапрашиваем чарты.
+  const handleCustomizeOptionsApply = async () => {
+    await applyCustomizeDraft();
+
+    await saveDashboardCustomization(
+      {
+        userId: user?.userId as number,
+        dashboardId,
+        orderId: selectedOrder?.id as number,
+        companyId: selectedCompany?.id as number,
+      },
+      canBuildYourOwnDashboard(user?.roles) ? tempByodLayout : undefined,
+      tempOthersEnabled,
+    ).catch(() => message.warning(t('Failed to save dashboard selectors')));
+
     requestAnimationFrame(() =>
       chartsIds.forEach(id => {
         dispatch(triggerQuery(true, id));
       }),
     );
-
-    return appliedProdTags;
   };
 
   const handleSelectorApplyWithFactFilters = async () => {
@@ -597,9 +595,10 @@ const FilterBar: React.FC<FiltersBarProps> = ({
       requestAnimationFrame(() => setTimeout(resolve, 0)),
     );
     try {
-      const appliedProdTags = await handleCustomizeOptionsApply();
+      // Сохранение и перезапрос чартов делает handleSelectorApply.
+      const appliedProdTags = await applyCustomizeDraft();
 
-      handleSelectorApply({
+      await handleSelectorApply({
         filters: tempFactFilters,
         filtersDisabled,
         filteredProdTags: appliedProdTags,

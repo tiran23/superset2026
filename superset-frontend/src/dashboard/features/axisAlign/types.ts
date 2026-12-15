@@ -25,6 +25,8 @@ export type AxisMetrics = {
   useTruncate: boolean;
   /** Wrapped X-axis label lines (1 unless auto-formatter wrap is on) */
   xLabelLineCount: number;
+  /** Отступ после применения общих параметров группы. */
+  alignedGridBottom?: number;
   /** Rows reserved for SliceHeader (0 = hidden) */
   headerRowLimit: number;
   /** Rows reserved for ChartSubheader */
@@ -90,7 +92,11 @@ export type SharedAxisSettings = {
   yAxisMax?: number;
 };
 
-export type AxisAlignRuntimeStatus = 'idle' | 'collecting' | 'ready' | 'fallback';
+export type AxisAlignRuntimeStatus =
+  | 'idle'
+  | 'collecting'
+  | 'ready'
+  | 'fallback';
 
 export type AxisAlignGroupRuntime = {
   generation: number;

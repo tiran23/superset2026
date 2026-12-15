@@ -54,6 +54,7 @@ import { triggerQuery } from 'src/components/Chart/chartAction';
 import {
   resetAllParams,
   setDefaultDashboardTab,
+  setCsvRawExportEnabled,
   setGroupsEnabled,
   setSelectorsInfoLoaded,
   updateInitialSelectorsToGet,
@@ -96,9 +97,11 @@ import {
   BYOD_SELECTOR_TYPE,
   buildEnabledByodLayout,
   createEmptyByodLayout,
+  normalizeByodFieldPolicy,
 } from '../features/byod';
 import { formatByodWarning } from '../features/byod/warningMessages';
 import { resolveFactSwapsForOrder } from '../features/facts/utils';
+import { CSV_RAW_EXPORT_SELECTOR_TYPE } from '../util/csvExport/constants';
 
 export const DashboardPageIdContext = React.createContext('');
 export const DashboardBiFactsReadinessContext = React.createContext(false);
@@ -241,6 +244,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           const factIds = [];
           const selectorsToGet = [];
           let byodEnabledFromConfig = false;
+          let byodFieldPolicyFromConfig: Record<string, unknown> | undefined;
 
           if (factsSelector) {
             // Доступность фактов зависит от ордера, поэтому тот же пересчёт
@@ -251,7 +255,6 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
                 charts,
                 selectedOrder?.id,
               );
-
             if (hasMissingFacts) {
               dispatch(setHasMissingBaseFacts(true));
             }
@@ -287,6 +290,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               dispatch(setGroupsEnabled(el.selected));
             }
 
+            if (el.type_selector === CSV_RAW_EXPORT_SELECTOR_TYPE) {
+              dispatch(setCsvRawExportEnabled(Boolean(el.selected)));
+            }
+
             if (el.type_selector === 'facts_filters') {
               dispatch(setFactFilterSettings(el.filter_settings || []));
               dispatch(setFactFilterEnabled(el.selected || false));
@@ -294,6 +301,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             }
             if (el.type_selector === BYOD_SELECTOR_TYPE) {
               byodEnabledFromConfig = Boolean(el.selected);
+              byodFieldPolicyFromConfig = el.field_policy;
             }
 
             if (el.type_selector === COLOR_BINDING_SELECTOR_TYPE) {
@@ -310,8 +318,9 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
                 const chartIds =
                   Array.isArray(group.chartUuids) && group.chartUuids.length
                     ? group.chartUuids
-                        .map((uuid: string) =>
-                          charts?.find((chart: any) => chart.uuid === uuid),
+                        .map(
+                          (uuid: string) =>
+                            charts?.find((chart: any) => chart.uuid === uuid),
                         )
                         .filter(Boolean)
                         .map((chart: any) => Number(chart.id))
@@ -445,14 +454,26 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
           });
           dispatch(updateInitialSelectorsToGet(selectorsToGet));
           dispatch(updateSelectorsToGet(selectorsToGet));
+          const byodFieldPolicy = normalizeByodFieldPolicy(
+            byodFieldPolicyFromConfig,
+          );
           if (byodEnabledFromConfig) {
             const { layout, warnings } = buildEnabledByodLayout(charts);
-            dispatch(setByodLayout(layout));
+            dispatch(
+              setByodLayout({
+                ...layout,
+                fieldPolicy: byodFieldPolicy,
+              }),
+            );
             warnings.forEach(warning =>
               addWarningToast(formatByodWarning(warning)),
             );
           } else {
-            dispatch(setByodLayout(createEmptyByodLayout()));
+            dispatch(
+              setByodLayout(
+                createEmptyByodLayout({ fieldPolicy: byodFieldPolicy }),
+              ),
+            );
           }
         } else {
           dispatch(setByodLayout(createEmptyByodLayout()));

@@ -14,6 +14,7 @@ import {
 } from '../../../../../../features/selectors/types';
 import DynamicProductInfo from '../../../SelectorModals/ProductModal/ProductConstructorModal/ui/DynamicProductInfo';
 import { resolveCustomProductNames } from '../../../SelectorModals/ProductModal/ProductConstructorModal/utils/customProductMapping';
+import { describeByodLayout } from '../../../ByodLayoutBar/describeLayout';
 
 type PreviewValue = {
   label: string;
@@ -344,91 +345,119 @@ const SetPreview = ({
     ),
   }));
 
+  // Макет дашборда из набора показываем как сохранён, даже если к текущему
+  // дашборду он не применится (другой тип графика, BYOD выключен)
+  const layoutLines =
+    data && !isSelectionMode
+      ? describeByodLayout(data.customizeOptions?.byodLayout)
+      : [];
+
+  const sectionStyle = (idx: number): React.CSSProperties => ({
+    display: 'flex',
+    flexDirection: 'column',
+    gap: theme.gridUnit * 0.5,
+    ...(idx > 0
+      ? {
+          borderTop: `1px solid ${theme.colors.grayscale.light2}`,
+          paddingTop: theme.gridUnit,
+        }
+      : {}),
+  });
+
+  const sectionNameStyle: React.CSSProperties = {
+    fontWeight: theme.typography.weights.bold,
+    color: theme.colors.grayscale.dark1,
+  };
+
   const defaultErrorMessage = isSelectionMode
     ? t('Failed to load saved selection value')
     : t('Failed to load set selectors value');
 
   const content =
-    sections.length > 0 ? (
-      sections.map((section, idx) => (
-        <div
-          key={idx}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: theme.gridUnit * 0.5,
-            ...(idx > 0
-              ? {
-                  borderTop: `1px solid ${theme.colors.grayscale.light2}`,
-                  paddingTop: theme.gridUnit,
-                }
-              : {}),
-          }}
-        >
-          {(!isSelectionMode ||
-            section.key === 'period' ||
-            section.key === 'comparisonPeriod') && (
-            <span
-              style={{
-                fontWeight: theme.typography.weights.bold,
-                color: theme.colors.grayscale.dark1,
-              }}
-            >
-              {section.name}
-            </span>
-          )}
-          {section.values.map((val, vIdx) => (
-            <span
-              key={vIdx}
-              style={{
-                color: val.isUnavailable
-                  ? theme.colors.grayscale.light1
-                  : theme.colors.grayscale.base,
-                textDecoration: val.isUnavailable ? 'line-through' : undefined,
-                display: 'flex',
-                alignItems: 'center',
-                gap: theme.gridUnit,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {val.isCustom && (
-                <span style={{ marginBottom: theme.gridUnit * 0.5 }}>(∑)</span>
-              )}
-              {val.label}
-              {val.isUnavailable && ` (${t('unavailable')})`}
-              {val.dynamicData && (
-                <Popover
-                  align={{
-                    offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5],
-                  }}
-                  getPopupContainer={trigger =>
-                    trigger.parentElement || document.body
-                  }
-                  content={<DynamicProductInfo dynamicData={val.dynamicData} />}
-                  trigger={['click']}
-                  placement="bottomLeft"
-                >
-                  <span
-                    style={{
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      marginTop: theme.gridUnit * 0.5,
-                    }}
-                    onClick={e => e.stopPropagation()}
-                  >
-                    <Icons.Eye iconSize="l" />
+    sections.length > 0 || layoutLines.length > 0 ? (
+      <>
+        {sections.map((section, idx) => (
+          <div key={idx} style={sectionStyle(idx)}>
+            {(!isSelectionMode ||
+              section.key === 'period' ||
+              section.key === 'comparisonPeriod') && (
+              <span style={sectionNameStyle}>{section.name}</span>
+            )}
+            {section.values.map((val, vIdx) => (
+              <span
+                key={vIdx}
+                style={{
+                  color: val.isUnavailable
+                    ? theme.colors.grayscale.light1
+                    : theme.colors.grayscale.base,
+                  textDecoration: val.isUnavailable
+                    ? 'line-through'
+                    : undefined,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: theme.gridUnit,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {val.isCustom && (
+                  <span style={{ marginBottom: theme.gridUnit * 0.5 }}>
+                    (∑)
                   </span>
-                </Popover>
-              )}
-            </span>
-          ))}
-          {section.counterLabel && (
-            <span style={{ color: theme.colors.grayscale.light1 }}>
-              {section.counterLabel}
-            </span>
-          )}
-        </div>
-      ))
+                )}
+                {val.label}
+                {val.isUnavailable && ` (${t('unavailable')})`}
+                {val.dynamicData && (
+                  <Popover
+                    align={{
+                      offset: [-theme.gridUnit * 0.5, -theme.gridUnit * 0.5],
+                    }}
+                    getPopupContainer={trigger =>
+                      trigger.parentElement || document.body
+                    }
+                    content={
+                      <DynamicProductInfo dynamicData={val.dynamicData} />
+                    }
+                    trigger={['click']}
+                    placement="bottomLeft"
+                  >
+                    <span
+                      style={{
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        marginTop: theme.gridUnit * 0.5,
+                      }}
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <Icons.Eye iconSize="l" />
+                    </span>
+                  </Popover>
+                )}
+              </span>
+            ))}
+            {section.counterLabel && (
+              <span style={{ color: theme.colors.grayscale.light1 }}>
+                {section.counterLabel}
+              </span>
+            )}
+          </div>
+        ))}
+        {layoutLines.length > 0 && (
+          <div style={sectionStyle(sections.length)}>
+            <span style={sectionNameStyle}>{t('Dashboard layout')}</span>
+            {layoutLines.map(line => (
+              <span
+                key={line.slotLabel}
+                style={{
+                  color: theme.colors.grayscale.base,
+                  maxWidth: theme.gridUnit * 80,
+                }}
+              >
+                {`${line.slotLabel}: ${line.text}`}
+              </span>
+            ))}
+          </div>
+        )}
+      </>
     ) : (
       <span>{t('No options available')}</span>
     );

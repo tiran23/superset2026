@@ -65,12 +65,14 @@ interface CustomProductsListProps {
 const Container = styled.div`
   display: flex;
   flex-direction: column;
-  height: 100%;
-  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   padding: ${({ theme }) => theme.gridUnit * 2}px;
 `;
 
 const SearchBar = styled.div`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   width: 100%;
@@ -92,6 +94,9 @@ const EmptyMessage = styled.div`
 `;
 
 const SectionCollapse = styled(Collapse)`
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   &.ant-collapse {
     border: none;
     background: transparent;

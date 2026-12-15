@@ -10,6 +10,7 @@ const datumValues = (datum: any): any[] | null => {
 };
 
 const HUNDRED_BORDER = '#675d5d';
+const LABEL_COLOR = '#262626';
 const NO_SELECTOR = 'no selector';
 const BAR_VIZ = 'echarts_timeseries_bar';
 
@@ -443,14 +444,22 @@ const mergeItemStyle = (current: any, style: Record<string, unknown>) => ({
   ...style,
 });
 
+const darkLabel = (label: any) => ({
+  ...(label || {}),
+  color: LABEL_COLOR,
+});
+
 const paintDatum = (datum: any, style: Record<string, unknown>) => {
+  const labelPatch =
+    style.color === 'transparent' ? { label: darkLabel(datum?.label) } : {};
   if (Array.isArray(datum)) {
-    return { value: datum, itemStyle: style };
+    return { value: datum, itemStyle: style, ...labelPatch };
   }
   if (datum && typeof datum === 'object') {
     return {
       ...datum,
       itemStyle: mergeItemStyle(datum.itemStyle, style),
+      ...labelPatch,
     };
   }
   return datum;
@@ -563,10 +572,9 @@ const legendSwatchFor = (series: any): LegendSwatch | null => {
   if (uniqueColors.length === 1) {
     const style = styles.find((item: any) => item.color === uniqueColors[0]);
     const transparent = style.color === 'transparent';
-    const decal = legendDecal(
-      style.decal || series.itemStyle?.decal,
-      transparent,
-    );
+    // Datum hatching belongs to a period on the axis. The legend shows it
+    // only when the series itself is that period.
+    const decal = legendDecal(series.itemStyle?.decal, transparent);
     return {
       color: transparent ? style.borderColor || HUNDRED_BORDER : style.color,
       outline: transparent,
@@ -616,14 +624,32 @@ const paintLegend = (legend: any, swatches: Record<string, LegendSwatch>) => {
   return { ...legend, data: paintLegendData(legend.data, swatches) };
 };
 
-const paintSeriesStyle = (series: any, style: Record<string, unknown>) => ({
-  ...series,
-  itemStyle: mergeItemStyle(series.itemStyle, style),
-  emphasis: {
-    ...(series.emphasis || {}),
-    itemStyle: mergeItemStyle(series.emphasis?.itemStyle, style),
-  },
-});
+const paintSeriesStyle = (series: any, style: Record<string, unknown>) => {
+  const painted = {
+    ...series,
+    itemStyle: mergeItemStyle(series.itemStyle, style),
+    emphasis: {
+      ...(series.emphasis || {}),
+      itemStyle: mergeItemStyle(series.emphasis?.itemStyle, style),
+    },
+  };
+  if (style.color !== 'transparent') return painted;
+  return {
+    ...painted,
+    label: darkLabel(series.label),
+    data: Array.isArray(series.data)
+      ? series.data.map((datum: any) => {
+          if (Array.isArray(datum)) {
+            return { value: datum, label: darkLabel(undefined) };
+          }
+          if (datum && typeof datum === 'object') {
+            return { ...datum, label: darkLabel(datum.label) };
+          }
+          return datum;
+        })
+      : series.data,
+  };
+};
 
 const readOffsets = (formData: any, chartProps: any): string[] => {
   const raw = formData?.timeCompare ?? chartProps?.rawFormData?.time_compare;
@@ -643,10 +669,9 @@ const isBindingSource = (source: string | undefined): source is BindingSource =>
   source === 'market' || source === 'product';
 
 /**
- * Paints echarts_timeseries_bar series from the dashboard selector order.
- * Palette colors cycle through the dashboard color scheme. 100% entities get a
- * transparent fill and a #323232 stroke. Comparison periods get a decal, whether
- * they arrive as a time offset or as a period dimension on the series or axis.
+ * Назначает цвета столбцов по порядку элементов селектора дашборда.
+ * Для итогов 100% использует прозрачную заливку с обводкой.
+ * При включённой штриховке отмечает периоды сравнения в сериях или на оси.
  */
 export const applyEntityColorBinding = (
   options: any = {},
@@ -655,9 +680,12 @@ export const applyEntityColorBinding = (
 ) => {
   const binding = formData?.colorBinding as ColorBindingConfig | undefined;
   const vizType = formData?.vizType || formData?.viz_type;
+  const allowColorBinding =
+    formData?.allowColorBinding ?? formData?.allow_color_binding;
   if (
     vizType !== BAR_VIZ ||
-    !binding?.enabled ||
+    binding?.enabled !== true ||
+    allowColorBinding !== true ||
     !isBindingSource(binding.source) ||
     !Array.isArray(options?.series)
   ) {
@@ -676,7 +704,11 @@ export const applyEntityColorBinding = (
 
   const colors = readColors(formData);
   const offsets = readOffsets(formData, chartProps);
-  const periodRoles = readPeriodRoles(chartProps);
+  const usePeriodHatching =
+    (formData?.usePeriodHatching ?? formData?.use_period_hatching) === true;
+  const periodRoles = usePeriodHatching
+    ? readPeriodRoles(chartProps)
+    : undefined;
   const isHorizontal = formData?.orientation === 'horizontal';
   const axisData = categoryAxisData(options, isHorizontal);
   let changed = false;
@@ -685,7 +717,9 @@ export const applyEntityColorBinding = (
     if (!entry || entry.type !== 'bar') return entry;
     const name = typeof entry.name === 'string' ? entry.name : '';
     if (!name || name === OTHERS_SERIES_NAME) return entry;
-    const hatchForSeries = seriesHatch(name, offsets, periodRoles);
+    const hatchForSeries = usePeriodHatching
+      ? seriesHatch(name, offsets, periodRoles)
+      : null;
 
     // The bound entity is the series. A period in its name (or, failing that,
     // in a category) selects the hatch; the entity still supplies the fill.
@@ -696,7 +730,7 @@ export const applyEntityColorBinding = (
       if (!style) return entry;
       changed = true;
       const painted = paintSeriesStyle(entry, style);
-      if (hatchForSeries != null) return painted;
+      if (!usePeriodHatching || hatchForSeries != null) return painted;
       const data = Array.isArray(entry.data) ? entry.data : [];
       let datumsChanged = false;
       const nextData = data.map((datum: any, dataIndex: number) => {
@@ -720,8 +754,9 @@ export const applyEntityColorBinding = (
       if (!category) return datum;
       const role = matchRole(roles, category, offsets);
       if (!role) return datum;
-      const hatchIdx =
-        hatchForSeries ?? periodHatchFromLabel(category, periodRoles);
+      const hatchIdx = usePeriodHatching
+        ? hatchForSeries ?? periodHatchFromLabel(category, periodRoles)
+        : null;
       const style = styleFor(role, hatchIdx, colors);
       if (!style) return datum;
       seriesChanged = true;

@@ -73,14 +73,8 @@ export const calculateColumnsValues = (
     coordinateKeys.periodIdentifier,
   );
 
-  // Если периодов много и включена группировка - используем "склеенное" имя.
-  // Это синхронизировано с formPeriods для period/comparison_period.
-
-  const comparisonPeriodPrevListWithIdentifier = hasPeriodIdentifier
-    ? comparisonPeriodPrevListValues.map(
-        (period: string) => `${period}${JOIN_SYMBOL}comparison_period_prev`,
-      )
-    : comparisonPeriodPrevListValues;
+  // formPeriods уже добавляет идентификатор к comparison_period_prev, повторно добавлять не нужно
+  const comparisonPeriodPrevListWithIdentifier = comparisonPeriodPrevListValues;
 
   // Sets нужны для быстрых проверок "принадлежит ли строка периоду X" за O(1).
   const periodListSet = new Set(periodListValues);
@@ -687,16 +681,6 @@ export const calculateColumnsValues = (
       }
     });
   }
-  // Если идентификатор периода в выдаче не нужен -
-  // удаляем служебное поле и оставляем "чистое" имя периода.
-  if (dropPeriodIdentifier) {
-    allItems.forEach(item => {
-      delete item[coordinateKeys.periodIdentifier];
-      item[coordinateKeys.period] =
-        item[coordinateKeys.period]?.split(JOIN_SYMBOL)?.[0] || '';
-    });
-  }
-
   // filteredItems - финальный список перед возвратом.
   let filteredItems = allItems;
 
@@ -716,20 +700,58 @@ export const calculateColumnsValues = (
     }
   }
 
-  // Скрываем comparison_period_prev строки из выдачи, если включен флаг.
-  if (hideComparisonPrevInResult) {
+  // Если период сравнения не скрыт, убираем его копии недель, которые уже есть в текущем периоде.
+  // Бэк присылает пересекающиеся недели (W33-W35) дважды: с типом period и comparison_period.
+  const periodNamesSet = new Set(
+    periodListValues.map((period: string) => period.split(JOIN_SYMBOL)[0]),
+  );
+  const comparisonCopyListSet = new Set(
+    comparsionPeriodListValues.filter((period: string) =>
+      periodNamesSet.has(period.split(JOIN_SYMBOL)[0]),
+    ),
+  );
+  if (!hidePrevInResult && hasPeriodIdentifier) {
     if (formData.useGroups && state.selectors?.groupsEnabled) {
       filteredItems.forEach(item => {
-        if (comparisonPeriodPrevListSet.has(item[coordinateKeys.period])) {
+        if (comparisonCopyListSet.has(item[coordinateKeys.period])) {
           item.needToDrop = true;
         }
       });
     } else {
       filteredItems = filteredItems.filter(
-        item => !comparisonPeriodPrevListSet.has(item[coordinateKeys.period]),
+        item => !comparisonCopyListSet.has(item[coordinateKeys.period]),
       );
     }
   }
+
+  // Скрываем comparison_period_prev строки из выдачи, если включен флаг.
+  if (hideComparisonPrevInResult) {
+    // Без метки роли одна неделя может одновременно входить в несколько периодов.
+    const onlyComparisonPrev = (period: string) =>
+      comparisonPeriodPrevListSet.has(period) &&
+      !periodListSet.has(period) &&
+      !comparsionPeriodListSet.has(period);
+    if (formData.useGroups && state.selectors?.groupsEnabled) {
+      filteredItems.forEach(item => {
+        if (onlyComparisonPrev(item[coordinateKeys.period])) {
+          item.needToDrop = true;
+        }
+      });
+    } else {
+      filteredItems = filteredItems.filter(
+        item => !onlyComparisonPrev(item[coordinateKeys.period]),
+      );
+    }
+  }
+  // Сначала фильтруем строки по роли периода, затем убираем её из подписи.
+  if (dropPeriodIdentifier) {
+    filteredItems.forEach(item => {
+      delete item[coordinateKeys.periodIdentifier];
+      item[coordinateKeys.period] =
+        item[coordinateKeys.period]?.split(JOIN_SYMBOL)?.[0] || '';
+    });
+  }
+
   // Если "показывать null-факты" выключено - заменяем null на 0
   // только в ключах периодных значений (_CUR/_COMP).
   if (!formData.show_null_facts) {

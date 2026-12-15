@@ -56,16 +56,17 @@ export const ShareCustomProductsModal = ({
   isExternalUser = false,
 }: Props) => {
   const theme = useTheme();
+  const defaultShareType = isExternalUser ? ShareType.ALL : ShareType.INTERNAL;
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [shareType, setShareType] = useState<ShareTypeValue>(ShareType.ALL);
+  const [shareType, setShareType] = useState<ShareTypeValue>(defaultShareType);
 
-  // Reset selection whenever the modal is (re)opened.
+  // Сбрасываем выбор при открытии диалога.
   useEffect(() => {
     if (isOpen) {
       setSelectedIds([]);
-      setShareType(ShareType.ALL);
+      setShareType(defaultShareType);
     }
-  }, [isOpen]);
+  }, [isOpen, defaultShareType]);
 
   const handleToggle = (checked: boolean, product: ProductOption) => {
     const id = product.customData?.id;

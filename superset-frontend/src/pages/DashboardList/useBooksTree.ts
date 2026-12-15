@@ -25,17 +25,17 @@ export function useBooksTree(ordersInfo?: OrdersInfo): UseBooksTreeResult {
     setError(null);
     try {
       const queryParams: Record<string, any> = {};
-      
+
       if (ordersInfo?.selectedOrderId) {
         queryParams.order_id = ordersInfo.selectedOrderId;
       }
-      
+
       const url = `/api/v1/books/tree/${
-        Object.keys(queryParams).length > 0 
-          ? `?q=${rison.encode(queryParams)}` 
+        Object.keys(queryParams).length > 0
+          ? `?q=${rison.encode(queryParams)}`
           : ''
       }`;
-      
+
       const response = await SupersetClient.get({
         endpoint: url,
       });
@@ -59,7 +59,10 @@ export function useBooksTree(ordersInfo?: OrdersInfo): UseBooksTreeResult {
   };
 }
 
-export function useDashboardsOutsideBooks(enabled: boolean = true, ordersInfo?: OrdersInfo): {
+export function useDashboardsOutsideBooks(
+  enabled: boolean = true,
+  ordersInfo?: OrdersInfo,
+): {
   data: any[] | null;
   loading: boolean;
   error: string | null;
@@ -71,26 +74,26 @@ export function useDashboardsOutsideBooks(enabled: boolean = true, ordersInfo?: 
 
   const fetchData = async () => {
     if (!enabled) return;
-    
+
     if (ordersInfo && !ordersInfo.isOrdersLoaded) {
       return;
     }
-    
+
     setLoading(true);
     setError(null);
     try {
       const queryParams: Record<string, any> = {};
-      
+
       if (ordersInfo?.selectedOrderId) {
         queryParams.order_id = ordersInfo.selectedOrderId;
       }
-      
+
       const url = `/api/v1/books/dashboards_outside_books/${
-        Object.keys(queryParams).length > 0 
-          ? `?q=${rison.encode(queryParams)}` 
+        Object.keys(queryParams).length > 0
+          ? `?q=${rison.encode(queryParams)}`
           : ''
       }`;
-      
+
       const response = await SupersetClient.get({
         endpoint: url,
       });
@@ -115,5 +118,3 @@ export function useDashboardsOutsideBooks(enabled: boolean = true, ordersInfo?: 
     refetch: fetchData,
   };
 }
-
-

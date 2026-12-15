@@ -3,6 +3,7 @@ import { styled, t } from '@superset-ui/core';
 import { Switch } from '../../../../../../../../../components/Switch';
 
 const Container = styled.div`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: ${({ theme }) => theme.gridUnit * 2}px;

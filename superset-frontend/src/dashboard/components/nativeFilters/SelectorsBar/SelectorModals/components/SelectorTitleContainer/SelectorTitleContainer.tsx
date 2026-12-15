@@ -4,7 +4,7 @@ import { styled, t } from '@superset-ui/core';
 
 import {
   Container,
-  StyledAcceptIcon,
+  StyledAcceptButton,
   StyledBottomWarning,
   StyledCancelIcon,
   StyledEditIcon,
@@ -48,6 +48,7 @@ interface Props {
   nonRemovableIds?: Array<string | number>;
   editingDynamicId?: string | null;
   editingDynamicName?: string;
+  isDynamicEditApplyDisabled?: boolean;
   onStartEditDynamic?: (id: string) => void | Promise<void>;
   onCancelEditDynamic?: () => void;
   onAcceptEditDynamic?: () => void;
@@ -95,6 +96,7 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
       formatTitle = v => v,
       editingDynamicId = null,
       editingDynamicName = '',
+      isDynamicEditApplyDisabled = false,
       onStartEditDynamic,
       onCancelEditDynamic,
       onAcceptEditDynamic,
@@ -390,13 +392,17 @@ const SelectorTitleContainer = forwardRef<HTMLDivElement, Props>(
             {productMode === 'dynamic' &&
               (isBeingEdited ? (
                 <>
-                  <StyledAcceptIcon
-                    iconSize="xl"
+                  <StyledAcceptButton
+                    type="button"
+                    aria-label={t('Apply')}
+                    disabled={isDynamicEditApplyDisabled}
                     onClick={event => {
                       event.stopPropagation();
                       onAcceptEditDynamic?.();
                     }}
-                  />
+                  >
+                    <Icons.CheckScaled iconSize="xl" aria-hidden />
+                  </StyledAcceptButton>
                   <StyledCancelIcon
                     iconSize="xl"
                     onClick={event => {

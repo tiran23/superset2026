@@ -17,6 +17,7 @@ import {
   selectOrdersEntity,
 } from 'src/features/home/utils/hooks';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import { getSet } from '../SelectorsBar/SelectorsSet/api/selectorsSetApi';
 import { StorageSelectorData } from './types';
 import { writeSelectorsSnapshot } from './utils';
@@ -52,6 +53,9 @@ export function useApplySetFromUrl() {
   );
   const userId = useSelector<RootState, number | undefined>(
     ({ user }) => user?.userId,
+  );
+  const isAdmin = useSelector<RootState, boolean>(({ user }) =>
+    isUserAdmin(user),
   );
 
   // Параметр читаем один раз — после применения он из адреса убирается
@@ -100,17 +104,22 @@ export function useApplySetFromUrl() {
         message.warning(t('The set belongs to another dashboard'), 5);
         return;
       }
+      // Админ открывает дашборд в любом ордере, даже вне книг и глав (NIQ-1182)
       const [companies, orders] = await Promise.all([
         fetchUserCompanyOptions(),
-        fetchUserOrderOptions({ companyId: set.company_id, dashboardId }),
+        fetchUserOrderOptions({
+          companyId: set.company_id,
+          dashboardId: isAdmin ? undefined : dashboardId,
+        }),
       ]);
       const company = companies.find(option => option.id === set.company_id);
+      if (!company) {
+        message.warning(t('You have no access to the company of this set'), 5);
+        return;
+      }
       const order = orders.find(option => option.id === set.order_id);
-      if (!company || !order) {
-        message.warning(
-          t('You have no access to the order or company of this set'),
-          5,
-        );
+      if (!order) {
+        message.warning(t('You have no access to the order of this set'), 5);
         return;
       }
       await writeSelectorsSnapshot(
@@ -134,7 +143,7 @@ export function useApplySetFromUrl() {
         const reason = err instanceof Error ? err.message : '';
         message.warning(
           reason
-            ? `${t('Failed to apply set')}: ${reason}`
+            ? `${t('Failed to apply set')}: ${t(reason)}`
             : t('Failed to apply set'),
           5,
         );

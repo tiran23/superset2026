@@ -32,6 +32,7 @@ import {
   SHOW_IN_SUBHEADER,
 } from 'src/dashboard/util/chartHeader';
 import { buildFactFilterText } from 'src/dashboard/util/factFilterText';
+import { exportCsvRaw } from 'src/dashboard/util/csvExport';
 import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
   LOG_ACTIONS_EXPLORE_DASHBOARD_CHART,
@@ -201,6 +202,7 @@ class Chart extends React.Component {
     this.exportFullCSV = this.exportFullCSV.bind(this);
     this.exportXLSX = this.exportXLSX.bind(this);
     this.exportFullXLSX = this.exportFullXLSX.bind(this);
+    this.exportCsvRaw = this.exportCsvRaw.bind(this);
     this.forceRefresh = this.forceRefresh.bind(this);
     this.resize = debounce(this.resize.bind(this), RESIZE_TIMEOUT);
     this.setDescriptionRef = this.setDescriptionRef.bind(this);
@@ -491,6 +493,22 @@ class Chart extends React.Component {
     this.exportTable('xlsx', true);
   }
 
+  exportCsvRaw() {
+    const { formData, slice } = this.props;
+    exportCsvRaw({
+      formData,
+      ownState: this.props.ownState,
+      stateForExcel: this.props.stateForExcel,
+      dashboardId: this.props.dashboardId,
+      fileName: formData.korusExportInfo?.chart?.title || slice.slice_name,
+    }).catch(error => {
+      logging.error(error);
+      this.props.addDangerToast(
+        t('Sorry, something went wrong. Try again later.'),
+      );
+    });
+  }
+
   exportTable(format, isFullCSV) {
     const logAction =
       format === 'csv'
@@ -687,6 +705,7 @@ class Chart extends React.Component {
                     exportXLSX={this.exportXLSX}
                     exportFullCSV={this.exportFullCSV}
                     exportFullXLSX={this.exportFullXLSX}
+                    exportCsvRaw={this.exportCsvRaw}
                     updateSliceName={updateSliceName}
                     sliceName={this.getSliceName(metrics)}
                     supersetCanExplore={supersetCanExplore}

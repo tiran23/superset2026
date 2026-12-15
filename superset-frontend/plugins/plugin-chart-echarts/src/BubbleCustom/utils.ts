@@ -46,6 +46,10 @@ type BubblePlotAxis = {
   values: readonly unknown[];
   dottedValue?: number | string;
   logarithmic?: boolean;
+  /** Зазор в пикселях от края до пунктира, когда пунктир дальше всех пузырьков. */
+  dottedGapPx?: number;
+  /** Примерная длина оси в пикселях. */
+  plotSizePx?: number;
 };
 
 type AxisRange = { min: number; max: number };
@@ -63,9 +67,19 @@ function extendSingleValue({ min, max }: AxisRange, logarithmic: boolean) {
   };
 }
 
-/** Учитывает координату пунктира вместе с пузырьками и затем добавляет отступ. */
+/**
+ * Учитывает координату пунктира вместе с пузырьками и затем добавляет отступ.
+ * Со стороны, где пунктир дальше всех пузырьков, отступ задаётся в пикселях,
+ * с остальных сторон — долей от размаха.
+ */
 function getPaddedRange(
-  { values, dottedValue, logarithmic = false }: BubblePlotAxis,
+  {
+    values,
+    dottedValue,
+    logarithmic = false,
+    dottedGapPx = 0,
+    plotSizePx = 0,
+  }: BubblePlotAxis,
   paddingRatio: number,
 ): AxisRange | undefined {
   const parseValue = (value: unknown) => {
@@ -88,8 +102,31 @@ function getPaddedRange(
   if (min === undefined || max === undefined) return undefined;
 
   const padding = (max - min) * paddingRatio;
-  const lower = min - padding;
-  const upper = max + padding;
+  let lowerPadding = padding;
+  let upperPadding = padding;
+
+  const [bubbleMin, bubbleMax] = extent(values, parseValue);
+  const isLowerGap =
+    marker !== undefined && bubbleMin !== undefined && marker < bubbleMin;
+  const isUpperGap =
+    marker !== undefined && bubbleMax !== undefined && marker > bubbleMax;
+  // На логарифмической оси пиксели не переводятся в данные линейно.
+  if (
+    (isLowerGap || isUpperGap) &&
+    !logarithmic &&
+    dottedGapPx > 0 &&
+    plotSizePx > dottedGapPx
+  ) {
+    // Длина оси в данных, при которой зазор занимает dottedGapPx пикселей:
+    // длина = размах + процентный отступ + длина × dottedGapPx / plotSizePx.
+    const axisLength = (max - min + padding) / (1 - dottedGapPx / plotSizePx);
+    const gap = (axisLength * dottedGapPx) / plotSizePx;
+    lowerPadding = isLowerGap ? gap : padding;
+    upperPadding = isUpperGap ? gap : padding;
+  }
+
+  const lower = min - lowerPadding;
+  const upper = max + upperPadding;
   const range = {
     min: Number.isFinite(lower) && (!logarithmic || lower > 0) ? lower : min,
     max: Number.isFinite(upper) ? upper : max,

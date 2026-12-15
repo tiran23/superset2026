@@ -2,24 +2,26 @@ import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { Comparator } from '@superset-ui/chart-controls';
 import { SupersetClient } from '@superset-ui/core';
 import {
-  ByodLayoutState,
-  createEmptyByodLayout,
-} from '../features/byod';
-import {
   AxisAlignGroup,
   AxisAlignGroupRuntime,
   AxisMetrics,
 } from 'src/dashboard/features/axisAlign/types';
 import { computeSharedAxisSettings } from 'src/dashboard/features/axisAlign/utils';
+import {
+  ByodFieldPolicy,
+  ByodLayoutState,
+  createEmptyByodLayout,
+} from '../features/byod';
 
 export type LevelType = 'full' | 'short' | 'custom';
 export type ConditionType = 'and' | 'or' | 'all';
 export type MarketSelectionType = 'all' | '100' | 'custom';
-export type PeriodSelectionType =
-  | 'all'
-  | 'period'
-  | 'comparison'
-  | 'comparison_prev';
+export const FACT_FILTER_PERIODS = [
+  'period',
+  'comparison',
+  'comparison_prev',
+] as const;
+export type PeriodSelectionType = (typeof FACT_FILTER_PERIODS)[number];
 
 export interface FactFilters {
   useFilters: boolean;
@@ -38,11 +40,14 @@ export interface FactFilters {
 export interface FactFiltersSettings {
   filtedFact: ExternalCode[];
   marketSelection: MarketSelectionType;
-  periodSelection: PeriodSelectionType;
+  periodSelection: PeriodSelectionType[];
   marketCondition: ConditionType;
   factCondition: ConditionType;
   periodCondition: ConditionType;
 }
+type FactFiltersSettingsInput = Omit<FactFiltersSettings, 'periodSelection'> & {
+  periodSelection: PeriodSelectionType | PeriodSelectionType[] | 'all';
+};
 export interface FactFilter {
   id: number;
   filtedFact: ExternalCode;
@@ -465,7 +470,6 @@ const mockPeriodNameMapping: PeriodNameMappingOption[] = [
   },
 ];
 
-
 // добавляем ext_code type
 export type ExternalCode = {
   ext_code: string;
@@ -803,7 +807,7 @@ export const fetchProductAttributes = createAsyncThunk<
 >(
   'customize/fetchProductAttributes',
   async ({ products, levels, soft_chars, rls_restriction }) => {
-    if (!levels.length && !soft_chars.length || !products.length) 
+    if ((!levels.length && !soft_chars.length) || !products.length)
       return { attributes: [] };
     try {
       const res = await SupersetClient.post({
@@ -903,9 +907,20 @@ export const customizeSlice = createSlice({
     },
     setFactFilterSettings: (
       state: CustomizeStateType,
-      action: PayloadAction<FactFiltersSettings[]>,
+      action: PayloadAction<FactFiltersSettingsInput[]>,
     ) => {
-      state.factFilters.filtersSettings = action.payload;
+      state.factFilters.filtersSettings = action.payload.map(setting => {
+        const { periodSelection } = setting;
+        return {
+          ...setting,
+          periodSelection:
+            periodSelection === 'all'
+              ? [...FACT_FILTER_PERIODS]
+              : Array.isArray(periodSelection)
+                ? periodSelection
+                : [periodSelection],
+        };
+      });
     },
     setFactTempFilter: (
       state: CustomizeStateType,
@@ -983,6 +998,13 @@ export const customizeSlice = createSlice({
       state.byodLayout.enabled = action.payload;
       state.tempByodLayout.enabled = action.payload;
     },
+    setByodFieldPolicy: (
+      state: CustomizeStateType,
+      action: PayloadAction<ByodFieldPolicy>,
+    ) => {
+      state.byodLayout.fieldPolicy = action.payload;
+      state.tempByodLayout.fieldPolicy = action.payload;
+    },
     setTempByodLayout: (
       state: CustomizeStateType,
       action: PayloadAction<ByodLayoutState>,
@@ -1003,6 +1025,7 @@ export const customizeSlice = createSlice({
       const nextLayout = {
         ...action.payload,
         enabled: state.byodLayout.enabled,
+        fieldPolicy: state.byodLayout.fieldPolicy ?? {},
       };
       state.byodLayout = nextLayout;
       state.tempByodLayout = JSON.parse(JSON.stringify(nextLayout));
@@ -1119,6 +1142,36 @@ export const customizeSlice = createSlice({
 
       tryFinalizeAxisAlignGroup(state, groupId);
     },
+    reportAxisAlignLayout: (
+      state: CustomizeStateType,
+      action: PayloadAction<{
+        groupId: string;
+        chartId: number;
+        generation: number;
+        gridBottom: number;
+      }>,
+    ) => {
+      const { groupId, chartId, generation, gridBottom } = action.payload;
+      const runtime = state.axisAlignRuntime[groupId];
+      const group = state.axisAlignGroups.find(g => g.id === groupId);
+      const metrics = runtime?.metricsByChartId[chartId];
+      if (
+        !group ||
+        !metrics ||
+        runtime.generation !== generation ||
+        runtime.status !== 'ready' ||
+        !Number.isFinite(gridBottom) ||
+        metrics.alignedGridBottom === gridBottom
+      )
+        return;
+      metrics.alignedGridBottom = gridBottom;
+      const shared = computeSharedAxisSettings(
+        group.chartIds.map(id => runtime.metricsByChartId[id]).filter(Boolean),
+        { syncYAxis: Boolean(group.syncYAxis) },
+      );
+      if (shared && runtime.shared)
+        runtime.shared.gridBottom = shared.gridBottom;
+    },
     markAxisAlignChartFailed: (
       state: CustomizeStateType,
       action: PayloadAction<{
@@ -1205,6 +1258,7 @@ export const {
   setFactFilterDisabled,
   restoreFactFilters,
   setByodEnabled,
+  setByodFieldPolicy,
   setTempByodLayout,
   setByodLayout,
   restoreByodLayout,
@@ -1213,6 +1267,7 @@ export const {
   beginAxisAlignCollection,
   reportAxisAlignMetrics,
   markAxisAlignChartFailed,
+  reportAxisAlignLayout,
   fallbackAxisAlignGroup,
 } = customizeSlice.actions;
 export default customizeSlice.reducer;

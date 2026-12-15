@@ -68,7 +68,9 @@ const Divider = styled(AntdDivider)`
   margin: 0;
 `;
 
-const Wrapper = styled.div`
+const Wrapper = styled.div<{ minWidth: number }>`
+  width: max-content;
+  min-width: ${({ minWidth }) => minWidth}px;
   ${({ theme }) => `
     padding: ${theme.gridUnit * 3}px ${theme.gridUnit * 2}px 0;
     .ant-dropdown-trigger span {
@@ -78,13 +80,14 @@ const Wrapper = styled.div`
 `;
 
 type HeaderProps = {
+  minWidth: number;
   toggleSelectorsSetBar: () => void;
   mode: keyof typeof modeType;
   onModeChange: (mode: keyof typeof modeType) => void;
 };
 
 const SelectorsSetHeader = React.forwardRef<HTMLDivElement, HeaderProps>(
-  ({ toggleSelectorsSetBar, mode, onModeChange }, ref) => {
+  ({ minWidth, toggleSelectorsSetBar, mode, onModeChange }, ref) => {
     const theme = useTheme();
     const { selectors }: InitialState = useSelector(
       (state: RootState) => state.selectors,
@@ -117,7 +120,7 @@ const SelectorsSetHeader = React.forwardRef<HTMLDivElement, HeaderProps>(
     };
 
     return (
-      <Wrapper ref={ref}>
+      <Wrapper ref={ref} minWidth={minWidth}>
         <TitleArea>
           {/* <div style={{ display: 'flex', alignItems: 'center' }}> */}
           <Button

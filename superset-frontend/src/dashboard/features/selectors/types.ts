@@ -96,6 +96,8 @@ export interface PeriodOption {
   value: string | boolean | number;
   isNotActive?: boolean;
   isCustom?: boolean;
+  // base — every order of this granularity; order — this order, any dashboard
+  scope?: 'base' | 'order';
 }
 
 interface FactOption {
@@ -136,6 +138,7 @@ export interface ProductType extends Param {
   // (`custom-<id>`) did not, so this flag carries the change instead. Cleared on apply.
   customProductsDirty?: boolean;
   options: ProductOption[];
+  optionsTruncated?: boolean;
   optionsSource?: 'set' | 'selection' | 'filterSelection' | 'default';
   settingsModal?: ReactNode;
   dictOptions: ProductDictOption[];
@@ -210,4 +213,5 @@ export interface InitialState {
   requiresChartUpdate: boolean;
   defaultDashboardTab: 'selectors' | 'filters';
   groupsEnabled: boolean;
+  csvRawExportEnabled: boolean;
 }

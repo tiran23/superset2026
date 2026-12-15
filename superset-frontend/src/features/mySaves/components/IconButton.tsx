@@ -117,5 +117,11 @@ export const IconLink = ({ tooltip, children, ...rest }: LinkProps) => {
       {children}
     </StyledLink>
   );
-  return tooltip ? <Tooltip title={tooltip}>{link}</Tooltip> : link;
+  return tooltip ? (
+    <Tooltip title={tooltip} placement="topRight" arrowPointAtCenter>
+      {link}
+    </Tooltip>
+  ) : (
+    link
+  );
 };

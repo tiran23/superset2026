@@ -173,7 +173,8 @@ class ChartRenderer extends React.Component {
         nextProps.sharedLabelColors !== this.props.sharedLabelColors ||
         nextProps.formData.color_scheme !== this.props.formData.color_scheme ||
         nextProps.formData.stack !== this.props.formData.stack ||
-        nextProps.formData.__axisAlignKey !== this.props.formData.__axisAlignKey ||
+        nextProps.formData.__axisAlignKey !==
+          this.props.formData.__axisAlignKey ||
         nextProps.cacheBusterProp !== this.props.cacheBusterProp ||
         nextProps.emitCrossFilters !== this.props.emitCrossFilters
       );

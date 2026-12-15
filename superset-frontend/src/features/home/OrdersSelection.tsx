@@ -21,6 +21,7 @@ import {
 } from './utils/hooks';
 import { useDebounceValue } from '../../hooks/useDebounceValue';
 import { useIsRouteActive } from '../../hooks/useIsRouteActive';
+import { MY_SAVES_PATH } from '../mySaves/constants';
 
 const Wrapper = styled.div`
   display: flex;
@@ -47,6 +48,7 @@ const Wrapper = styled.div`
 
 export const OrdersSelection = () => {
   const isWelcomePage = useIsRouteActive('/welcome');
+  const isMySavesPage = useIsRouteActive(MY_SAVES_PATH);
   const dashboardId = useSelector<RootState, number | undefined>(
     state => (state as any).dashboardInfo?.id || undefined,
   );
@@ -173,6 +175,8 @@ export const OrdersSelection = () => {
     () => buildOptions(companiesOptionsToDisplay, 'companies'),
     [companiesOptionsToDisplay, buildOptions],
   );
+
+  if (isMySavesPage) return null;
 
   return (
     <Wrapper>

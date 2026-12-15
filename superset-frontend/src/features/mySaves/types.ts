@@ -26,6 +26,7 @@ export interface SavesListApiItemBase {
   is_mine: boolean;
   is_shared: boolean;
   is_shared_internal: boolean;
+  contain_dynamic?: boolean;
   order: SavesListApiRef;
   company: SavesListApiRef;
   actions: SaveAction[];
@@ -44,6 +45,7 @@ export interface SetsListApiItem extends SavesListApiItemBase {
 
 export interface SelectionsListApiItem extends SavesListApiItemBase {
   value_type: SelectionApiType;
+  product_base_type: ProductBaseType | null;
 }
 
 export interface CustomProductsListApiItem extends SavesListApiItemBase {
@@ -72,6 +74,7 @@ export interface SaveItem {
   isMine: boolean;
   isShared: boolean;
   isSharedInternal: boolean;
+  containDynamic: boolean;
   order: SaveRef;
   company: SaveRef;
   actions: SaveAction[];
@@ -87,6 +90,7 @@ export interface SetSaveItem extends SaveItem {
 
 export interface SelectionSaveItem extends SaveItem {
   valueType: SelectionApiType;
+  productBaseType: ProductBaseType | null;
 }
 
 export interface CustomProductSaveItem extends SaveItem {

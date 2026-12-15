@@ -213,8 +213,6 @@ export class HeaderActionsDropdown extends PureComponent {
     const emailSubject = `${emailTitle} ${dashboardTitle}`;
     const emailBody = t('Check out this dashboard: ');
 
-    const isEmbedded = !dashboardInfo?.userId;
-
     const url = getDashboardUrl({
       pathname: window.location.pathname,
       filters: getActiveFilters(),
@@ -236,16 +234,6 @@ export class HeaderActionsDropdown extends PureComponent {
             onClick={this.handleMenuClick}
           >
             {t('Refresh dashboard')}
-          </Menu.Item>
-        )}
-        {!editMode && !isEmbedded && (
-          <Menu.Item
-            key={MENU_KEYS.TOGGLE_FULLSCREEN}
-            onClick={this.handleMenuClick}
-          >
-            {getUrlParam(URL_PARAMS.standalone)
-              ? t('Exit fullscreen')
-              : t('Enter fullscreen')}
           </Menu.Item>
         )}
         {editMode && (

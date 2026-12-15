@@ -47,13 +47,28 @@ const DownloadMenuItems = (props: DownloadMenuItemProps) => {
   } = props;
 
   const roles = useSelector((state: RootState) => state.user?.roles);
-  const canDownloadCSV = findPermission('can_download_as_csv', 'Dashboard', roles);
-  const canDownloadPDF = findPermission('can_download_as_pdf', 'Dashboard', roles);
-  const canDownloadImage = findPermission('can_download_as_image', 'Dashboard', roles);
-  const canDownloadExcel = findPermission('can_download_as_excel', 'Dashboard', roles);
+  const canDownloadCSV = findPermission(
+    'can_download_as_csv',
+    'Dashboard',
+    roles,
+  );
+  const canDownloadPDF = findPermission(
+    'can_download_as_pdf',
+    'Dashboard',
+    roles,
+  );
+  const canDownloadImage = findPermission(
+    'can_download_as_image',
+    'Dashboard',
+    roles,
+  );
+  const canDownloadExcel = findPermission(
+    'can_download_as_excel',
+    'Dashboard',
+    roles,
+  );
   const canAiAnalysis = findPermission('can_ai_analysis', 'Dashboard', roles);
 
-  
   return (
     <Menu selectable={false}>
       {canDownloadCSV && (

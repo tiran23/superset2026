@@ -73,33 +73,6 @@ const ListViewStyles = styled.div<{ stickyHeaderTop?: number }>`
         flex: 1;
         column-gap: ${({ theme }) => theme.gridUnit * 6}px;
         row-gap: ${({ theme }) => theme.gridUnit * 4}px;
-
-        .favorite-filter {
-          order: 99;
-        }
-
-        &.tree-mode {
-          .tree-search-control {
-            order: 1;
-          }
-
-          .tree-book-filter-wide {
-            order: 2;
-          }
-
-          .favorite-filter {
-            order: 3;
-            margin-left: 0;
-          }
-
-          .all-dashboards-control {
-            order: 4;
-          }
-
-          .tree-controls {
-            order: 5;
-          }
-        }
       }
     }
 
@@ -439,7 +412,7 @@ function ListView<T extends object = any>({
     if (viewMode === 'tree') {
       toggleAllRowsSelected(false);
     }
-
+    filterControlsRef.current?.clearFilters();
     const searchFilterIndex = filters.findIndex(f => f.input === 'search');
     if (searchFilterIndex >= 0) {
       applyFilterValue(searchFilterIndex, '');
@@ -558,7 +531,7 @@ function ListView<T extends object = any>({
               showTreeView={!!renderTree}
             />
           )}
-          <div className={`controls ${viewMode === 'tree' ? 'tree-mode' : ''}`}>
+          <div className="controls">
             {filterable && (
               <FilterControls
                 ref={filterControlsRef}
@@ -576,17 +549,15 @@ function ListView<T extends object = any>({
             {viewMode === 'tree' &&
               treeData?.books &&
               treeSearchSelectRef?.current && (
-                <div className="tree-search-control">
-                  <TreeSearch
-                    books={treeData.books}
-                    onSelect={treeSearchSelectRef.current}
-                    filters={internalFilters}
-                    treeFilters={treeInternalFilters}
-                    showAllDashboards={showAllDashboards}
-                    favoriteStatus={treeFavoriteStatus}
-                    outsideDashboards={outsideDashboards}
-                  />
-                </div>
+                <TreeSearch
+                  books={treeData.books}
+                  onSelect={treeSearchSelectRef.current}
+                  filters={internalFilters}
+                  treeFilters={treeInternalFilters}
+                  showAllDashboards={showAllDashboards}
+                  favoriteStatus={treeFavoriteStatus}
+                  outsideDashboards={outsideDashboards}
+                />
               )}
             {viewMode === 'tree' && treeFilters.length > 0 && (
               <>
@@ -608,7 +579,7 @@ function ListView<T extends object = any>({
                     updateFilterValue={updateTreeFilterValue}
                   />
                 </div>
-                <AllDashboardsContainer className="all-dashboards-control">
+                <AllDashboardsContainer>
                   <FormLabel>{t('Все дашборды')}</FormLabel>
                   <AntdSwitch
                     checked={showAllDashboards}
@@ -616,7 +587,7 @@ function ListView<T extends object = any>({
                     data-test="all-dashboards-toggle"
                   />
                 </AllDashboardsContainer>
-                <TreeControlsContainer className="tree-controls">
+                <TreeControlsContainer>
                   <StyledExpandIcon
                     role="button"
                     tabIndex={0}

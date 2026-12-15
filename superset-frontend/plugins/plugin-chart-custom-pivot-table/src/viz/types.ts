@@ -62,6 +62,7 @@ interface PivotTableCustomizeProps {
   transposePivot: boolean;
   combineMetric: boolean;
   pinFirstRow: boolean;
+  excludePinnedRowFromHistogram?: boolean;
   pinFirstCol: boolean;
   rowSubtotalPosition: boolean;
   colSubtotalPosition: boolean;

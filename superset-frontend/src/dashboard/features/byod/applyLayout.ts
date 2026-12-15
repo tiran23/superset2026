@@ -1,6 +1,11 @@
 import { getByodDimensionColumn } from './dimensionColumns';
 import { isByodVizSupported } from './slots';
-import { ByodAdhocColumn, ByodDimension, ByodLayoutState } from './types';
+import {
+  ByodAdhocColumn,
+  ByodDimension,
+  ByodLayoutState,
+  ByodSupportedVizType,
+} from './types';
 
 const dimensionsToColumns = (
   dimensions: ByodDimension[] = [],
@@ -12,50 +17,33 @@ const dimensionsToColumns = (
     )
     .map(getByodDimensionColumn);
 
-const applyPivotLayout = (
-  formData: Record<string, any>,
-  layout: ByodLayoutState,
-): Record<string, any> => {
+const applyPivotLayout = (layout: ByodLayoutState): Record<string, any> => {
   const rowDimensions = layout.slots.row ?? [];
   const columnDimensions = layout.slots.column ?? [];
 
   return {
-    ...formData,
     groupbyRows: dimensionsToColumns(rowDimensions),
     groupbyColumns: dimensionsToColumns(columnDimensions),
-    group_by_period: layout.groupByPeriod,
-    hide_prev_in_result: !layout.showComparisonPeriod,
   };
 };
 
 const applyTimeseriesLayout = (
-  formData: Record<string, any>,
   layout: ByodLayoutState,
 ): Record<string, any> => {
   const axisColumns = dimensionsToColumns(layout.slots.axis);
   const dimensionColumns = dimensionsToColumns(layout.slots.dimension);
 
   return {
-    ...formData,
     x_axis: axisColumns[0],
     groupby: dimensionColumns,
-    group_by_period: layout.groupByPeriod,
-    hide_prev_in_result: !layout.showComparisonPeriod,
   };
 };
 
-const applyTableLayout = (
-  formData: Record<string, any>,
-  layout: ByodLayoutState,
-): Record<string, any> => ({
-  ...formData,
+const applyTableLayout = (layout: ByodLayoutState): Record<string, any> => ({
   groupby: dimensionsToColumns(layout.slots.column),
-  group_by_period: layout.groupByPeriod,
-  hide_prev_in_result: !layout.showComparisonPeriod,
 });
 
 const applyStackedBarLayout = (
-  formData: Record<string, any>,
   layout: ByodLayoutState,
 ): Record<string, any> => {
   const axisColumns = dimensionsToColumns(layout.slots.axis);
@@ -64,47 +52,47 @@ const applyStackedBarLayout = (
   const stackColumn = axis2Columns[0];
 
   return {
-    ...formData,
     x_axis: axisColumns[0],
     groupby: [...axis2Columns, ...dimensionColumns],
     stackByDimension: Boolean(stackColumn),
     stackDimension: stackColumn?.label,
     stackDimensionSubstitute: undefined,
-    group_by_period: layout.groupByPeriod,
-    hide_prev_in_result: !layout.showComparisonPeriod,
   };
 };
 
-const applyBubbleLayout = (
-  formData: Record<string, any>,
-  layout: ByodLayoutState,
-): Record<string, any> => {
+const applyBubbleLayout = (layout: ByodLayoutState): Record<string, any> => {
   const entityColumns = dimensionsToColumns(layout.slots.entity);
-  // const seriesColumns = dimensionsToColumns(layout.slots.series);
+  const seriesColumns = dimensionsToColumns(layout.slots.series);
 
   return {
-    ...formData,
     entity: entityColumns[0],
-    // series: seriesColumns[0],
-    group_by_period: layout.groupByPeriod,
-    hide_prev_in_result: !layout.showComparisonPeriod,
+    series: seriesColumns[0],
   };
 };
 
 const applyMixedTimeseriesLayout = (
-  formData: Record<string, any>,
   layout: ByodLayoutState,
 ): Record<string, any> => {
   const axisColumns = dimensionsToColumns(layout.slots.axis);
 
   return {
-    ...formData,
     x_axis: axisColumns[0],
     groupby: dimensionsToColumns(layout.slots.dimension),
     groupby_b: dimensionsToColumns(layout.slots.dimensionB),
-    group_by_period: layout.groupByPeriod,
-    hide_prev_in_result: !layout.showComparisonPeriod,
   };
+};
+
+const layoutColumns: Record<
+  ByodSupportedVizType,
+  (layout: ByodLayoutState) => Record<string, any>
+> = {
+  custom_pivot_table: applyPivotLayout,
+  echarts_timeseries_bar: applyTimeseriesLayout,
+  echarts_timeseries_line: applyTimeseriesLayout,
+  table: applyTableLayout,
+  'bar-custom-stack': applyStackedBarLayout,
+  'bubble-custom': applyBubbleLayout,
+  mixed_timeseries: applyMixedTimeseriesLayout,
 };
 
 export const applyByodLayoutToFormData = (
@@ -121,23 +109,21 @@ export const applyByodLayoutToFormData = (
     return formData;
   }
 
-  if (vizType === 'custom_pivot_table') {
-    return applyPivotLayout(formData, layout);
-  }
-  if (vizType === 'table') {
-    return applyTableLayout(formData, layout);
-  }
-  if (vizType === 'bar-custom-stack') {
-    return applyStackedBarLayout(formData, layout);
-  }
-  if (vizType === 'bubble-custom') {
-    return applyBubbleLayout(formData, layout);
-  }
-  if (vizType === 'mixed_timeseries') {
-    return applyMixedTimeseriesLayout(formData, layout);
-  }
-
-  return applyTimeseriesLayout(formData, layout);
+  return {
+    ...formData,
+    ...layoutColumns[vizType](layout),
+    group_by_period: layout.groupByPeriod,
+    hide_prev_in_result: !layout.showComparisonPeriod,
+    // Выключенный период сравнения −1 отключает и его расчёт, а не только показ.
+    // Без переноса _COMP -> _CUR значения −1 не попадают в период сравнения.
+    ...(layout.showComparisonPeriodPrev
+      ? {
+          use_comparison_period_prev: true,
+          hide_comparison_prev_in_result: false,
+          need_transfer_prev_to_cur: true,
+        }
+      : { use_comparison_period_prev: false }),
+  };
 };
 
 export const getSelectorQuantityForDimension = (

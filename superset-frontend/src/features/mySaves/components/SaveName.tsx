@@ -39,6 +39,7 @@ interface Props {
   isLarge: boolean;
   isShared: boolean;
   isSharedInternal: boolean;
+  containDynamic: boolean;
   canRename: boolean;
   isRenaming: boolean;
   onStartRename: () => void;
@@ -57,7 +58,7 @@ const ShareStatus = ({
     <Tooltip
       title={
         isShared
-          ? t('Shared with everyone')
+          ? t('Available to all users in the company')
           : t('Shared with internal users only')
       }
     >
@@ -77,6 +78,7 @@ export const SaveName = ({
   isLarge,
   isShared,
   isSharedInternal,
+  containDynamic,
   canRename,
   isRenaming,
   onStartRename,
@@ -143,6 +145,13 @@ export const SaveName = ({
   return (
     <Wrapper>
       <ShareStatus isShared={isShared} isSharedInternal={isSharedInternal} />
+      {containDynamic && (
+        <Tooltip title={t('Contain dynamic product')}>
+          <StatusIcon data-test="dynamic-status">
+            <Icons.BarChartTile iconSize="l" viewBox="5.5 4.5 15 15" />
+          </StatusIcon>
+        </Tooltip>
+      )}
       <Tooltip
         title={isTruncated ? name : null}
         placement="topLeft"

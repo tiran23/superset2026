@@ -153,6 +153,7 @@ const SliceHeader: FC<SliceHeaderProps> = ({
   supersetCanCSV = false,
   exportFullCSV,
   exportFullXLSX,
+  exportCsvRaw,
   slice,
   componentId,
   dashboardId,
@@ -284,6 +285,7 @@ const SliceHeader: FC<SliceHeaderProps> = ({
                 exportFullCSV={exportFullCSV}
                 exportXLSX={exportXLSX}
                 exportFullXLSX={exportFullXLSX}
+                exportCsvRaw={exportCsvRaw}
                 supersetCanExplore={supersetCanExplore}
                 supersetCanShare={supersetCanShare}
                 supersetCanCSV={supersetCanCSV}

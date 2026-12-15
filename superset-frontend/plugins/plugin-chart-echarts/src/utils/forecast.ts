@@ -70,8 +70,16 @@ export const extractForecastValuesFromTooltipParams = (
           marker: marker || '',
         };
       const forecastValues = values[context.name];
-      if (context.type === ForecastSeriesEnum.Observation)
-        forecastValues.observation = numericValue;
+      if (context.type === ForecastSeriesEnum.Observation) {
+        // Одна категория может прийти двумя точками одного ряда
+        // (текущий период и период сравнения с 0). Ноль не должен
+        // затирать уже найденное значение: иначе тултип пустой на стеке
+        // и показывает 0 без стека.
+        const current = forecastValues.observation;
+        if (current === undefined || current === 0 || numericValue !== 0) {
+          forecastValues.observation = numericValue;
+        }
+      }
       if (context.type === ForecastSeriesEnum.ForecastTrend)
         forecastValues.forecastTrend = numericValue;
       if (context.type === ForecastSeriesEnum.ForecastLower)

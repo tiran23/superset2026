@@ -93,6 +93,7 @@ export type TableChartFormData = QueryFormData & {
   column_config?: Record<string, TableColumnConfig>;
   allow_rearrange_columns?: boolean;
   pin_first_row?: boolean;
+  exclude_pinned_row_from_histogram?: boolean;
   pin_first_col?: boolean;
   disable_line_wrap?: boolean;
 };
@@ -136,6 +137,7 @@ export interface TableChartTransformedProps<D extends DataRecord = DataRecord> {
   columnColorFormatters?: ColorFormatters;
   allowRearrangeColumns?: boolean;
   pinFirstRow?: boolean;
+  excludePinnedRowFromHistogram?: boolean;
   pinFirstCol?: boolean;
   disableLineWrap?: boolean;
   showProductAttributeColumns?: boolean;

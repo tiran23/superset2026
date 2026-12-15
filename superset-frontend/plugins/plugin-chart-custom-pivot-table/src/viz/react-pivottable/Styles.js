@@ -36,7 +36,7 @@ export const Styles = styled.div`
       /* width:0 + nowrap forces column to content size under table shrink */
       width: 0;
       white-space: nowrap;
-      vertical-align: middle;
+      vertical-align: top;
     }
 
     table.pvtTable th.pvtColAxisLabel .pvtColAxisLabelInner {
@@ -53,8 +53,6 @@ export const Styles = styled.div`
     }
 
     table thead {
-      position: ${isDashboardEditMode ? 'inherit' : 'sticky'};
-      top: 0;
       z-index: 6;
     }
 
@@ -64,6 +62,10 @@ export const Styles = styled.div`
 
     table tbody tr {
       font-feature-settings: 'tnum' 1;
+    }
+
+    table.pvtTable thead tr th.pvtColLabel {
+      position: ${isDashboardEditMode ? 'relative' : 'sticky'};
     }
 
     table.pvtTable thead tr th,
@@ -78,6 +80,13 @@ export const Styles = styled.div`
 
     table.pvtTable thead tr th {
       font-weight: ${theme.typography.weights.bold};
+      vertical-align: top;
+      ${!isDashboardEditMode &&
+      css`
+        position: sticky;
+        top: var(--header-row-top, 0px);
+        z-index: 5;
+      `}
     }
 
     table.pvtTable tbody tr.pvtRowTotals {
@@ -164,7 +173,10 @@ export const Styles = styled.div`
       vertical-align: middle;
     }
 
+    /* display задаётся здесь, а не inline-стилем: без переноса строк
+       обёртка в tbody становится flex, иначе многоточие не работает */
     .toggle-wrapper {
+      display: block;
       white-space: normal;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -186,8 +198,7 @@ export const Styles = styled.div`
       color: ${theme.colors.grayscale.light1};
       font-size: ${theme.typography.sizes.s}px;
       line-height: 1;
-
-      margin-left: ${theme.gridUnit / 2}px;
+      margin-left: 0;
       opacity: 0.5;
     }
 

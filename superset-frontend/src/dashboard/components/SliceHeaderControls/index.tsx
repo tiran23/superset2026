@@ -62,6 +62,7 @@ import {
 } from 'src/logger/LogUtils';
 import { RootState } from 'src/dashboard/types';
 import { findPermission } from 'src/utils/findPermission';
+import { isCsvRawSupported } from 'src/dashboard/util/csvExport';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
 
 const MENU_KEYS = {
@@ -72,6 +73,7 @@ const MENU_KEYS = {
   EXPORT_FULL_CSV: 'export_full_csv',
   EXPORT_XLSX: 'export_xlsx',
   EXPORT_FULL_XLSX: 'export_full_xlsx',
+  EXPORT_CSV_RAW: 'export_csv_raw',
   FORCE_REFRESH: 'force_refresh',
   FULLSCREEN: 'fullscreen',
   TOGGLE_CHART_DESCRIPTION: 'toggle_chart_description',
@@ -154,6 +156,7 @@ export interface SliceHeaderControlsProps {
   exportFullCSV?: (sliceId: number) => void;
   exportXLSX?: (sliceId: number) => void;
   exportFullXLSX?: (sliceId: number) => void;
+  exportCsvRaw?: (sliceId: number) => void;
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;
@@ -296,6 +299,15 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
   const canDownloadChartExcel = useSelector((state: RootState) =>
     findPermission('can_download_as_excel', 'Chart', state.user?.roles),
   );
+  const canDownloadChartRawCsv = useSelector((state: RootState) =>
+    findPermission('can_download_as_raw_csv', 'Chart', state.user?.roles),
+  );
+  const groupsEnabled = useSelector((state: RootState) =>
+    Boolean((state as any).selectors?.groupsEnabled),
+  );
+  const csvRawExportEnabled = useSelector((state: RootState) =>
+    Boolean((state as any).selectors?.csvRawExportEnabled),
+  );
   const canDownloadChartImage = useSelector((state: RootState) =>
     findPermission('can_download_as_image', 'Chart', state.user?.roles),
   );
@@ -317,7 +329,11 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
     domEvent: MouseEvent<HTMLElement>;
   }) => {
     const downloadWithMenuHide = (
-      downloadFn: (selector: string, name: string, exact: boolean) => (e: MouseEvent<HTMLElement>) => unknown,
+      downloadFn: (
+        selector: string,
+        name: string,
+        exact: boolean,
+      ) => (e: MouseEvent<HTMLElement>) => unknown,
       logAction: string,
     ) => {
       const menu = document.querySelector(
@@ -325,7 +341,11 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
       ) as HTMLElement;
       menu.style.visibility = 'hidden';
       Promise.resolve(
-        downloadFn(getScreenshotNodeSelector(props.slice.slice_id), props.slice.slice_name, true)(domEvent),
+        downloadFn(
+          getScreenshotNodeSelector(props.slice.slice_id),
+          props.slice.slice_name,
+          true,
+        )(domEvent),
       ).then(() => {
         menu.style.visibility = 'visible';
       });
@@ -361,19 +381,28 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         props.exportFullXLSX?.(props.slice.slice_id);
         break;
       case MENU_KEYS.DOWNLOAD_AS_IMAGE:
-        downloadWithMenuHide(downloadAsImage, LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE);
+        downloadWithMenuHide(
+          downloadAsImage,
+          LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
+        );
         break;
       case MENU_KEYS.DOWNLOAD_AS_PDF:
-        downloadWithMenuHide(downloadAsPdf, LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF);      
+        downloadWithMenuHide(downloadAsPdf, LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF);
         break;
       case MENU_KEYS.CROSS_FILTER_SCOPING: {
         openScopingModal();
         break;
       }
-      case MENU_KEYS.EXPORT_XLSX:{
+      case MENU_KEYS.EXPORT_CSV_RAW: {
+        // eslint-disable-next-line no-unused-expressions
+        props.exportCsvRaw?.(props.slice.slice_id);
+        break;
+      }
+      case MENU_KEYS.EXPORT_XLSX: {
         // eslint-disable-next-line no-unused-expressions
         props.exportXLSX?.(props.slice.slice_id);
-        break;}
+        break;
+      }
       default:
         break;
     }
@@ -392,6 +421,9 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
     isCached = [],
   } = props;
   const isTable = slice.viz_type === 'table';
+  const canExportCsvRaw =
+    canDownloadChartRawCsv &&
+    isCsvRawSupported(props.formData, groupsEnabled, csvRawExportEnabled);
   const cachedWhen = (cachedDttm || []).map(itemCachedDttm =>
     moment.utc(itemCachedDttm).fromNow(),
   );
@@ -414,10 +446,6 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         : item}
     </div>
   ));
-  const fullscreenLabel = isFullSize
-    ? t('Exit fullscreen')
-    : t('Enter fullscreen');
-
   // @z-index-below-dashboard-header (100) - 1 = 99 for !isFullSize and 101 for isFullSize
   const dropdownOverlayStyle = {
     zIndex: isFullSize ? 101 : 99,
@@ -442,8 +470,6 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         </RefreshTooltip>
       </Menu.Item>
 
-      <Menu.Item key={MENU_KEYS.FULLSCREEN}>{fullscreenLabel}</Menu.Item>
-
       <Menu.Divider />
 
       {slice.description && (
@@ -457,7 +483,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
       {canExplore && (
         <Menu.Item key={MENU_KEYS.EXPLORE_CHART}>
           {/*  временное решение проблемы редактирования чарта с подставленными фактами */}
-           <Link to={props.exploreUrl} target="_blank">
+          <Link to={props.exploreUrl} target="_blank">
             <Tooltip title={getSliceHeaderTooltip(props.slice.slice_name)}>
               {t('Edit chart')}
             </Tooltip>
@@ -535,7 +561,11 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         </Menu.SubMenu>
       )}
 
-      {(canDownloadChartCSV || canDownloadChartExcel || canDownloadChartImage || canDownloadChartPdf) && (
+      {(canDownloadChartCSV ||
+        canDownloadChartExcel ||
+        canExportCsvRaw ||
+        canDownloadChartImage ||
+        canDownloadChartPdf) && (
         <Menu.SubMenu title={t('Download')}>
           {canDownloadChartCSV && (
             <Menu.Item
@@ -553,10 +583,18 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
               {t('Export to Excel')}
             </Menu.Item>
           )}
+          {canExportCsvRaw && (
+            <Menu.Item
+              key={MENU_KEYS.EXPORT_CSV_RAW}
+              icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
+            >
+              {t('Export chart raw data to .CSV')}
+            </Menu.Item>
+          )}
 
           {isFeatureEnabled(FeatureFlag.AllowFullCsvExport) && isTable && (
             <>
-              {canDownloadChartCSV && (          
+              {canDownloadChartCSV && (
                 <Menu.Item
                   key={MENU_KEYS.EXPORT_FULL_CSV}
                   icon={<Icons.FileOutlined css={dropdownIconsStyles} />}
@@ -590,7 +628,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
             >
               {t('Download as PDF')}
             </Menu.Item>
-          )}                
+          )}
         </Menu.SubMenu>
       )}
     </Menu>
@@ -610,7 +648,7 @@ const SliceHeaderControls = (props: SliceHeaderControlsPropsWithRouter) => {
         overlay={menu}
         overlayStyle={dropdownOverlayStyle}
         trigger={['click']}
-        placement="bottomRight"
+        placement="bottomLeft"
       >
         <span
           css={css`

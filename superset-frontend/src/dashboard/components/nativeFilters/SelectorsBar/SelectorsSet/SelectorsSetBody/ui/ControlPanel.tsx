@@ -45,7 +45,9 @@ const ControlPanel = ({
   isSelectionMode,
 }: Props) => {
   const theme = useTheme();
-  const [shareType, setShareType] = useState<ShareTypeValue>(ShareType.ALL);
+  const [shareType, setShareType] = useState<ShareTypeValue>(
+    isExternalUser ? ShareType.ALL : ShareType.INTERNAL,
+  );
 
   return (
     <Wrapper>

@@ -16,10 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-
 import { css, SupersetTheme, t } from '@superset-ui/core';
 import { rgba } from 'emotion-rgba';
-import React, { useRef } from 'react';
+import React from 'react';
 import Button from 'src/components/Button';
 import { OPEN_FILTER_BAR_WIDTH } from 'src/dashboard/constants';
 import { FilterBarOrientation } from 'src/dashboard/types';
@@ -66,7 +65,6 @@ const verticalStyle = (theme: SupersetTheme, width: number) => css`
 
   padding: ${theme.gridUnit * 4}px;
   padding-top: ${theme.gridUnit * 6}px;
-  padding-right: calc(${theme.gridUnit * 4}px + var(--sbw, 0px));
 
   background: linear-gradient(
     ${rgba(theme.colors.grayscale.light5, 0)},

@@ -50,6 +50,7 @@ interface Props {
   selectionInfo?: SelectionInfoType;
   editingDynamicId: string | null;
   editingDynamicName: string;
+  isDynamicEditApplyDisabled: boolean;
   onStartEditDynamic: (id: string) => void | Promise<void>;
   onCancelEditDynamic: () => void;
   onAcceptEditDynamic: () => void;
@@ -68,6 +69,7 @@ interface Props {
 }
 
 const StyledTabTitle = styled.div<{ isCustomMode?: boolean }>`
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -91,6 +93,7 @@ const TextContainer = styled.div`
 `;
 
 const TabsContainer = styled.div`
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -172,6 +175,7 @@ const ProductTitlePane: React.FC<Props> = ({
   selectionInfo = null,
   editingDynamicId,
   editingDynamicName,
+  isDynamicEditApplyDisabled,
   onStartEditDynamic,
   onCancelEditDynamic,
   onAcceptEditDynamic,
@@ -277,8 +281,9 @@ const ProductTitlePane: React.FC<Props> = ({
       </StyledTabTitle>
       <div
         css={{
-          height: '100%',
-          overflowY: 'auto',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
           marginTop: theme.gridUnit * 2,
         }}
       >
@@ -302,6 +307,7 @@ const ProductTitlePane: React.FC<Props> = ({
             type="product"
             editingDynamicId={editingDynamicId}
             editingDynamicName={editingDynamicName}
+            isDynamicEditApplyDisabled={isDynamicEditApplyDisabled}
             onStartEditDynamic={onStartEditDynamic}
             onCancelEditDynamic={onCancelEditDynamic}
             onAcceptEditDynamic={onAcceptEditDynamic}

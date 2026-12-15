@@ -1,7 +1,6 @@
 import { css, styled, t } from '@superset-ui/core';
 import React, { memo, useState } from 'react';
 import { StyledModal } from 'src/components/Modal';
-import { isEqual } from 'lodash';
 import ErrorBoundary from 'src/components/ErrorBoundary';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';

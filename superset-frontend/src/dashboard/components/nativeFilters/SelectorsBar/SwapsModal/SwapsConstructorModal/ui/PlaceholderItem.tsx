@@ -8,7 +8,11 @@ import { FactsGroups } from './FactsGroups';
 import { SortableFactsSelect } from './SortableFactsSelect';
 import { CopyPasteButtons } from './CopyPasteButtons';
 import { useSwapClipboard } from './SwapClipboardContext';
-import { FactColumn, FactGroup, SwapData } from '../../../../../../features/facts/types';
+import {
+  FactColumn,
+  FactGroup,
+  SwapData,
+} from '../../../../../../features/facts/types';
 import { StyledHeader } from '../components';
 import { AntdCheckbox } from '../../../../../../../components';
 import {
@@ -158,6 +162,16 @@ export const PlaceholderItem = memo(
       .filter(c => c.value !== defaultValue.columnName)
       .map(c => toFactColumn(c.value));
 
+    // Нужные факты пользователь отберёт в модалке кастомизации, поэтому у
+    // кастомизируемого плейсхолдера в список селектора всегда идут все факты.
+    // Колонки датасета приходят асинхронно — пока их нет, список не трогаем
+    useEffect(() => {
+      if (!isCustomizable || !selectorFactOptions.length) {
+        return;
+      }
+      setSwapValues(selectorFactOptions);
+    }, [isCustomizable, dsData, defaultValue]);
+
     const copyOption = () => {
       copy(
         buildOptionPayload({
@@ -252,11 +266,8 @@ export const PlaceholderItem = memo(
               disabled={group || !allowCustomize}
               onChange={e => {
                 setCanCustomize(e.target.checked);
-                // Нужные факты пользователь отберёт в модалке кастомизации,
-                // поэтому в список селектора складываем сразу все
-                if (e.target.checked) {
-                  setSwapValues(selectorFactOptions);
-                } else {
+                // При включении список заполнит эффект выше
+                if (!e.target.checked) {
                   setSwapValues([]);
                 }
               }}
@@ -335,17 +346,19 @@ export const PlaceholderItem = memo(
             datasourceColumns={datasourceColumns}
           />
         ) : (
-          <SortableFactsSelect
-            options={datasourceColumns.filter(
-              c => c.value !== defaultValue.columnName,
-            )}
-            value={(swapValues as FactColumn[]).map(s => s.columnName)}
-            onChange={(vals: string[]) => {
-              setSwapValues(vals.map(toFactColumn));
-            }}
-            header={getHeaderText(t("Fact's list in selector"))}
-            headerExtra={optionCopyPaste}
-          />
+          !isCustomizable && (
+            <SortableFactsSelect
+              options={datasourceColumns.filter(
+                c => c.value !== defaultValue.columnName,
+              )}
+              value={(swapValues as FactColumn[]).map(s => s.columnName)}
+              onChange={(vals: string[]) => {
+                setSwapValues(vals.map(toFactColumn));
+              }}
+              header={getHeaderText(t("Fact's list in selector"))}
+              headerExtra={optionCopyPaste}
+            />
+          )
         )}
         {isCustomizable && (
           <LineContainer>
