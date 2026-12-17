@@ -6632,6 +6632,13 @@
       "Font size for the labels rendered by \"Series label auto indent\"": [
         "Размер шрифта для меток, отображаемых с использованием функции автоматического отступа меток ряда"
       ],
+      "Increase the distance between groups bars": [
+        "Увеличить дистанцию между группами баров"
+      ],
+      "Dimension to stack by substitute": ["Группируемое Измерение"],
+      "Values in %": ["Значение на Оси в %"],
+      "Sort Series Ascending": ["Сортировать ряды по возрастанию"],
+      "Sort Sub Series Ascending": ["Сортировать доп.ряды по возрастанию"],
       "Help": ["О дашборде"],
       "BI_FACTS": ["Используемые Факты"],
       "Show Tab About Dashboards": ["Показать вкладку О дашборде"],
@@ -6675,7 +6682,11 @@
       "Add rule": ["Добавить правило"],
       "Hide labels with alternation": ["Скрытие лейблов с чередованием"],
       "Number of bars": ["Число баров"],
-      "Char rules": ["Правила по символам"]
+      "Char rules": ["Правила по символам"],
+      "Dimension used as the second X axis. It must be one of the selected dimensions. Leave empty for a regular bar.": [
+        "Измерение, используемое в качестве второй оси X. Это должно быть одно из выбранных измерений. Оставьте пустым для эффекта обычной оси."
+      ],
+      "Compact categories within groups": ["Компактные категории внутри групп"]
     }
   }
 }

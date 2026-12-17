@@ -57,7 +57,6 @@ import {
   pinTotalsFirst,
   reverseKeepingTotals,
   NumberFormatter,
-  sortByOrder,
   sortBySelector,
   t,
   TimeseriesChartDataResponseResult,
@@ -123,6 +122,8 @@ import {
   transformSeries,
   transformTimeseriesAnnotation,
 } from '../Timeseries/transformers';
+import { computeStackAggregates } from './utils';
+import { applyCompactMarketGroupsPostProcess } from './compactMarketGroupsGrid';
 
 const rightSideRemoveSeaprator = '|<<==|';
 
@@ -231,9 +232,11 @@ export default function transformProps(
     truncateXAxis,
     truncateYAxis,
     xAxis: xAxisOrigOld,
+    xAxisMargin,
     xAxisBounds,
     xAxisForceCategorical,
     xAxisLabelRotation,
+    xAxisLabelFontSize,
     xAxisSort,
     xAxisSortAsc,
     xAxisSortSeries,
@@ -249,6 +252,8 @@ export default function transformProps(
     yAxisTitlePosition,
     zoomable,
     stackByDimension,
+    compactMarketGroups,
+    compactMarketGroupsGapPct,
     showPercent,
     dynamicYAxisMax,
     stackDimension,
@@ -743,6 +748,95 @@ export default function transformProps(
     [padding.bottom, padding.left] = [padding.left, padding.bottom];
   }
 
+  const useCompactMarketGroups =
+    compactMarketGroups && useGroup && !isHorizontal;
+
+  const rowByX = new Map<any, Record<string, any>>();
+  if (!substituteColumn)
+    for (let i = 0; i < data.length; i += 1) {
+      const row = data[i];
+      const xKey = row?.[xAxisOrig];
+      if (!rowByX.has(xKey)) rowByX.set(xKey, row);
+    }
+
+  const keyDelimiter = formData.useFacts ? ' | ' : ', ';
+  const normalizedColKeyCache = new Map<string, string>();
+  const rowNormalizedIndexCache = new WeakMap<
+    Record<string, any>,
+    Map<string, any>
+  >();
+
+  const getRowNormalizedIndex = (
+    dataRecord: Record<string, any>,
+  ): Map<string, any> => {
+    const cached = rowNormalizedIndexCache.get(dataRecord);
+    if (cached) return cached;
+    const index = new Map<string, { value: any; count: number }>();
+    const keys = Object.keys(dataRecord);
+    for (let i = 0; i < keys.length; i += 1) {
+      const rawKey = keys[i];
+      let normKey = normalizedColKeyCache.get(rawKey);
+      if (normKey === undefined) {
+        normKey = rawKey.split(keyDelimiter).sort().join();
+        normalizedColKeyCache.set(rawKey, normKey);
+      }
+      const existing = index.get(normKey);
+      if (!existing)
+        index.set(normKey, { value: dataRecord[rawKey], count: 1 });
+      else {
+        existing.value =
+          (existing.count === 1 ? existing.value || 0 : existing.value) +
+          (dataRecord[rawKey] || 0);
+        existing.count += 1;
+      }
+    }
+    const flat = new Map<string, any>();
+    index.forEach((entry, k) => flat.set(k, entry.value));
+    rowNormalizedIndexCache.set(dataRecord, flat);
+    return flat;
+  };
+
+  const getDataRecordForSlot = (xVal: any, order: number) => {
+    if (substituteColumn)
+      return data.length ? data[order % data.length] || {} : {};
+    return rowByX.get(xVal) || {};
+  };
+
+  const buildSerParts = (serNames: any[]) =>
+    serNames.map(ser => {
+      const sers = Array.isArray(ser)
+        ? ser
+        : ser !== '' && ser !== null && ser !== undefined
+          ? [ser]
+          : [];
+      const parts: string[] = [];
+      for (let i = 0; i < sers.length; i += 1) {
+        if (sers[i] === '' || sers[i] === null || sers[i] === undefined)
+          continue;
+        const splitParts = String(sers[i]).split(', ');
+        for (let j = 0; j < splitParts.length; j += 1)
+          parts.push(splitParts[j]);
+      }
+    });
+
+  const buildDimPartsMap = (dims: string[]) => {
+    const map = new Map<string, string[]>();
+    for (let i = 0; i < dims.length; i += 1) {
+      const dim = dims[i];
+      if (map.has(dim)) continue;
+      const subs = dim?.split?.(rightSideRemoveSeaprator);
+      const parts: string[] = [];
+      if (subs)
+        for (let j = 0; j < subs.length; j += 1) {
+          const splitParts = String(subs[j]).split(', ');
+          for (let k = 0; k < splitParts.length; k += 1)
+            parts.push(splitParts[k]);
+        }
+      map.set(dim, parts);
+    }
+    return map;
+  };
+
   // вспомогательная функция для формирования разбитых по осям Х данных
   const formSeriesData = (
     rawDataInfo: {
@@ -750,9 +844,23 @@ export default function transformProps(
       dim: string;
     }[],
     serNames: any[],
+    serPartsList?: string[][],
+    dimPartsMap?: Map<string, string[]>,
   ) => {
+    const serParts = serPartsList ?? buildSerParts(serNames);
+    const dimParts =
+      dimPartsMap ?? buildDimPartsMap(rawDataInfo.map(info => info.dim));
+    const slotRowIndexes = rawDataInfo.map((info, order) =>
+      getRowNormalizedIndex(getDataRecordForSlot(info.x, order)),
+    );
+
     const preparedSeries = serNames.map((ser, serIdx) => {
       const isSerArray = Array.isArray(ser);
+      const currentSerParts = serParts[serIdx];
+      const targetKeyByDim = new Map<string, string>();
+      dimParts.forEach((dParts, dim) => {
+        targetKeyByDim.set(dim, [...currentSerParts, ...dParts].sort().join());
+      });
 
       return {
         id: isSerArray
@@ -782,64 +890,15 @@ export default function transformProps(
         },
         stack: 'one',
         data: rawDataInfo.map((info, order) => {
-          let dataRecord = {};
-
-          if (substituteColumn) {
-            const index = order % data.length;
-
-            dataRecord = data[index] || {};
-          } else {
-            dataRecord =
-              data.find(r => r[substituteColumn || xAxisOrig] === info.x) || {};
-          }
-
-          const key =
-            Object.keys(dataRecord).filter(key => {
-              // TODO fix
-              const subs = info.dim?.split?.(rightSideRemoveSeaprator);
-              const sers = isSerArray ? ser : ser ? [ser] : [];
-              const newKey = [...sers, ...(subs || [])]
-                .map(e => e.split(', '))
-                .flat()
-                .sort()
-                .join();
-              const oldKey = key
-                .split(formData.useFacts ? ' | ' : ', ')
-                .sort()
-                .join();
-              const isEqual = newKey === oldKey;
-              // if (isEqual) console.log('key', key, [...sers, ...(subs || [])]);
-              // return [...sers, ...subs].every(s => key.includes(s));
-              return isEqual;
-            }) || '';
-
-          const v = key.length
-            ? typeof key === 'string' || key.length === 1
-              ? dataRecord[key]
-              : key.reduce((pv, cv) => pv + (dataRecord[cv] || 0), 0)
-            : undefined;
-
-          return [order, v];
+          const targetKey = targetKeyByDim.get(info.dim) ?? '';
+          return [order, slotRowIndexes[order].get(targetKey)];
         }),
       };
     });
-    const totalsByDataIndex: number[] = [];
-    const topSeriesIndexByDataIndex: number[] = [];
-    const dataLength = preparedSeries[0]?.data?.length || 0;
-
-    for (let dataIndex = 0; dataIndex < dataLength; dataIndex += 1) {
-      let total = 0;
-      let topSeriesIndex = 0;
-      preparedSeries.forEach((seriesItem, seriesIndex) => {
-        const rawValue = seriesItem.data?.[dataIndex]?.[1];
-        if (typeof rawValue === 'number') {
-          total += rawValue;
-          topSeriesIndex = seriesIndex;
-        }
-      });
-      totalsByDataIndex[dataIndex] = total;
-      topSeriesIndexByDataIndex[dataIndex] = topSeriesIndex;
-    }
+    const {
+      totals: totalsByDataIndex,
+      topSeriesIndex: topSeriesIndexByDataIndex,
+    } = computeStackAggregates(preparedSeries);
 
     return preparedSeries.map((seriesItem, seriesIndex) => ({
       ...seriesItem,
@@ -908,145 +967,84 @@ export default function transformProps(
     }));
   };
 
-  // вспомогательная функция сортировки тиков оси Х
+  // вспомогательная функция сортировки тиков оси Х (O(M * S * P) без лишнего построения серий)
   const formXAxisOrder = (
     xAxisUnsorted: string[],
-    series: {
-      id: any;
-      name: any;
-      type: string;
-      label: {
-        show: boolean;
-        formatter: (v: any) => any;
-      };
-      stack: string;
-      data: any[][];
-    }[],
-    unsortedRawDataInfo: {
-      x: string;
-      dim: any;
-    }[],
+    xAxisLabels: any[],
+    serParts: string[][],
+    dimPartsMap: Map<string, string[]>,
   ) => {
-    if (xAxisSortSeries === 'max') {
-      return xAxisUnsorted
-        .map(tick => {
-          const tickIndexes: number[] = [];
+    if (
+      xAxisSortSeries === 'max' ||
+      xAxisSortSeries === 'min' ||
+      xAxisSortSeries === 'sum' ||
+      xAxisSortSeries === 'avg'
+    ) {
+      const productCount = xAxisLabels.length;
+      const productRowIndexes = substituteColumn
+        ? null
+        : xAxisLabels.map(x => getRowNormalizedIndex(rowByX.get(x) || {}));
 
-          unsortedRawDataInfo.map(
-            (el, i) => el.dim === tick && tickIndexes.push(i),
-          );
+      const scored = xAxisUnsorted.map((tick, tickIdx) => {
+        const dParts = dimPartsMap.get(tick) ?? [];
+        const targetKeys = serParts.map(sParts =>
+          [...sParts, ...dParts].sort().join(),
+        );
 
-          const value = Math.max(
-            ...series
-              .map(s =>
-                s.data
-                  .filter((_, ind) => tickIndexes.includes(ind))
-                  .map(r => r[1]),
-              )
-              .flat(),
-          );
+        let maxVal = -Infinity;
+        let minVal = Infinity;
+        let sumVal = 0;
+        let hasNumeric = false;
 
-          return {
-            name: tick,
-            value,
-          };
-        })
-        .sort((a, b) => a.value - b.value)
-        .map(e => e.name);
+        for (let pIdx = 0; pIdx < productCount; pIdx += 1) {
+          const order = tickIdx * productCount + pIdx;
+          const rowIndex = productRowIndexes
+            ? productRowIndexes[pIdx]
+            : getRowNormalizedIndex(
+                getDataRecordForSlot(xAxisLabels[pIdx], order),
+              );
+          for (let sIdx = 0; sIdx < targetKeys.length; sIdx += 1) {
+            const val = rowIndex.get(targetKeys[sIdx]);
+            const num =
+              typeof val === 'number'
+                ? val
+                : val !== '' && val !== null && val !== undefined
+                  ? Number(val)
+                  : NaN;
+            if (Number.isFinite(num)) {
+              hasNumeric = true;
+              if (num > maxVal) maxVal = num;
+              if (num < minVal) minVal = num;
+              sumVal += num;
+            }
+          }
+        }
+
+        let value = 0;
+        if (xAxisSortSeries === 'max') value = hasNumeric ? maxVal : -Infinity;
+        else if (xAxisSortSeries === 'min')
+          value = hasNumeric ? minVal : Infinity;
+        else if (xAxisSortSeries === 'sum') value = sumVal;
+        else value = productCount > 0 ? sumVal / productCount : 0;
+
+        return { name: tick, value };
+      });
+
+      scored.sort((a, b) =>
+        xAxisSortSeries === 'min' ? b.value - a.value : a.value - b.value,
+      );
+      return scored.map(e => e.name);
     }
-    if (xAxisSortSeries === 'min') {
-      return xAxisUnsorted
-        .map(tick => {
-          const tickIndexes: number[] = [];
 
-          unsortedRawDataInfo.map(
-            (el, i) => el.dim === tick && tickIndexes.push(i),
-          );
-
-          const value = Math.min(
-            ...series
-              .map(s =>
-                s.data
-                  .filter((_, ind) => tickIndexes.includes(ind))
-                  .map(r => r[1]),
-              )
-              .flat(),
-          );
-
-          return {
-            name: tick,
-            value,
-          };
-        })
-        .sort((a, b) => b.value - a.value)
-        .map(e => e.name);
-    }
-    if (xAxisSortSeries === 'sum') {
-      return xAxisUnsorted
-        .map(tick => {
-          const tickIndexes: number[] = [];
-
-          unsortedRawDataInfo.map(
-            (el, i) => el.dim === tick && tickIndexes.push(i),
-          );
-
-          const value = series
-            .map(s =>
-              s.data
-                .filter((_, ind) => tickIndexes.includes(ind))
-                .map(r => r[1])
-                .reduce((pv, cv) => pv + cv, 0),
-            )
-            .reduce((pv, cv) => pv + cv, 0);
-
-          return {
-            name: tick,
-            value,
-          };
-        })
-        .sort((a, b) => a.value - b.value)
-        .map(e => e.name);
-    }
-    if (xAxisSortSeries === 'avg') {
-      return xAxisUnsorted
-        .map(tick => {
-          const tickIndexes: number[] = [];
-
-          unsortedRawDataInfo.map(
-            (el, i) => el.dim === tick && tickIndexes.push(i),
-          );
-
-          const value =
-            series
-              .map(s =>
-                s.data
-                  .filter((_, ind) => tickIndexes.includes(ind))
-                  .map(r => r[1])
-                  .reduce((pv, cv) => pv + cv, 0),
-              )
-              .reduce((pv, cv) => pv + cv, 0) / tickIndexes.length;
-
-          return {
-            name: tick,
-            value,
-          };
-        })
-        .sort((a, b) => a.value - b.value)
-        .map(e => e.name);
-    }
     if (xAxisSortSeries === 'name') {
-      const res = findInCols(
+      return findInCols(
         xAxisUnsorted.map(s => ({
           name: s,
-          copyName: s.name,
+          copyName: (s as any).name,
         })),
         selectorsMap,
         'full',
       ).map(s => s?.name);
-
-      return res;
-
-      // return sortBySelector(xAxisUnsorted, selectorsMap);
     }
 
     return xAxisUnsorted;
@@ -1140,16 +1138,16 @@ export default function transformProps(
         ? pinTotalsFirst(labels, xAxisLabelTotalsRank)
         : reverseKeepingTotals(labels, xAxisLabelTotalsRank);
 
-      const unsortedRawDataInfo = unsortedNewSeriesDim
-        .map(s => xAxisLabels.map(x => ({ x, dim: s })))
-        .flat();
+      const serParts = buildSerParts(serNames);
+      const dimPartsMap = buildDimPartsMap(unsortedNewSeriesDim);
 
       // «X-Axis Sort Ascending» зеркалит внешнюю ось целиком, вместе с 100%
       const pinnedXAxisOrder = pinTotalsFirst(
         formXAxisOrder(
           unsortedNewSeriesDim,
-          formSeriesData(unsortedRawDataInfo, serNames),
-          unsortedRawDataInfo,
+          xAxisLabels,
+          serParts,
+          dimPartsMap,
         ),
         totalsRank,
       );
@@ -1158,18 +1156,16 @@ export default function transformProps(
         ? pinnedXAxisOrder
         : [...pinnedXAxisOrder].reverse();
 
-      const othersDataMap = newSeriesDim
-        .map((el, ind) =>
-          xAxisLabels.map(x => ({ xAxisPrimary: x, xAxisSecondary: el })),
-        )
-        .flat();
+      const othersDataMap = newSeriesDim.flatMap(el =>
+        xAxisLabels.map(x => ({ xAxisPrimary: x, xAxisSecondary: el })),
+      );
 
       // исходные значения оси L1 (при подмене на ней — значения подменной
       // колонки) по позициям, в том же порядке, что и данные оси ниже
       const level1OriginalValues = substituteColumn
-        ? newSeriesDim
-            .map(() => xAxisLabels.map(label => xAxisValueByLabel.get(label)))
-            .flat()
+        ? newSeriesDim.flatMap(() =>
+            xAxisLabels.map(label => xAxisValueByLabel.get(label)),
+          )
         : undefined;
 
       const newXAxis = [
@@ -1183,7 +1179,7 @@ export default function transformProps(
             rotate: xAxisLabelRotation,
           },
 
-          data: newSeriesDim.map(s => xAxisLabels).flat(),
+          data: newSeriesDim.flatMap(() => xAxisLabels),
         },
         {
           show: showXaxis,
@@ -1205,11 +1201,16 @@ export default function transformProps(
         },
       ];
 
-      const rawDataInfo = newSeriesDim
-        .map(s => xAxisLabels.map(x => ({ x, dim: s })))
-        .flat();
+      const rawDataInfo = newSeriesDim.flatMap(s =>
+        xAxisLabels.map(x => ({ x, dim: s })),
+      );
 
-      const unsortedSeries = formSeriesData(rawDataInfo, serNames);
+      const unsortedSeries = formSeriesData(
+        rawDataInfo,
+        serNames,
+        serParts,
+        dimPartsMap,
+      );
 
       const seriesOrder = () => {
         // console.log('series order', sortSeriesType);
@@ -1278,8 +1279,14 @@ export default function transformProps(
       // console.log('final series order', seriesOrders);
 
       const sortedColorScale = getIsolatedColorScale(colorScheme as string);
+
+      const seriesOrderMap = new Map<any, number>();
+      seriesOrders.forEach((name, orderIdx) => {
+        seriesOrderMap.set(name, orderIdx);
+      });
+
       const newSeries = unsortedSeries
-        .map(s => ({ ...s, order: seriesOrders.indexOf(s.name) }))
+        .map(s => ({ ...s, order: seriesOrderMap.get(s.name) ?? -1 }))
         .sort((a, b) => a.order - b.order)
         .map(s => ({
           ...s,
@@ -1340,6 +1347,104 @@ export default function transformProps(
         }
       : undefined;
 
+  const categoryTooltipFormatter = getXAxisCategoryFormatter(true, chartLevel);
+
+  const buildTooltipFormatter =
+    (compactCtx?: {
+      markets: any[];
+      products: any[];
+      resolveGridIndex: (param: any) => number;
+    }) =>
+    (params: any) => {
+      const [xIndex, yIndex] = isHorizontal ? [1, 0] : [0, 1];
+      const primaryParam = richTooltip ? params?.[0] : params;
+      if (!primaryParam) return '';
+      const rawValue = primaryParam.value ?? primaryParam.data;
+      const xValue: number = Array.isArray(rawValue)
+        ? rawValue[xIndex]
+        : primaryParam.dataIndex;
+      const forecastValue: any[] = richTooltip
+        ? Array.isArray(params)
+          ? [...params]
+          : [params]
+        : [params];
+
+      if (richTooltip && tooltipSortByMetric) {
+        forecastValue.sort((a, b) => {
+          const aVal = Array.isArray(a?.data)
+            ? a.data[yIndex]
+            : Array.isArray(a?.value)
+              ? a.value[yIndex]
+              : -Infinity;
+          const bVal = Array.isArray(b?.data)
+            ? b.data[yIndex]
+            : Array.isArray(b?.value)
+              ? b.value[yIndex]
+              : -Infinity;
+          return (Number(bVal) || 0) - (Number(aVal) || 0);
+        });
+      }
+
+      const rows: string[] = [];
+      const forecastValues: Record<string, ForecastValue> =
+        extractForecastValuesFromTooltipParams(
+          forecastValue.map(v => ({
+            ...v,
+            seriesId: v.seriesName || v.seriesName,
+          })),
+          isHorizontal,
+        );
+
+      Object.keys(forecastValues).forEach(key => {
+        const value = forecastValues[key];
+        if (value.observation === 0 && stack) {
+          return;
+        }
+        // if there are no dimensions, key is a verbose name of a metric,
+        // otherwise it is a comma separated string where the first part is metric name
+        const formatterKey =
+          groupBy.length === 0 ? inverted[key] : labelMap[key]?.[0];
+        const content = formatForecastTooltipSeries({
+          ...value,
+          seriesName: seriesNameFormatter(key),
+          formatter:
+            tooltipNumberFormatter ??
+            (forcePercentFormatter
+              ? percentFormatter
+              : getCustomFormatter(customFormatters, metrics, formatterKey) ??
+                defaultFormatter),
+        });
+        const contentStyle =
+          key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
+        rows.push(
+          `<span style="${contentStyle}">${content} ${
+            showPercent ? '%' : ''
+          }</span>`,
+        );
+      });
+
+      if (useGroup) {
+        let dimLabel: any;
+        let prodLabel: any;
+        if (compactCtx) {
+          const gridIdx = compactCtx.resolveGridIndex(primaryParam);
+          dimLabel = compactCtx.markets[gridIdx];
+          prodLabel = compactCtx.products[+xValue];
+        } else {
+          dimLabel = dataMap?.[+xValue]?.dim;
+          prodLabel = dataMap?.[+xValue]?.x;
+        }
+        rows.unshift(
+          `${categoryTooltipFormatter?.(dimLabel)} ${categoryTooltipFormatter?.(
+            prodLabel,
+          )}`,
+        );
+      } else {
+        rows.unshift(`${tooltipFormatter(xValue)}`);
+      }
+      return rows.join('<br />');
+    };
+
   const echartOptions: EChartsCoreOption = {
     useUTC: true,
     grid: {
@@ -1361,72 +1466,7 @@ export default function transformProps(
       ...getDefaultTooltip(refs),
       show: !inContextMenu,
       trigger: richTooltip ? 'axis' : 'item',
-      formatter: (params: any) => {
-        const [xIndex, yIndex] = isHorizontal ? [1, 0] : [0, 1];
-        const xValue: number = richTooltip
-          ? params[0].value[xIndex]
-          : params.value[xIndex];
-        const forecastValue: any[] = richTooltip ? params : [params];
-
-        if (richTooltip && tooltipSortByMetric) {
-          forecastValue.sort((a, b) => b.data[yIndex] - a.data[yIndex]);
-        }
-
-        const rows: string[] = [];
-        const forecastValues: Record<string, ForecastValue> =
-          extractForecastValuesFromTooltipParams(
-            forecastValue.map(v => ({
-              ...v,
-              seriesId: v.seriesName || v.seriesName,
-            })),
-            isHorizontal,
-          );
-
-        Object.keys(forecastValues).forEach(key => {
-          const value = forecastValues[key];
-          if (value.observation === 0 && stack) {
-            return;
-          }
-          // if there are no dimensions, key is a verbose name of a metric,
-          // otherwise it is a comma separated string where the first part is metric name
-          const formatterKey =
-            groupBy.length === 0 ? inverted[key] : labelMap[key]?.[0];
-          const content = formatForecastTooltipSeries({
-            ...value,
-            seriesName: seriesNameFormatter(key),
-            formatter:
-              tooltipNumberFormatter ??
-              (forcePercentFormatter
-                ? percentFormatter
-                : getCustomFormatter(customFormatters, metrics, formatterKey) ??
-                  defaultFormatter),
-          });
-          const contentStyle =
-            key === focusedSeries ? 'font-weight: 700' : 'opacity: 0.7';
-          rows.push(
-            `<span style="${contentStyle}">${content} ${
-              showPercent ? '%' : ''
-            }</span>`,
-          );
-        });
-        // if (stack) {
-        //   rows.reverse();
-        // }
-        rows.unshift(
-          `${
-            useGroup
-              ? `${getXAxisCategoryFormatter(
-                  true,
-                  chartLevel,
-                )?.(dataMap?.[+xValue]?.dim)} ${getXAxisCategoryFormatter(
-                  true,
-                  chartLevel,
-                )?.(dataMap?.[+xValue]?.x)}`
-              : tooltipFormatter(xValue)
-          }`,
-        );
-        return rows.join('<br />');
-      },
+      formatter: buildTooltipFormatter(),
     },
     legend: {
       ...getAdvancedLegendProps(
@@ -1443,7 +1483,7 @@ export default function transformProps(
         ? newSeries?.map(s => s.name)
         : // .reverse()
           (legendData as string[]),
-      formatter: value => {
+      formatter: (value: string) => {
         const val = seriesNameFormatter(value);
         return val.length > 80 ? `${val.slice(0, 80)}...` : val;
       },
@@ -1486,6 +1526,7 @@ export default function transformProps(
   const onFocusedSeries = (seriesName: string | null) => {
     focusedSeries = seriesName;
   };
+
   const customizedOptions = applyCustomSettings(
     echartOptions,
     { ...formData, orientation: barOrientation, othersDataMap },
@@ -1512,8 +1553,43 @@ export default function transformProps(
     );
   }
 
+  const compactYAxisFormatter =
+    (showPercent
+      ? (v: number | string) => `${v} %`
+      : getYAxisFormatter(
+          metrics,
+          forcePercentFormatter,
+          customFormatters,
+          defaultFormatter,
+          yAxisFormat,
+        )) ??
+    defaultFormatter ??
+    ((value: number | string) => String(value));
+
+  const finalEchartOptions = useCompactMarketGroups
+    ? applyCompactMarketGroupsPostProcess(customizedOptions, {
+        chartWidth: width,
+        chartHeight: height,
+        groupGapPct: compactMarketGroupsGapPct,
+        xAxisLabelRotation,
+        xAxisLabelFontSize,
+        xAxisMargin,
+        showXaxis: Boolean(showXaxis),
+        showYaxis: formData.showYAxis !== false && Boolean(showYaxis),
+        minorTicks: Boolean(minorTicks),
+        yAxisTitle,
+        yAxisFormatter: compactYAxisFormatter,
+        formatXValue: formattedValue,
+        showPercent: Boolean(showPercent),
+        legendState,
+        legendOrientation,
+        rightSideRemoveSeparator: rightSideRemoveSeaprator,
+        buildTooltipFormatter,
+      })
+    : customizedOptions;
+
   return {
-    echartOptions: customizedOptions,
+    echartOptions: finalEchartOptions,
     emitCrossFilters,
     formData,
     groupby: groupBy,
@@ -1523,7 +1599,9 @@ export default function transformProps(
     setDataMask,
     setControlValue,
     width,
-    legendData,
+    legendData: Array.isArray((finalEchartOptions as any).legend?.data)
+      ? ((finalEchartOptions as any).legend.data as string[])
+      : legendData,
     onContextMenu,
     onLegendStateChanged,
     onFocusedSeries,

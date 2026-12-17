@@ -71,6 +71,7 @@ const {
   zoomable,
   orientation,
   stackByDimension,
+  compactMarketGroups,
   showXaxis,
   showYaxis,
   sort_series_type,
@@ -499,6 +500,50 @@ const config: ControlPanelConfig = {
                 return {
                   choices: valueAsStringArr,
                 };
+              },
+            },
+          },
+        ],
+        // компакт настройка в виде чекбокса
+        [
+          {
+            name: 'compactMarketGroups',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Compact categories within groups'),
+              default: compactMarketGroups,
+              renderTrigger: true,
+              description: t('Increase the distance between groups bars'),
+              visibility: ({ controls }: ControlPanelsContainerProps) => {
+                const arr = controls.groupby?.value;
+                return (
+                  Array.isArray(arr) &&
+                  [1, 2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value)
+                );
+              },
+            },
+          },
+        ],
+        // числовые значения гэпа в процентах для compactMarketGroups
+        [
+          {
+            name: 'compactMarketGroupsGapPct',
+            config: {
+              type: 'TextControl',
+              label: t('Value of gap'),
+              renderTrigger: true,
+              isFloat: true,
+              default: DEFAULT_FORM_DATA.compactMarketGroupsGapPct,
+              description: t('Value of group gap for compacting within groups'),
+              visibility: ({ controls }: ControlPanelsContainerProps) => {
+                const arr = controls.groupby?.value;
+                return (
+                  Array.isArray(arr) &&
+                  [1, 2, 3, 4].includes(arr.length) &&
+                  Boolean(controls?.stackByDimension?.value) &&
+                  Boolean(controls?.compactMarketGroups?.value)
+                );
               },
             },
           },
