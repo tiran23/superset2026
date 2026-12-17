@@ -425,9 +425,7 @@ export default function transformProps(
     ...rawSeries.map(s => s.data?.length ?? 0),
   );
   const labelsHidden =
-    labelHideThreshold != null &&
-    labelHideThreshold !== '' &&
-    xAxisPointCount > Number(labelHideThreshold);
+    labelHideThreshold != null && xAxisPointCount > Number(labelHideThreshold);
 
   // вычисляем итоговый флаг после подсчета так как работает в условии AutoFit
   const showValue = showValueRaw && !labelsHidden;
