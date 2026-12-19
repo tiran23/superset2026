@@ -473,7 +473,7 @@ export const applyCustomSettings = (
       };
 
       if (
-        seriesLabelPosition.includes('inside')
+        seriesLabelPosition?.includes('inside')
         // ||(labelPosition === 'inside')
         //&& seriesLabelPosition === 'outside') -- пока отказываемся от данной логики
       ) {
