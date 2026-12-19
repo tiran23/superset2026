@@ -195,6 +195,19 @@ function mapStateToProps(
     customizeOptions?.othersEnabled,
   );
 
+  // Ждем инициализации автоматических фильтров,
+  // которые распространяются на текующий график.
+  const waitingForDefaults =
+    !dashboardState.editMode &&
+    Object.values(nativeFilters?.filters ?? {}).some(
+      filter =>
+        filter.filterType === 'filter_select' &&
+        filter.controlValues?.defaultToFirstItem &&
+        filter.targets?.[0]?.datasetId &&
+        (filter.chartsInScope ?? dashboardState.sliceIds)?.includes(id) &&
+        dataMask[filter.id]?.filterState?.value === undefined,
+    );
+
   return {
     chart,
     datasource,
@@ -216,7 +229,8 @@ function mapStateToProps(
     datasetsStatus,
     emitCrossFilters: !!dashboardInfo.crossFiltersEnabled,
     selectedSelectors: selectedSelectorsForSorting,
-    selectorsDataLoaded,
+    // график будет ждать готовности существующих селекторов и применимых нативных фильтров:
+    selectorsDataLoaded: selectorsDataLoaded && !waitingForDefaults,
     stateForExcel: {
       customizeOptions: {
         ...customizeOptions,

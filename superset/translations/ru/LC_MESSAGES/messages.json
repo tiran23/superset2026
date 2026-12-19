@@ -3417,6 +3417,7 @@
       "Orientation": ["Ориентация"],
       "Orientation of bar chart": ["Ориентация диаграммы"],
       "Orientation of tree": ["Ориентация дерева"],
+      "Orientation of filter bar": ["Ориентация панели фильтров"],
       "Original": ["Исходные данные"],
       "Original table column order": [
         "Расположение столбцов как в исходной таблице"

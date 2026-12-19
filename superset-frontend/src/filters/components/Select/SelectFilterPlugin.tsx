@@ -31,7 +31,7 @@ import {
   tn,
 } from '@superset-ui/core';
 import { LabeledValue as AntdLabeledValue } from 'antd/lib/select';
-import { debounce } from 'lodash';
+import { debounce, isEqual } from 'lodash';
 import { useImmerReducer } from 'use-immer';
 import { Select } from 'src/components';
 import { SLOW_DEBOUNCE } from 'src/constants';
@@ -221,6 +221,54 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     return undefined;
   }, [filterState.validateMessage, filterState.validateStatus]);
 
+  // Проверяем актуальность выбранных по умолчанию значений
+  // относительно доступных опций зависимого фильтра.
+  const displayedValues = useMemo(() => {
+    const selected = filterState.value ?? [];
+    const limit = Number(formData.rowLimit);
+
+    // Не изменяем отображение для неподходящих сценариев.
+    if (
+      !multiSelect ||
+      inverseSelection ||
+      searchAllOptions ||
+      defaultToFirstItem ||
+      appSection === AppSection.FilterConfigModal ||
+      !Object.keys(formData.extraFormData ?? {}).length ||
+      !Array.isArray(selected) ||
+      !selected.length ||
+      !isEqual(selected, formData.defaultValue) ||
+      (limit > 0 && data.length >= limit)
+    )
+      return selected;
+
+    // Значения, доступные после применения
+    // родительских фильтров.
+    const available = new Set<unknown>(data.map(row => row[col]));
+
+    const saved = new Set<unknown>(selected);
+
+    // Проверяем, что сохраненный набор покрывает
+    // все доступные значения.
+    if (available.has(undefined) || data.some(row => !saved.has(row[col])))
+      return selected;
+
+    // Отображаем только доступные выбранные значения.
+    return selected.filter((value: unknown) => available.has(value));
+  }, [
+    filterState.value,
+    formData.defaultValue,
+    formData.extraFormData,
+    formData.rowLimit,
+    multiSelect,
+    inverseSelection,
+    searchAllOptions,
+    defaultToFirstItem,
+    appSection,
+    data,
+    col,
+  ]);
+
   const uniqueOptions = useMemo(() => {
     const allOptions = new Set([...data.map(el => el[col])]);
     return [...allOptions].map((value: string) => ({
@@ -262,6 +310,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       // TODO: still need repopulate default value in config modal when column changed
       if (firstItem?.[0] !== undefined) {
         updateDataMask(firstItem);
+      } else if (!isDisabled && data.length === 0) {
+        updateDataMask(null);
       }
     } else if (isDisabled) {
       // empty selection if filter is disabled
@@ -286,30 +336,6 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     setDataMask(dataMask);
   }, [JSON.stringify(dataMask)]);
 
-  // эффект на деффект при смене значений фильтра для зависящего от него другого фильтра
-  // обрезаются значения вне значений зависящего от фильтра другого фильтра
-  useEffect(() => {
-    if (isRefreshing || !data?.length) return;
-    // защита от searchAllOptions: иначе обрезаться будут и валидные значения
-    if (formData.inverseSelection || searchAllOptions) return;
-    const current = filterState.value;
-    if (!Array.isArray(current) || !current.length) return;
-
-    const available = new Set(data.map(row => row[col]));
-    const cleaned = current.filter(v => available.has(v));
-
-    if (cleaned.length !== current.length)
-      updateDataMask(cleaned.length ? cleaned : null);
-  }, [
-    data,
-    isRefreshing,
-    col,
-    inverseSelection,
-    searchAllOptions,
-    updateDataMask,
-    JSON.stringify(filterState.value),
-  ]);
-
   return (
     <FilterPluginStyle height={height} width={width}>
       <StyledFormItem
@@ -321,7 +347,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           allowNewOptions={!searchAllOptions}
           allowSelectAll={!searchAllOptions}
           // @ts-ignore
-          value={filterState.value || []}
+          value={displayedValues}
           disabled={isDisabled}
           getPopupContainer={
             showOverflow

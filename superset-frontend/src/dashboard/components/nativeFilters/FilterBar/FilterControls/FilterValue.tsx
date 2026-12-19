@@ -73,6 +73,15 @@ const StyledDiv = styled.div`
 const queriesDataPlaceholder = [{ data: [{}] }];
 const behaviors = [Behavior.NativeFilter];
 
+type FilterResponse = {
+  results: ChartDataResponseResult[];
+  cascade?: {
+    dependencies: QueryFormData['extra_form_data'];
+    column: string;
+    value: unknown[] | null;
+  };
+};
+
 const useShouldFilterRefresh = () => {
   const isDashboardRefreshing = useSelector<RootState, boolean>(
     state => state.dashboardState.isRefreshing,
@@ -102,13 +111,41 @@ const FilterValue: React.FC<FilterControlProps> = ({
   const dependencies = useFilterDependencies(id, dataMaskSelected);
   const shouldRefresh = useShouldFilterRefresh();
 
+  // Ожидаем инициализацию родительских фильтров,
+  // у которых включен выбор первого значения.
+  const waitingForParents = useSelector((state: RootState) =>
+    (filter.cascadeParentIds ?? []).some(parentId => {
+      const parent = state.nativeFilters.filters[parentId];
+
+      if (
+        !parent ||
+        !('filterType' in parent) ||
+        parent.filterType !== 'filter_select' ||
+        !parent.controlValues?.defaultToFirstItem
+      )
+        return false;
+
+      const mask = dataMaskSelected?.[parentId];
+      const value = mask?.filterState?.value;
+
+      return (
+        value === undefined ||
+        (Array.isArray(value) &&
+          value.length > 0 &&
+          !mask?.extraFormData?.filters?.length)
+      );
+    }),
+  );
+
   // добавил rls restriction для фильтров, нужно будет доработать его в будущем (привязать к лоадеру)
   const {
     orders: { loaded: isOrderLoaded, selectedValue: selectedOrder },
     companies: { selectedValue: selectedCompany },
   } = useSelector((state: RootState) => state.orders);
 
-  const [state, setState] = useState<ChartDataResponseResult[]>([]);
+  const [{ results, cascade }, setResponse] = useState<FilterResponse>({
+    results: [],
+  });
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,
   );
@@ -117,7 +154,9 @@ const FilterValue: React.FC<FilterControlProps> = ({
     inView: false,
   });
   const [ownState, setOwnState] = useState<JsonObject>({});
-  const [inViewFirstTime, setInViewFirstTime] = useState(inView);
+  const [inViewFirstTime, setInViewFirstTime] = useState(
+    inView || !!filter.requiredFirst,
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const [target] = targets;
   const {
@@ -147,7 +186,7 @@ const FilterValue: React.FC<FilterControlProps> = ({
   }, [inView, inViewFirstTime, setInViewFirstTime]);
 
   useEffect(() => {
-    if (!inViewFirstTime) {
+    if (!inViewFirstTime || waitingForParents) {
       return;
     }
 
@@ -190,6 +229,39 @@ const FilterValue: React.FC<FilterControlProps> = ({
         return;
       }
       setIsRefreshing(true);
+      // Запоминаем выбранные значения на момент запроса.
+      const value = filter.dataMask?.filterState?.value;
+
+      // Разрешаем очистку только при изменении
+      // зависимостей родительских фильтров.
+      const pendingCascade =
+        filterType === 'filter_select' &&
+        filter.cascadeParentIds?.length &&
+        groupby &&
+        !filter.controlValues?.inverseSelection &&
+        !filter.controlValues?.searchAllOptions &&
+        !filterOwnState.search &&
+        formData.extra_form_data !== undefined &&
+        !isEqual(formData.extra_form_data, dependencies) &&
+        ((Array.isArray(value) && value.length > 0) ||
+          (value === null && filter.controlValues?.defaultToFirstItem))
+          ? {
+              dependencies,
+              column: groupby,
+              value,
+            }
+          : undefined;
+
+      // Общая обработка синхронных и асинхронных ответов.
+      const acceptResponse = (rows: ChartDataResponseResult[]) => {
+        setResponse({
+          results: rows,
+          cascade: pendingCascade,
+        });
+
+        setError(undefined);
+        handleFilterLoadFinish();
+      };
       getChartDataRequest({
         formData: newFormData,
         force: shouldRefresh,
@@ -201,14 +273,10 @@ const FilterValue: React.FC<FilterControlProps> = ({
             const result = 'result' in json ? json.result[0] : json;
 
             if (response.status === 200) {
-              setState([result]);
-              handleFilterLoadFinish();
+              acceptResponse([result]);
             } else if (response.status === 202) {
               waitForAsyncData(result)
-                .then((asyncResult: ChartDataResponseResult[]) => {
-                  setState(asyncResult);
-                  handleFilterLoadFinish();
-                })
+                .then(acceptResponse)
                 .catch((error: Response) => {
                   getClientErrorObject(error).then(clientErrorObject => {
                     setError(clientErrorObject);
@@ -221,9 +289,7 @@ const FilterValue: React.FC<FilterControlProps> = ({
               );
             }
           } else {
-            setState(json.result);
-            setError(undefined);
-            handleFilterLoadFinish();
+            acceptResponse(json.result);
           }
         })
         .catch((error: Response) => {
@@ -235,6 +301,7 @@ const FilterValue: React.FC<FilterControlProps> = ({
     }
   }, [
     inViewFirstTime,
+    waitingForParents,
     dependencies,
     datasetId,
     groupby,
@@ -303,13 +370,70 @@ const FilterValue: React.FC<FilterControlProps> = ({
     ],
   );
 
-  const filterState = useMemo(
-    () => ({
-      ...filter.dataMask?.filterState,
-      validateStatus,
-    }),
-    [filter.dataMask?.filterState, validateStatus],
-  );
+  const selection = filter.dataMask?.filterState;
+
+  const defaultToFirstItem = !!filter.controlValues?.defaultToFirstItem;
+
+  const filterState = useMemo(() => {
+    const current = { ...selection, validateStatus };
+    const result = results[0];
+    const rows = result?.data;
+    const limit = Number(formData.row_limit);
+
+    // Проверяем актуальность полученных данных.
+    if (
+      !cascade ||
+      isRefreshing ||
+      cascade.column !== groupby ||
+      !isEqual(cascade.dependencies, dependencies) ||
+      cascade.value !== current.value ||
+      (current.value !== null && !Array.isArray(current.value)) ||
+      result?.error ||
+      (result?.status && result.status !== 'success') ||
+      !Array.isArray(rows) ||
+      (!rows.length && !defaultToFirstItem) ||
+      (limit > 0 && rows.length >= limit) ||
+      rows.some(row => row[cascade.column] === undefined)
+    )
+      return current;
+
+    const available = new Set<unknown>(rows.map(row => row[cascade.column]));
+
+    const values = current.value ?? [];
+
+    // Сохраняем значения, которые остались доступными.
+    const cleaned = current.value.filter((item: unknown) =>
+      available.has(item),
+    );
+
+    if (cleaned.length > 0) {
+      return cleaned.length === values.length
+        ? current
+        : {
+            ...current,
+            value: cleaned,
+          };
+    }
+
+    // Если старое значение недоступно,
+    // выбираем первое из нового списка.
+    const first = rows[0]?.[cascade.column];
+
+    return {
+      ...current,
+      value: defaultToFirstItem && first !== undefined ? [first] : null,
+    };
+  }, [
+    defaultToFirstItem,
+    selection,
+    validateStatus,
+    results,
+    formData.row_limit,
+    cascade,
+    isRefreshing,
+    groupby,
+    dependencies,
+  ]);
 
   const displaySettings = useMemo(
     () => ({
@@ -334,9 +458,18 @@ const FilterValue: React.FC<FilterControlProps> = ({
     );
   }
 
+  const initializingDefault =
+    filterType === 'filter_select' &&
+    filter.controlValues?.defaultToFirstItem &&
+    selection?.value === undefined;
+
   return (
     <StyledDiv data-test="form-item-value">
-      {isLoading ? (
+      {isLoading ||
+      (initializingDefault &&
+        (waitingForParents ||
+          isRefreshing ||
+          !isEqual(formData.extra_form_data, dependencies))) ? (
         <Loading position="inline-centered" />
       ) : (
         <SuperChart
@@ -348,7 +481,7 @@ const FilterValue: React.FC<FilterControlProps> = ({
           parentRef={parentRef}
           inputRef={inputRef}
           // For charts that don't have datasource we need workaround for empty placeholder
-          queriesData={hasDataSource ? state : queriesDataPlaceholder}
+          queriesData={hasDataSource ? results : queriesDataPlaceholder}
           chartType={filterType}
           behaviors={behaviors}
           filterState={filterState}

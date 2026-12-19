@@ -43,6 +43,10 @@ export const useFilters = () => {
           ...acc,
           [filterId]: {
             ...filter,
+            requiredFirst:
+              filter.requiredFirst ||
+              (filter.filterType === 'filter_select' &&
+                !!filter.controlValues?.defaultToFirstItem),
             preselect: preselectedNativeFilters?.[filterId],
           },
         }),
