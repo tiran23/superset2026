@@ -197,6 +197,12 @@ const FilterValue: React.FC<FilterControlProps> = ({
         : {}
       : undefined;
 
+    // Флаг изменения ордера
+    const orderChanged =
+      isOrderLoaded &&
+      filter.controlValues?.useRlsRestriction &&
+      !isEqual(formData.rlsRestrictions, rlsRestriction);
+
     const newFormData = {
       ...getFormData({
         ...filter,
@@ -232,17 +238,23 @@ const FilterValue: React.FC<FilterControlProps> = ({
       // Запоминаем выбранные значения на момент запроса.
       const value = filter.dataMask?.filterState?.value;
 
+      // Перепроверяем выбранные значения при изменении родительских
+      // фильтров или order_id.
+      const dependenciesChanged =
+        Boolean(filter.cascadeParentIds?.length) &&
+        formData.extra_form_data !== undefined &&
+        !isEqual(formData.extra_form_data, dependencies);
+
       // Разрешаем очистку только при изменении
       // зависимостей родительских фильтров.
       const pendingCascade =
         filterType === 'filter_select' &&
-        filter.cascadeParentIds?.length &&
+        (filter.cascadeParentIds?.length || orderChanged) &&
         groupby &&
         !filter.controlValues?.inverseSelection &&
         !filter.controlValues?.searchAllOptions &&
         !filterOwnState.search &&
-        formData.extra_form_data !== undefined &&
-        !isEqual(formData.extra_form_data, dependencies) &&
+        (orderChanged || dependenciesChanged) &&
         ((Array.isArray(value) && value.length > 0) ||
           (value === null && filter.controlValues?.defaultToFirstItem))
           ? {
@@ -303,6 +315,9 @@ const FilterValue: React.FC<FilterControlProps> = ({
     inViewFirstTime,
     waitingForParents,
     dependencies,
+    isOrderLoaded,
+    selectedOrder?.id,
+    selectedOrder?.value,
     datasetId,
     groupby,
     handleFilterLoadFinish,
