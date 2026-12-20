@@ -817,6 +817,7 @@ export default function transformProps(
         for (let j = 0; j < splitParts.length; j += 1)
           parts.push(splitParts[j]);
       }
+      return parts;
     });
 
   const buildDimPartsMap = (dims: string[]) => {
@@ -856,7 +857,7 @@ export default function transformProps(
 
     const preparedSeries = serNames.map((ser, serIdx) => {
       const isSerArray = Array.isArray(ser);
-      const currentSerParts = serParts[serIdx];
+      const currentSerParts = serParts[serIdx] ?? [];
       const targetKeyByDim = new Map<string, string>();
       dimParts.forEach((dParts, dim) => {
         targetKeyByDim.set(dim, [...currentSerParts, ...dParts].sort().join());
