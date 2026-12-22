@@ -83,6 +83,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   richTooltip: true,
   xAxisForceCategorical: false,
   xAxisLabelRotation: defaultXAxis.xAxisLabelRotation,
+  hideXAxisLabels: defaultXAxis.hideXAxislabels,
   groupby: [],
   showValue: false,
   onlyTotal: false,

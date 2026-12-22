@@ -60,6 +60,7 @@ import {
   headerPeriodSource,
   headerPeriodMappingMode,
   legendAdvancedSection,
+  hideXAxisLabelsControl,
 } from '../controls';
 
 const {
@@ -483,6 +484,7 @@ const config: ControlPanelConfig = {
         ...legendAdvancedSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [showXAxisControl],
+        [hideXAxisLabelsControl],
         [hideXAxisLineControl],
         ...xAxisTruncateSection,
         ['x_axis_time_format'],

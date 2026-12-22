@@ -257,6 +257,7 @@ export default function transformProps(
     dynamicTotalHide,
     labelHideThreshold,
     labelCountHideMode,
+    hideXAxisLabels,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
   const resolvedStackedValueLabelsMode =
     formData.stackedValueLabelsMode || (onlyTotalLegacy ? 'total' : 'segments');
@@ -815,6 +816,8 @@ export default function transformProps(
 
         formattedValue(value),
       rotate: xAxisLabelRotation,
+      // скрываем подпись в зависимости от флага
+      show: !hideXAxisLabels,
     },
     minorTick: { show: minorTicks },
     minInterval:

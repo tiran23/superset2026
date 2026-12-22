@@ -6624,6 +6624,15 @@
       "Used BI Facts": ["Используемые Факты"],
       "Show X axis": ["Показывать ось X"],
       "Hide X axis line": ["Скрыть линию оси X"],
+      "Hide X axis labels": ["Скрыть подписи оси X"],
+      "Hide X axis labels layers": ["Скрыть подписи оси X из уровня"],
+      "No hide": ["Не скрывать"],
+      "Hide all": ["Скрыть всё"],
+      "Hide first layer": ["Скрыть первый уровень"],
+      "Hide second layer": ["Скрыть второй уровень"],
+      "Hide X axis labels by choosing layers": [
+        "Скрыть подписи оси X выбирая конкретный уровень 1-ый или 2-ой"
+      ],
       "Hide the X axis line and ticks, keeping the element labels visible": [
         "Скрывает линию и засечки оси X, подписи элементов остаются видимыми"
       ],

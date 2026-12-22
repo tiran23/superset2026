@@ -63,6 +63,7 @@ export type EchartsMixedTimeseriesFormData = QueryFormData & {
   zoomable: boolean;
   richTooltip: boolean;
   xAxisLabelRotation: number;
+  hideXAxisLabels: boolean;
   hideXAxisLine: boolean;
   colorScheme?: string;
   // types specific to Query A and Query B
@@ -140,6 +141,7 @@ export const DEFAULT_FORM_DATA: EchartsMixedTimeseriesFormData = {
   zoomable: TIMESERIES_DEFAULTS.zoomable,
   richTooltip: TIMESERIES_DEFAULTS.richTooltip,
   xAxisLabelRotation: TIMESERIES_DEFAULTS.xAxisLabelRotation,
+  hideXAxisLabels: TIMESERIES_DEFAULTS.hideXAxisLabels,
   hideXAxisLine: false,
   ...DEFAULT_TITLE_FORM_DATA,
   valueFontSize: TIMESERIES_DEFAULTS.valueFontSize,

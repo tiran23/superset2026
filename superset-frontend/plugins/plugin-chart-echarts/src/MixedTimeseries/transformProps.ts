@@ -359,6 +359,7 @@ export default function transformProps(
     tooltipSortByMetric,
     xAxisBounds,
     xAxisLabelRotation,
+    hideXAxisLabels,
     hideXAxisLine,
     groupby,
     groupbyB,
@@ -673,11 +674,12 @@ export default function transformProps(
     return cachedStep;
   };
 
+  const labelsHidden =
+    labelHideThreshold != null &&
+    labelHideThreshold !== '' &&
+    xAxisPointCount > Number(labelHideThreshold);
+
   const isLabelVisible = (i: number, x?: unknown): boolean => {
-    const labelsHidden =
-      labelHideThreshold != null &&
-      labelHideThreshold !== '' &&
-      xAxisPointCount > Number(labelHideThreshold);
     if (labelsHidden) return !labelsHidden;
     const pos = x !== undefined ? xRank.get(String(x)) ?? i : i;
     const step = resolveStep();
@@ -943,6 +945,8 @@ export default function transformProps(
       axisLabel: {
         formatter: xAxisFormatter,
         rotate: xAxisLabelRotation,
+        // скрываем подписи в зависимости от флага
+        show: !hideXAxisLabels,
       },
       // «Hide X axis line» гасит только линию и засечки: подписи элементов
       // остаются, поэтому саму ось не выключаем

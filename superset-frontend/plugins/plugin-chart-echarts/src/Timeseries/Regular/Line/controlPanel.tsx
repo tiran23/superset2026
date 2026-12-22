@@ -54,6 +54,7 @@ import {
   xAxisLabelRotation,
   xAxisTruncateSection,
   yAxisTruncateSection,
+  hideXAxisLabelsControl,
 } from '../../../controls';
 import {
   DEFAULT_FORM_DATA,
@@ -217,6 +218,7 @@ const config: ControlPanelConfig = {
         ...legendAdvancedSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [showXAxisControl],
+        [hideXAxisLabelsControl],
         ...xAxisTruncateSection,
         [
           {

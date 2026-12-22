@@ -1,5 +1,8 @@
 import { ValueFormatter } from '@superset-ui/core';
 
+// тип ключей для скрытия конкретных уровней оси x или их всех
+export type HideXAxisLabelLayers = 'none' | 'all' | 'first' | 'second';
+
 export type AxisValueFormatter =
   | ValueFormatter
   | ((value: number | string) => string);

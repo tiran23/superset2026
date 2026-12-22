@@ -58,6 +58,7 @@ import {
   xAxisTruncateSection,
   yAxisTruncateSection,
   othersSection,
+  hideXAxisLabelsControl,
 } from '../controls';
 
 import { OrientationType } from '../types';
@@ -649,6 +650,29 @@ const config: ControlPanelConfig = {
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
 
         [showXAxisControl],
+        [hideXAxisLabelsControl],
+        [
+          {
+            name: 'hide_x_axis_label_layers',
+            config: {
+              type: 'SelectControl',
+              label: t('Hide X axis labels layers'),
+              choices: [
+                ['none', t('No hide')],
+                ['all', t('Hide all')],
+                ['first', t('Hide first layer')],
+                ['second', t('Hide second layer')],
+              ],
+              default: 'none',
+              renderTrigger: true,
+              description: t('Hide X axis labels by choosing layers'),
+              visibility: ({ controls }: ControlPanelsContainerProps) =>
+                controls?.show_x_axis?.value !== false &&
+                Boolean(controls?.stackByDimension?.value),
+              resetOnHide: false,
+            },
+          },
+        ],
         ...xAxisTruncateSection,
         ...createAxisControl('x'),
         ...richTooltipSection,

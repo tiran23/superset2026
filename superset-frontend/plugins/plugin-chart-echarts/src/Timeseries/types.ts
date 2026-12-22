@@ -35,6 +35,7 @@ import {
   StackType,
   TitleFormData,
 } from '../types';
+import { HideXAxisLabelLayers } from '../BarCustomStack/types';
 
 export enum OrientationType {
   Vertical = 'vertical',
@@ -104,6 +105,9 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   zoomable: boolean;
   richTooltip: boolean;
   xAxisLabelRotation: number;
+  hideXAxisLabels: boolean;
+  // скрытие подписи осей X для чартов с 2-умя или более осей
+  hideXAxisLabelLayers?: HideXAxisLabelLayers;
   showValue: boolean;
   onlyTotal: boolean;
   stackedValueLabelsMode?: 'segments' | 'total' | 'segments_and_total';

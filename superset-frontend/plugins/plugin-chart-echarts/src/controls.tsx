@@ -960,6 +960,22 @@ export const showXAxisControl: ControlSetItem = {
   },
 };
 
+export const hideXAxisLabelsControl: ControlSetItem = {
+  name: 'hide_x_axis_labels',
+  config: {
+    type: 'CheckboxControl',
+    label: t('Hide X axis labels'),
+    default: false,
+    renderTrigger: true,
+    description: t('Hide X axis labels'),
+    visibility: ({ controls }: ControlPanelsContainerProps) =>
+      controls?.show_x_axis?.value !== false &&
+      (controls?.stackByDimension?.value === false ||
+        controls?.stackByDimension?.value === undefined),
+    resetOnHide: false,
+  },
+};
+
 export const hideXAxisLineControl: ControlSetItem = {
   name: 'hide_x_axis_line',
   config: {

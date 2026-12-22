@@ -261,6 +261,8 @@ export default function transformProps(
     dimensionSubstitute,
     stackedValueLabelsMode,
     dynamicTotalHide,
+    hideXAxisLabels,
+    hideXAxisLabelLayers,
   }: EchartsTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
 
   const xAxisOrig = xAxisOrigOld.label || xAxisOrigOld;
@@ -702,6 +704,8 @@ export default function transformProps(
       hideOverlap: true,
       formatter: formattedValue,
       rotate: xAxisLabelRotation,
+      // скрываем подписи БЕЗ stack by dimension в зависимости от флага
+      show: !hideXAxisLabels,
     },
     minorTick: { show: minorTicks },
     minInterval:
@@ -1178,6 +1182,10 @@ export default function transformProps(
             hideOverlap: true,
             formatter: formattedValue,
             rotate: xAxisLabelRotation,
+            // скрываем подписи на первом уровне оси
+            show:
+              hideXAxisLabelLayers !== 'all' &&
+              hideXAxisLabelLayers !== 'first',
           },
 
           data: newSeriesDim.flatMap(() => xAxisLabels),
@@ -1191,6 +1199,10 @@ export default function transformProps(
             hideOverlap: true,
             formatter: formattedValue,
             rotate: xAxisLabelRotation,
+            // скрываем подписи на втором уровне
+            show:
+              hideXAxisLabelLayers !== 'all' &&
+              hideXAxisLabelLayers !== 'second',
           },
           axisLine: {
             show: false,
